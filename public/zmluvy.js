@@ -225,6 +225,8 @@ async function novaZmluva() {
       }
     });
     const z = zaklad / 100, dph = dphZoZakladu(z, sadzba);
+    const rz = $('[name=rezim_dph]', el);
+    if (rz && rz.value !== 'standard') { $('#zm-suhrn', el).innerHTML = `Mesačne spolu: <b>${eur(z)}</b> bez DPH (faktúra bez DPH${s ? ', ceny zadajte radšej bez DPH' : ''})`; return; }
     $('#zm-suhrn', el).innerHTML = `Mesačne spolu: základ <b>${eur(z)}</b> + DPH ${sadzba} % <b>${eur(dph)}</b> = <b>${eur((zaklad + centy(dph)) / 100)}</b> s DPH
       ${nepresne ? '<div style="color:var(--cervena);margin-top:4px">Pri niektorej cene s DPH neexistuje základ v celých centoch, z ktorého by vyšla presne táto suma. Použije sa najbližší základ, suma s DPH sa preto líši o 1 cent.</div>' : ''}`;
   };
@@ -256,8 +258,8 @@ async function novaZmluva() {
   }
   od.onchange = nacitaj; doo.onchange = nacitaj;
   // režim DPH podľa odberateľa a dĺžky zmluvy (dni vrátane, null = na neurčito)
-  const rezim = () => obnovRezimDph(el, odberatelia.find((o) => String(o.id) === odbSel.value),
-    neurcito ? null : doo.value && od.value ? rozdielDni(od.value, doo.value) + 1 : null);
+  const rezim = () => { obnovRezimDph(el, odberatelia.find((o) => String(o.id) === odbSel.value),
+    neurcito ? null : doo.value && od.value ? rozdielDni(od.value, doo.value) + 1 : null); suhrn(); };
   el.addEventListener('change', rezim); el.addEventListener('click', () => setTimeout(rezim, 0));
   rezim();
   el.querySelectorAll('[name=zm-cena-typ]').forEach((r) => { r.onchange = suhrn; });
