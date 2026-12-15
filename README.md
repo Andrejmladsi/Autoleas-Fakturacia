@@ -14,7 +14,8 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 - **PDF a podpis zmluvy**: k zmluve sa priloží PDF a účtovník zaškrtne, že je kompletne podpísaná (kto a kedy, ostane v histórii).
   Zoznam zmlúv aj fakturačná dávka upozornia na zmluvy, ktorým chýba PDF alebo podpis.
 - **Fakturačná dávka**: systém porovná zmluvy a dodatky s tým, čo už bolo vyfakturované, a navrhne faktúry, pomerné faktúry, doúčtovania a **dobropisy**. Ukáže aj, prečo (ktorý dodatok).
-- **Krátkodobé prenájmy**: nový prenájom ponúkne iba autá, ktoré sú v danom termíne voľné. Ďalej odovzdanie auta, ukončenie a zrušenie.
+- **Krátkodobé prenájmy**: nový prenájom ponúkne iba autá, ktoré sú v danom termíne voľné. Ďalej odovzdanie auta, **vrátenie auta** so skutočným dňom (neskoré vrátenie sa doúčtuje), **predĺženie** a zrušenie. Auto po termíne vrátenia sa ukáže na Prehľade.
+- **Vystaviť a stiahnuť XML**: pri jednej faktúre aj pri dávke je možné doklad vystaviť a hneď stiahnuť XML pre POHODU, bez čakania na mesačný export. Prejde rovnakými kontrolami a zapíše sa do histórie.
 - **Faktúry**: pred vystavením sa zobrazí **náhľad faktúry** (rovnaký vzhľad ako v POHODE), potom vystavenie jedným klikom. Faktúry sa tlačia až z POHODY. Storno s dôvodom.
 - **Náhľad faktúr**: prezeranie vystavených faktúr jedna po druhej pred exportom.
 - **Export do POHODY**: vybrané faktúry sa uložia do **jedného XML súboru**, ktorý sa do POHODY naimportuje jedným krokom. Každá faktúra ide do POHODY iba raz.
@@ -180,7 +181,9 @@ Dôležité:
 | Zmluvy: obsadenosť auta | Auto je na zmluve od – do vrátane. Nemôže byť naraz na dvoch zmluvách ani krátkodobo prenajaté. |
 | Zmluvy: spôsob fakturácie | Podľa zmluvy **vopred** (začiatkom mesiaca za aktuálny mesiac) alebo **pozadu** (za uplynulý mesiac). |
 | Zmluvy: výpočet | Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = počet dní × (mesačná cena / 30), denná cena zaokrúhlená na centy, najviac mesačná cena. *(predpoklad, zaokrúhľovanie doladíme)* |
-| Zmluvy: dodatky | Termín, autá a ceny sa menia iba dodatkom. Pri výmene sa pôvodné auto počíta do dňa pred výmenou, nové od dňa výmeny. *(predpoklad)* |
+| Zmluvy: dodatky | Termín, autá a ceny sa menia iba dodatkom. Pri výmene sa pôvodné auto počíta do dňa pred výmenou, nové od dňa výmeny. Predĺženie môže platiť pre celú zmluvu alebo iba pre jedno auto; dni navyše vyfakturuje najbližšia dávka ako doúčtovanie. *(predpoklad)* |
+| Prenájom: vrátenie | Faktúra sa dá vystaviť až po zapísaní vrátenia auta so skutočným dňom. Neskoré vrátenie = dni navyše za rovnakú dennú sadzbu. Auto nemôže byť vrátené v budúcnosti. *(predpoklad)* |
+| Prenájom: predĺženie | Predĺženie skontroluje, či auto nemá ďalšiu rezerváciu. Ak je prenájom už vyfakturovaný, dni navyše sa zapíšu ako nadväzujúci prenájom so samostatnou faktúrou. *(predpoklad)* |
 | Zmluvy: dávka | Pre každé auto a mesiac sa porovná nárok s tým, čo už bolo vyfakturované (faktúry mínus dobropisy, bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = dobropis. Ten istý mesiac sa nedá vyfakturovať dvakrát. |
 | Zmluvy: podpis | Podpísanú zmluvu je možné označiť iba s priloženým PDF (najviac 10 MB, ukladá sa v databáze). Dávka na zmluvy bez podpisu upozorní, fakturáciu nezablokuje. *(predpoklad)* |
 | Zmluvy: dátumy | Dátum dodania = posledný deň fakturovaného obdobia (§ 19 ods. 3 zákona o DPH), faktúru vopred možno vystaviť skôr. Neskôr ako 15 dní po dodaní sa položka nevystaví a dávka na ňu upozorní. Dobropis má dátum dodania dnešný. *(predpoklad pri dobropise)* |

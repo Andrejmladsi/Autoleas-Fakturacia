@@ -324,6 +324,8 @@ drop trigger if exists trg_historia on public.odberatelia;
 create trigger trg_historia after insert or update or delete on public.odberatelia for each row execute function public.trg_historia();
 drop trigger if exists trg_historia on public.auta;
 create trigger trg_historia after insert or update or delete on public.auta for each row execute function public.trg_historia();
+-- Predĺženie už vyfakturovaného prenájmu sa zapíše ako nadväzujúci prenájom (verzia 9).
+alter table public.prenajmy add column if not exists predlzenie_z bigint references public.prenajmy(id);
 drop trigger if exists trg_historia on public.prenajmy;
 create trigger trg_historia after insert or update or delete on public.prenajmy for each row execute function public.trg_historia();
 drop trigger if exists trg_historia on public.nastavenia;
@@ -719,6 +721,11 @@ begin
     raise exception 'Prenájom ešte neskončil (auto sa vracia %). Faktúru nie je možné vystaviť pred dátumom dodania.',
       to_char(v_p.datum_do, 'DD.MM.YYYY');
   end if;
+  -- PRAVIDLO: fakturuje sa až vrátené auto, aby sa nevyfakturoval plánovaný termín,
+  -- keď si zákazník auto nechal dlhšie (verzia 9, predpoklad).
+  if v_p.stav <> 'ukonceny' then
+    raise exception 'Auto ešte nie je zapísané ako vrátené. Najprv kliknite „Vrátenie auta“ (so skutočným dňom vrátenia), alebo prenájom predĺžte.';
+  end if;
 
   select jsonb_object_agg(kluc, hodnota) into v_n from public.nastavenia;
   v_dph_sadzba := (v_n ->> 'dph_sadzba')::numeric;
@@ -788,6 +795,104 @@ end $$;
 
 -- Úhrady sa v aplikácii nesledujú (zostávajú v POHODE).
 drop function if exists public.uhrad_fakturu(bigint);
+
+-- ---------- Vrátenie a predĺženie krátkodobého prenájmu (verzia 9) ----------
+-- Nadväzujúci prenájom za dni navyše (keď je pôvodný už vyfakturovaný).
+-- 1 deň, 2–4 dni, 5 dní
+create or replace function public._dni_text(n integer) returns text language sql immutable as $$
+  select n || case when n = 1 then ' deň' when n between 2 and 4 then ' dni' else ' dní' end
+$$;
+
+create or replace function public._nadvazujuci_prenajom(v_p public.prenajmy, p_do date, p_stav text, p_uid bigint, p_dovod text)
+returns bigint language plpgsql set search_path = public as $$
+declare v_id bigint;
+begin
+  insert into public.prenajmy (auto_id, odberatel_id, datum_od, datum_do, denna_sadzba, poznamka, stav, vytvoril_id, predlzenie_z)
+  values (v_p.auto_id, v_p.odberatel_id, v_p.datum_do, p_do, v_p.denna_sadzba,
+          format('Predĺženie prenájmu #%s (%s)', v_p.id, p_dovod), p_stav, p_uid, v_p.id)
+  returning id into v_id;
+  return v_id;
+end $$;
+
+create or replace function public.vrat_auto(p_prenajom_id bigint, p_datum date)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare
+  v_uid bigint := public.aktualny_pouzivatel_id();
+  v_p public.prenajmy;
+  v_fa text;
+  v_novy bigint;
+  v_popis text;
+  fd text := 'DD.MM.YYYY';
+begin
+  if v_uid is null or not exists (select 1 from public.pouzivatelia where id = v_uid and aktivny) then
+    raise exception 'Vyberte, kto pracuje (vľavo dole „Pracuje“).';
+  end if;
+  select * into v_p from public.prenajmy where id = p_prenajom_id for update;
+  if not found then raise exception 'Prenájom neexistuje.'; end if;
+  if v_p.stav not in ('rezervacia', 'aktivny') then raise exception 'Vrátiť je možné iba prenájom, ktorý prebieha.'; end if;
+  if p_datum is null or p_datum <= v_p.datum_od then
+    raise exception 'Deň vrátenia musí byť neskôr ako deň prevzatia (%).', to_char(v_p.datum_od, fd);
+  end if;
+  if p_datum > current_date then raise exception 'Deň vrátenia nemôže byť v budúcnosti. Ak si zákazník auto nechá dlhšie, použite „Predĺžiť“.'; end if;
+  select cislo into v_fa from public.faktury where prenajom_id = v_p.id and stav <> 'stornovana';
+
+  v_popis := format('Auto vrátené %s (plánovaný návrat %s)', to_char(p_datum, fd), to_char(v_p.datum_do, fd))
+          || case when p_datum > v_p.datum_do then ', o ' || public._dni_text(p_datum - v_p.datum_do) || ' neskôr'
+                  when p_datum < v_p.datum_do then ', o ' || public._dni_text(v_p.datum_do - p_datum) || ' skôr' else '' end;
+  perform set_config('app.bez_historie', '1', true);
+  if v_fa is null then
+    update public.prenajmy set datum_do = p_datum, stav = 'ukonceny' where id = v_p.id;
+  elsif p_datum = v_p.datum_do then
+    update public.prenajmy set stav = 'ukonceny' where id = v_p.id;
+  elsif p_datum > v_p.datum_do then
+    update public.prenajmy set stav = 'ukonceny' where id = v_p.id;
+    v_novy := public._nadvazujuci_prenajom(v_p, p_datum, 'ukonceny', v_uid, 'auto vrátené neskôr');
+    v_popis := v_popis || format('. Prenájom bol už vyfakturovaný (%s), dni navyše sú v novom prenájme #%s.', v_fa, v_novy);
+  else
+    perform set_config('app.bez_historie', '', true);
+    raise exception 'Prenájom je už vyfakturovaný (faktúra %) do %. Ak auto vrátili skôr, najprv stornujte faktúru.', v_fa, to_char(v_p.datum_do, fd);
+  end if;
+  perform set_config('app.bez_historie', '', true);
+  perform public.zapis_historiu('prenajmy', v_p.id, 'vrátenie', v_popis);
+  return coalesce(v_novy, v_p.id);
+end $$;
+
+create or replace function public.predlz_prenajom(p_prenajom_id bigint, p_datum date, p_poznamka text default null)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare
+  v_uid bigint := public.aktualny_pouzivatel_id();
+  v_p public.prenajmy;
+  v_fa text;
+  v_novy bigint;
+  v_popis text;
+  fd text := 'DD.MM.YYYY';
+begin
+  if v_uid is null or not exists (select 1 from public.pouzivatelia where id = v_uid and aktivny) then
+    raise exception 'Vyberte, kto pracuje (vľavo dole „Pracuje“).';
+  end if;
+  select * into v_p from public.prenajmy where id = p_prenajom_id for update;
+  if not found then raise exception 'Prenájom neexistuje.'; end if;
+  if v_p.stav not in ('rezervacia', 'aktivny') then
+    raise exception 'Predĺžiť je možné iba prenájom, ktorý ešte prebieha. Ak zákazník auto po vrátení potrebuje znova, založte nový prenájom.';
+  end if;
+  if p_datum is null or p_datum <= v_p.datum_do then
+    raise exception 'Nový deň vrátenia musí byť neskôr ako doterajší (%).', to_char(v_p.datum_do, fd);
+  end if;
+  select cislo into v_fa from public.faktury where prenajom_id = v_p.id and stav <> 'stornovana';
+  v_popis := format('Predĺženie prenájmu do %s (pôvodne do %s, +%s)', to_char(p_datum, fd), to_char(v_p.datum_do, fd), public._dni_text(p_datum - v_p.datum_do))
+          || coalesce('. ' || nullif(trim(p_poznamka), ''), '');
+  perform set_config('app.bez_historie', '1', true);
+  if v_fa is null then
+    -- kontrola prenájmu (trigger) overí, či auto v novom termíne nie je rezervované alebo na zmluve
+    update public.prenajmy set datum_do = p_datum where id = v_p.id;
+  else
+    v_novy := public._nadvazujuci_prenajom(v_p, p_datum, v_p.stav, v_uid, 'predĺženie');
+    v_popis := v_popis || format('. Pôvodný prenájom je už vyfakturovaný (%s), predĺženie je nový prenájom #%s.', v_fa, v_novy);
+  end if;
+  perform set_config('app.bez_historie', '', true);
+  perform public.zapis_historiu('prenajmy', v_p.id, 'predĺženie', v_popis);
+  return coalesce(v_novy, v_p.id);
+end $$;
 
 create or replace function public.stornuj_fakturu(p_faktura_id bigint, p_dovod text default null)
 returns void language plpgsql set search_path = public as $$
@@ -1178,7 +1283,20 @@ begin
   insert into public.dodatky (zmluva_id, poradie, typ, ucinnost, popis, vytvoril_id, vytvorene)
   values (p_zmluva_id, v_poradie, p_typ, p_datum, '-', p_pouzivatel_id, p_kedy) returning id into v_id;
 
-  if p_typ = 'predlzenie' then
+  if p_typ = 'predlzenie' and p_usek_id is not null then
+    -- predĺženie iba jedného auta (ostatné sa vracajú podľa zmluvy) – verzia 9
+    if v_u.datum_do is null then raise exception 'Toto auto je na zmluve na dobu neurčitú, predĺženie nie je potrebné.'; end if;
+    if p_datum <= v_u.datum_do then
+      raise exception 'Nový posledný deň musí byť neskôr ako doterajší (%).', to_char(v_u.datum_do, fd);
+    end if;
+    update public.zmluvy_vozidla set datum_do = p_datum, zmena_dodatok_id = v_id where id = v_u.id;
+    if v_z.datum_do is not null and p_datum > v_z.datum_do then
+      update public.zmluvy set datum_do = p_datum where id = p_zmluva_id;
+    end if;
+    v_popis := format('Predĺženie: %s %s (%s) do %s (pôvodne do %s)', v_a.znacka, v_a.model, coalesce(v_u.ecv_v_case, v_a.ecv, v_a.vin),
+                      to_char(p_datum, fd), to_char(v_u.datum_do, fd));
+
+  elsif p_typ = 'predlzenie' then
     if v_z.datum_do is null then raise exception 'Zmluva je na dobu neurčitú, predĺženie nie je potrebné.'; end if;
     if p_datum <= v_z.datum_do then
       raise exception 'Nový koniec zmluvy musí byť neskôr ako doterajší (%).', to_char(v_z.datum_do, fd);
@@ -1376,7 +1494,8 @@ select p.*,
        round((p.datum_do - p.datum_od) * p.denna_sadzba, 2) as suma_bez_dph,
        f.id as faktura_id, f.cislo as faktura_cislo, f.stav as faktura_stav,
        (p.datum_do + coalesce((select hodnota::int from public.nastavenia where kluc = 'lehota_fakturacie_dni'), 15)) as fakturovat_do,
-       pu.meno as vytvoril
+       pu.meno as vytvoril,
+       (p.stav = 'aktivny' and p.datum_do < current_date) as po_termine
   from public.prenajmy p
   join public.auta a on a.id = p.auto_id
   join public.odberatelia o on o.id = p.odberatel_id
@@ -1418,10 +1537,10 @@ select
   (select count(*) from public.odberatelia) as odberatelia,
   (select count(*) from public.odberatelia where efaktura = 'prijima') as odberatelia_efaktura,
   (select count(*) from public.prenajmy where stav in ('rezervacia','aktivny')) as prenajmy_otvorene,
-  (select count(*) from public.v_prenajmy where stav <> 'zruseny' and faktura_id is null
-     and datum_do <= current_date) as prenajmy_na_fakturaciu,
-  (select count(*) from public.v_prenajmy where stav <> 'zruseny' and faktura_id is null
-     and datum_do <= current_date and fakturovat_do - current_date <= 3) as prenajmy_lehota_konci,
+  (select count(*) from public.v_prenajmy where stav = 'ukonceny' and faktura_id is null) as prenajmy_na_fakturaciu,
+  (select count(*) from public.prenajmy where stav = 'aktivny' and datum_do < current_date) as prenajmy_po_termine,
+  (select count(*) from public.v_prenajmy where stav = 'ukonceny' and faktura_id is null
+     and fakturovat_do - current_date <= 3) as prenajmy_lehota_konci,
   (select count(*) from public.faktury where stav <> 'stornovana' and pohoda_export_id is null) as na_export_pohoda,
   (select coalesce(sum(spolu),0) from public.faktury where stav <> 'stornovana' and pohoda_export_id is null) as na_export_suma,
   (select count(*) from public.faktury where stav <> 'stornovana'
@@ -1509,6 +1628,7 @@ begin
     execute 'grant execute on all functions in schema public to service_role';
     -- vnútornú funkciu (vystavenie so starším dátumom) aplikácia volať nesmie
     execute 'revoke execute on function public._vystav_fakturu(bigint, date, bigint) from service_role';
+    execute 'revoke execute on function public._nadvazujuci_prenajom(public.prenajmy, date, text, bigint, text) from service_role';
     execute 'revoke execute on function public._vystav_davku(date, date, bigint, bigint[]) from service_role';
     execute 'revoke execute on function public._vytvor_zmluvu(text, bigint, date, date, text, text, jsonb, bigint) from service_role';
     execute 'revoke execute on function public._pridaj_dodatok(bigint, text, date, bigint, bigint, numeric, text, bigint, timestamptz) from service_role';

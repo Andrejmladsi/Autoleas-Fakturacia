@@ -148,6 +148,7 @@ begin
       ( 5,  7,  -3,  7, null, false),
       (10,  3,  -2, 30, 'Mesačný prenájom', false),
       ( 1, 11,  -1,  5, null, false),
+      ( 8,  6,  -5,  3, 'Klient sa zatiaľ neozval', false),
       -- budúce rezervácie
       ( 2,  6,   3,  4, null, false),
       ( 7, 12,   5,  3, 'Vianočný večierok', false),
@@ -157,6 +158,8 @@ begin
     ) as x(auto_id, odb_id, posun, dni, pozn, zruseny)
     join public.auta a on a.id = x.auto_id
    order by x.posun, x.auto_id;
+  -- jedno auto po termíne: malo sa vrátiť predvčerom, vrátenie ešte nie je zapísané
+  update public.prenajmy set stav = 'aktivny' where auto_id = 8 and datum_od = d - 5;
 
   -- Faktúry k ukončeným prenájmom, vystavené v deň vrátenia auta.
   -- Niekoľko nedávno ukončených prenájmov necháme nevyfakturovaných (jeden s končiacou lehotou).

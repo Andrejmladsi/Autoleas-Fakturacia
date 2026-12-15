@@ -144,7 +144,7 @@ const stranky = {};
 
 // ---------- Prehľad ----------
 stranky.prehlad = async () => {
-  const { prehlad: p, naExport, naFakturaciu, najblizsie, vraciaSa, zmluvyNaFakturaciu: zf } = await api('/prehlad');
+  const { prehlad: p, naExport, naFakturaciu, najblizsie, vraciaSa, poTermine = [], zmluvyNaFakturaciu: zf } = await api('/prehlad');
   const kpi = (nazov, hodnota, pozn, trieda = '') =>
     `<div class="karta ${trieda}"><div class="kpi-nazov">${nazov}</div><div class="kpi-hodnota">${hodnota}</div><div class="kpi-pozn">${pozn}</div></div>`;
   const zoznam = (riadky, prazdne, hlavicka, riadok) => riadky.length
@@ -154,6 +154,8 @@ stranky.prehlad = async () => {
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Prehľad</h1><div class="podnadpis">Stav k ${datum(dnes())}</div></div>
       <button class="hlavne" id="novy">+ Nový prenájom</button></div>
+    ${poTermine.length ? `<div class="chyba-box"><b>Po termíne vrátenia (${poTermine.length}):</b> ${poTermine.map((r) => `${esc(r.znacka)} ${esc(r.model)} ${esc(r.ecv || '')} – ${esc(r.odberatel)}, malo sa vrátiť ${datum(r.datum_do)}`).join('; ')}.
+      Ak auto už prišlo, zapíšte <b>Vrátenie auta</b> so skutočným dňom. Ak si ho klient nechá dlhšie, prenájom <b>Predĺžte</b>. <a href="#prenajmy">Prejsť na prenájmy →</a></div>` : ''}
     <div class="mriezka kpi">
       ${kpi('Prenajaté autá dnes', `${p.auta_prenajate_dnes} / ${p.auta_aktivne}`, 'z áut v prevádzke')}
       ${kpi('Aktívne zmluvy', p.zmluvy_aktivne, `${p.auta_na_zmluvach_dnes} áut na zmluvách${p.zmluvy_bez_podpisu ? ` · <span style="color:var(--cervena)">${p.zmluvy_bez_podpisu} bez podpisu</span>` : ''}`)}
@@ -181,7 +183,7 @@ stranky.prehlad = async () => {
       </div>
       <div class="karta"><h2>Autá, ktoré sa vracajú</h2>
         ${zoznam(vraciaSa, 'Momentálne nie je prenajaté žiadne auto.', '<th>Auto</th><th>Odberateľ</th><th>Vrátenie</th>',
-          (r) => `<tr><td>${esc(r.znacka)} ${esc(r.model)} <span class="tlmene">${esc(r.ecv)}</span></td><td>${esc(r.odberatel)}</td><td>${datum(r.datum_do)}</td></tr>`)}
+          (r) => `<tr><td>${esc(r.znacka)} ${esc(r.model)} <span class="tlmene">${esc(r.ecv)}</span></td><td>${esc(r.odberatel)}</td><td>${datum(r.datum_do)}${r.po_termine ? `<div>${stitok(['Po termíne', 's-cerveny'])}</div>` : ''}</td></tr>`)}
       </div>
       <div class="karta"><h2>Najbližšie rezervácie</h2>
         ${zoznam(najblizsie, 'Žiadne budúce rezervácie.', '<th>Auto</th><th>Odberateľ</th><th>Termín</th>',
@@ -198,7 +200,8 @@ stranky.prenajmy = async () => {
   const vsetky = await api('/prenajmy');
   const filtre = {
     otvorene: ['Otvorené', (r) => ['rezervacia', 'aktivny'].includes(r.stav)],
-    nafakturaciu: ['Na fakturáciu', (r) => r.stav !== 'zruseny' && !r.faktura_id && r.datum_do <= dnes()],
+    nafakturaciu: ['Na fakturáciu', (r) => r.stav === 'ukonceny' && !r.faktura_id],
+    potermine: ['Po termíne', (r) => r.po_termine],
     ukoncene: ['Ukončené', (r) => r.stav === 'ukonceny'],
     zrusene: ['Zrušené', (r) => r.stav === 'zruseny'],
     vsetky: ['Všetky', () => true],
@@ -221,7 +224,7 @@ stranky.prenajmy = async () => {
         <td class="nowrap">${esc(r.znacka)} ${esc(r.model)}<div class="tlmene">${esc(r.ecv_v_case || r.ecv || 'bez EČV')} · VIN …${esc(r.vin.slice(-6))}</div></td>
         <td class="nowrap">${datum(r.datum_od)}<div class="tlmene">do ${datum(r.datum_do)} · ${dniText(r.dni)}</div></td>
         <td class="cislo"><b>${eur(r.suma_bez_dph)}</b><div class="tlmene">${eur(r.denna_sadzba)}/deň</div></td>
-        <td>${stitok(STAV_PRENAJMU[r.stav])}</td>
+        <td>${stitok(STAV_PRENAJMU[r.stav])}${r.po_termine ? `<div style="margin-top:4px">${stitok(['Po termíne vrátenia', 's-cerveny'])}</div>` : ''}${r.predlzenie_z ? '<div class="tlmene">predĺženie</div>' : ''}</td>
         <td>${r.faktura_id ? `<a href="#nahlad" data-otvor-fakturu="${r.faktura_id}" title="Zobraziť náhľad">${esc(r.faktura_cislo)}</a>` : r.stav === 'ukonceny' ? lehotaFakturacie(r) : ''}</td>
         <td class="akcie">${akciePrenajmu(r)}</td></tr>`).join('') : '<tr><td colspan="7" class="prazdne">Žiadne prenájmy.</td></tr>'}</tbody>
     </table></div>`;
@@ -236,10 +239,11 @@ stranky.prenajmy = async () => {
 function akciePrenajmu(r) {
   const b = [];
   if (r.stav === 'rezervacia') b.push(`<button class="male" data-stav="aktivny" data-id="${r.id}">Odovzdať auto</button>`);
-  if (r.stav === 'aktivny') b.push(`<button class="male" data-stav="ukonceny" data-id="${r.id}">Ukončiť</button>`);
-  if (r.stav !== 'zruseny' && !r.faktura_id && r.datum_do <= dnes()) b.push(`<button class="male hlavne" data-fakturovat="${r.id}">Vystaviť faktúru</button>`);
+  if (r.stav === 'aktivny') b.push(`<button class="male ${r.po_termine ? 'hlavne' : ''}" data-vratit="${r.id}">Vrátenie auta</button>`);
+  if (r.stav === 'aktivny') b.push(`<button class="male" data-predlzit="${r.id}">Predĺžiť</button>`);
+  if (r.stav === 'ukonceny' && !r.faktura_id) b.push(`<button class="male hlavne" data-fakturovat="${r.id}">Vystaviť faktúru</button>`);
   if (!r.faktura_id && r.stav !== 'zruseny') b.push(`<button class="male" data-upravit="${r.id}">Upraviť</button>`);
-  if (['rezervacia', 'aktivny'].includes(r.stav)) b.push(`<button class="male nebezpecne" data-stav="zruseny" data-id="${r.id}">Zrušiť</button>`);
+  if (r.stav === 'rezervacia') b.push(`<button class="male nebezpecne" data-stav="zruseny" data-id="${r.id}">Zrušiť</button>`);
   return b.join(' ');
 }
 
@@ -248,11 +252,14 @@ function pripojAkciePrenajmu(vsetky) {
     b.onclick = async () => {
       const stav = b.dataset.stav;
       if (stav === 'zruseny' && !(await potvrd('Zrušiť prenájom', 'Naozaj chcete prenájom zrušiť? Auto sa v danom termíne uvoľní.', 'Zrušiť prenájom', 'nebezpecne'))) return;
-      const texty = { aktivny: 'Auto bolo odovzdané zákazníkovi.', ukonceny: 'Prenájom je ukončený a pripravený na fakturáciu.', zruseny: 'Prenájom bol zrušený.' };
+      const texty = { aktivny: 'Auto bolo odovzdané zákazníkovi.', zruseny: 'Prenájom bol zrušený.' };
       akcia(() => api(`/prenajmy/${b.dataset.id}/stav`, { method: 'POST', body: { stav } }), texty[stav]);
     };
   });
   obsah.querySelectorAll('[data-fakturovat]').forEach((b) => { b.onclick = () => vystavFakturu(b.dataset.fakturovat); });
+  const najdi = (id) => vsetky.find((r) => String(r.id) === id);
+  obsah.querySelectorAll('[data-vratit]').forEach((b) => { b.onclick = () => vratenieAuta(najdi(b.dataset.vratit)); });
+  obsah.querySelectorAll('[data-predlzit]').forEach((b) => { b.onclick = () => predlzeniePrenajmu(najdi(b.dataset.predlzit)); });
   obsah.querySelectorAll('[data-upravit]').forEach((b) => {
     b.onclick = () => novyPrenajom(vsetky.find((r) => String(r.id) === b.dataset.upravit));
   });
@@ -285,12 +292,19 @@ async function vystavFakturu(prenajomId) {
           </div>
         </div>`,
       tlacidla: [{ text: 'Späť' }, {
-        text: 'Vystaviť faktúru', trieda: 'hlavne',
+        text: 'Vystaviť faktúru',
         akcia: async (ctx) => {
           const nova = await api(`/prenajmy/${prenajomId}/faktura`, { method: 'POST' });
           ctx.zavri(true);
           hlasenie(`Faktúra ${nova.cislo} bola vystavená (${eur(nova.spolu)}). Nájdete ju v Exporte do POHODY.`, 'ok');
           zobraz();
+        },
+      }, {
+        text: 'Vystaviť a stiahnuť XML', trieda: 'hlavne',
+        akcia: async (ctx) => {
+          const nova = await api(`/prenajmy/${prenajomId}/faktura`, { method: 'POST' });
+          ctx.zavri(true);
+          await exportujAStiahni([nova.id], `Faktúra ${nova.cislo} bola vystavená (${eur(nova.spolu)}).`);
         },
       }],
     });
@@ -299,6 +313,102 @@ async function vystavFakturu(prenajomId) {
   } catch (e) {
     hlasenie(e.message, 'chyba');
   }
+}
+
+// Rýchly export: vybrané (práve vystavené) doklady hneď uloží do XML pre POHODU.
+// Ide cez rovnaký export ako stránka Export do POHODY: rovnaké kontroly, zápis do histórie exportov.
+async function exportujAStiahni(ids, uvod = '') {
+  try {
+    const r = await api('/pohoda/export', { method: 'POST', body: { faktury: ids } });
+    stiahniSubor(r.nazov_suboru, r.xml);
+    const dobropis = r.dobropisy > 0;
+    hlasenie(`${uvod} Stiahnutý súbor ${r.nazov_suboru} (${r.pocet} ${r.pocet === 1 ? 'doklad' : 'dokladov'}). Teraz ho naimportujte do POHODY.${dobropis ? ' Nezabudnite v POHODE vyriešiť dobropisy (započítať alebo nechať na úhradu).' : ''}`.trim(), 'ok');
+  } catch (e) {
+    hlasenie(`${uvod} XML sa nepodarilo vytvoriť: ${e.message} Doklad nájdete v Exporte do POHODY.`.trim(), 'chyba');
+  }
+  vybraneNaExport = null;
+  zobraz();
+}
+
+async function vratenieAuta(r) {
+  if (!r) return;
+  if (!localStorage.getItem('pouzivatel')) return hlasenie('Najprv vyberte vľavo dole, kto pracuje.', 'chyba');
+  const predvolene = dnes(); // auto sa zvyčajne zapisuje v deň, keď prišlo
+  const telo = `
+    <p><b>${esc(r.znacka)} ${esc(r.model)}</b> ${esc(r.ecv || '')} · ${esc(r.odberatel)}<br>
+      <span class="tlmene">Prevzaté ${datum(r.datum_od)}, plánované vrátenie ${datum(r.datum_do)}, ${eur(r.denna_sadzba)}/deň bez DPH</span></p>
+    <div class="pole"><label>Skutočný deň vrátenia</label><input type="date" name="datum" value="${predvolene}" max="${dnes()}" min="${pridajDni(r.datum_od, 1)}"></div>
+    <div class="suhrn" id="vr-info"></div>
+    <p class="tlmene">Fakturuje sa podľa skutočného dňa vrátenia. Faktúra sa dá vystaviť až po zapísaní vrátenia.</p>`;
+  const p = okno({
+    nadpis: 'Vrátenie auta', telo,
+    tlacidla: [{ text: 'Späť' }, {
+      text: 'Zapísať vrátenie', trieda: 'hlavne',
+      akcia: async (ctx) => {
+        const { datum: d } = formData(ctx.el);
+        await api(`/prenajmy/${r.id}/vratenie`, { method: 'POST', body: { datum: d } });
+        ctx.zavri(true);
+        hlasenie('Vrátenie auta je zapísané. Prenájom je pripravený na fakturáciu.', 'ok');
+        zobraz();
+      },
+    }],
+  });
+  const el = [...document.querySelectorAll('.prekrytie')].pop();
+  const vstup = $('[name=datum]', el);
+  const info = () => {
+    const d = vstup.value;
+    if (!d) { $('#vr-info', el).innerHTML = 'Zadajte deň vrátenia.'; return; }
+    const dni = rozdielDni(r.datum_od, d);
+    const rozdiel = rozdielDni(r.datum_do, d);
+    const spolu = `Spolu <b>${dniText(dni)}</b> × ${eur(r.denna_sadzba)} = <b>${eur(dni * Number(r.denna_sadzba))}</b> bez DPH.`;
+    let text = rozdiel === 0 ? 'Vrátené v plánovaný deň.'
+      : rozdiel > 0 ? `<b style="color:var(--cervena)">Vrátené o ${dniText(rozdiel)} neskôr</b> ako bolo dohodnuté, doúčtuje sa ${eur(rozdiel * Number(r.denna_sadzba))} bez DPH.`
+        : `Vrátené o ${dniText(-rozdiel)} skôr ako bolo dohodnuté.`;
+    if (r.faktura_id && rozdiel > 0) text += ' Prenájom už je vyfakturovaný, na dni navyše sa vytvorí nadväzujúci prenájom na samostatnú faktúru.';
+    $('#vr-info', el).innerHTML = `${text}<br>${r.faktura_id ? '' : spolu}`;
+  };
+  vstup.oninput = info; info();
+  return p;
+}
+
+async function predlzeniePrenajmu(r) {
+  if (!r) return;
+  if (!localStorage.getItem('pouzivatel')) return hlasenie('Najprv vyberte vľavo dole, kto pracuje.', 'chyba');
+  const odDna = r.datum_do < dnes() ? dnes() : r.datum_do;
+  const telo = `
+    <p><b>${esc(r.znacka)} ${esc(r.model)}</b> ${esc(r.ecv || '')} · ${esc(r.odberatel)}<br>
+      <span class="tlmene">Teraz do ${datum(r.datum_do)}, ${eur(r.denna_sadzba)}/deň bez DPH</span></p>
+    <div class="riadok">
+      <div class="pole"><label>Nový deň vrátenia</label><input type="date" name="datum" value="${pridajDni(odDna, 10)}" min="${pridajDni(r.datum_do, 1)}"></div>
+      <div class="pole"><label>Poznámka (nepovinné)</label><input name="poznamka" placeholder="napr. klient volal 14.12."></div>
+    </div>
+    <div class="suhrn" id="pr-info"></div>
+    <p class="tlmene">Auto ostáva u klienta za rovnakú dennú sadzbu. Systém skontroluje, či auto v predĺženom termíne nemá inú rezerváciu.
+      ${r.faktura_id ? 'Tento prenájom už je vyfakturovaný, preto sa dni navyše zapíšu ako nový nadväzujúci prenájom a vyfakturujú sa samostatne.' : 'Fakturuje sa až po vrátení auta, celý prenájom naraz.'}</p>`;
+  const p = okno({
+    nadpis: 'Predĺžiť prenájom', telo,
+    tlacidla: [{ text: 'Späť' }, {
+      text: 'Predĺžiť', trieda: 'hlavne',
+      akcia: async (ctx) => {
+        const d = formData(ctx.el);
+        await api(`/prenajmy/${r.id}/predlzenie`, { method: 'POST', body: d });
+        ctx.zavri(true);
+        hlasenie(`Prenájom je predĺžený do ${datum(d.datum)}.`, 'ok');
+        zobraz();
+      },
+    }],
+  });
+  const el = [...document.querySelectorAll('.prekrytie')].pop();
+  const vstup = $('[name=datum]', el);
+  const info = () => {
+    const d = vstup.value;
+    const n = d ? rozdielDni(r.datum_do, d) : 0;
+    $('#pr-info', el).innerHTML = n > 0
+      ? `Predĺženie o <b>${dniText(n)}</b> × ${eur(r.denna_sadzba)} = <b>${eur(n * Number(r.denna_sadzba))}</b> bez DPH navyše.`
+      : 'Nový deň vrátenia musí byť neskôr ako pôvodný.';
+  };
+  vstup.oninput = info; info();
+  return p;
 }
 
 async function novyPrenajom(existujuci) {
@@ -737,7 +847,7 @@ stranky.pohoda = async () => {
 };
 
 // ---------- História zmien ----------
-const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
+const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'vrátenie': ['Vrátenie auta', 's-modry'], 'predĺženie': ['Predĺženie', 's-oranzovy'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
 const NAZVY_POLI = { cislo: 'číslo', ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ' };
 function popisZmien(h) {
   if (h.popis) return esc(h.popis);
@@ -879,6 +989,10 @@ stranky.nastavenia = async () => {
             <li><b>Dátum vystavenia</b> faktúry je vždy dnešný deň a nedá sa zmeniť (e-faktúra sa odosiela v deň vystavenia).</li>
             <li><b>Dátum dodania</b> je deň vrátenia auta. Faktúru nejde vystaviť pred dodaním ani neskôr ako ${esc(n.lehota_fakturacie_dni || 15)} dní po dodaní (§ 73 zákona o DPH).</li>
             <li><b>Ochrana pred dvojitou fakturáciou:</b> k jednému prenájmu môže existovať iba jedna platná faktúra.</li>
+            <li>Krátkodobý prenájom sa fakturuje až po zapísaní <b>Vrátenia auta</b> so skutočným dňom vrátenia. Pri neskoršom vrátení sa dni navyše vyfakturujú za rovnakú dennú sadzbu. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>Ak si klient chce auto nechať dlhšie, prenájom sa <b>predĺži</b> (kontroluje sa, či auto nemá ďalšiu rezerváciu). Ak bol prenájom už vyfakturovaný, dni navyše sa zapíšu ako nadväzujúci prenájom so samostatnou faktúrou. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>Auto, ktoré malo byť vrátené a nie je zapísané vrátenie, sa zobrazí ako <b>po termíne vrátenia</b> na Prehľade.</li>
+            <li><b>Vystaviť a stiahnuť XML</b> vystaví doklad rovnako ako bežne (všetky kontroly, história) a hneď ho uloží do XML pre POHODU. Doklad sa potom už neexportuje znova.</li>
             <li>Aplikácia <b>nesleduje úhrady ani splatnosti</b>. Platby, výpisy z banky a upomienky ostávajú v POHODE. Splatnosť (${esc(n.splatnost_dni)} dní) sa iba zapíše do XML.</li>
             <li>DPH ${esc(n.dph_sadzba)} % sa počíta zo <b>súčtu základov</b> na faktúre a zaokrúhľuje na centy (matematicky). Rovnako to robí POHODA pri nastavení „Zaokrúhliť súčet DPH v každej sadzbe“, ktoré aplikácia posiela v XML, a aj e-faktúra (EN 16931). Celková suma dokladu sa nezaokrúhľuje. <span class="predpoklad">PREDPOKLAD</span></li>
             <li><b>EČV</b> sa zapisuje v tvare <b>AA 111AA</b> a je povinné (okrem vyradených áut). <b>VIN</b> musí mať 17 znakov.</li>
@@ -895,6 +1009,7 @@ stranky.nastavenia = async () => {
             <li>Zmluva sa fakturuje buď <b>vopred</b> (začiatkom mesiaca za aktuálny mesiac), alebo <b>za uplynulý mesiac</b>.</li>
             <li>Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = počet dní × (mesačná cena / 30), denná cena zaokrúhlená na centy. <span class="predpoklad">PREDPOKLAD</span></li>
             <li>Termín, autá a ceny sa menia iba <b>dodatkom</b>: predĺženie, skoršie vrátenie, výmena vozidla, zmena ceny. Pri výmene sa staré auto počíta do dňa pred výmenou, nové od dňa výmeny. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li><b>Predĺženie</b> dodatkom môže platiť pre celú zmluvu alebo iba pre jedno auto. Dni navyše vyfakturuje najbližšia mesačná dávka ako doúčtovanie (cena / 30 × dni pri neúplnom mesiaci). <span class="predpoklad">PREDPOKLAD</span></li>
             <li>Dávka porovná, čo sa malo vyfakturovať, s tým, čo už bolo vyfakturované (bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = <b>dobropis</b>. Ten istý mesiac sa preto nedá vyfakturovať dvakrát.</li>
             <li>Dátum dodania pri faktúre zo zmluvy je posledný deň fakturovaného obdobia (§ 19 ods. 3 zákona o DPH). Faktúru vopred je možné vystaviť pred týmto dňom, neskôr ako 15 dní po ňom už nie.</li>
             <li>Dobropis má dátum vystavenia aj dodania dnešný a odkazuje na pôvodnú faktúru. <span class="predpoklad">PREDPOKLAD</span></li>

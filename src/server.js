@@ -103,11 +103,12 @@ trasa('GET', '/api/pouzivatelia', () => db.vyber('pouzivatelia', 'aktivny=is.tru
 trasa('GET', '/api/prehlad', async () => {
   const [prehlad] = await db.vyber('v_prehlad');
   const d = dnes();
-  const [naExport, naFakturaciu, najblizsie, vraciaSa] = await Promise.all([
+  const [naExport, naFakturaciu, najblizsie, vraciaSa, poTermine] = await Promise.all([
     db.vyber('v_faktury', 'stav=neq.stornovana&pohoda_export_id=is.null&select=id,cislo,typ,odberatel,datum_vystavenia,spolu&order=id.desc'),
-    db.vyber('v_prenajmy', `stav=neq.zruseny&faktura_id=is.null&datum_do=lte.${d}&order=fakturovat_do.asc`),
+    db.vyber('v_prenajmy', 'stav=eq.ukonceny&faktura_id=is.null&order=fakturovat_do.asc'),
     db.vyber('v_prenajmy', `stav=eq.rezervacia&datum_od=gte.${d}&order=datum_od.asc&limit=5`),
     db.vyber('v_prenajmy', 'stav=eq.aktivny&order=datum_do.asc&limit=5'),
+    db.vyber('v_prenajmy', 'po_termine=is.true&order=datum_do.asc'),
   ]);
   const davka = await db.funkcia('polozky_navrhu', { p_mesiac: prvyDenMesiaca(d) });
   const doklady = new Set(davka.filter((x) => !x.po_lehote).map((x) => `${x.zmluva_id}-${Number(x.rozdiel) < 0}`));
@@ -116,7 +117,7 @@ trasa('GET', '/api/prehlad', async () => {
     dobropisy: [...doklady].filter((k) => k.endsWith('true')).length,
     lehota_konci: davka.filter((x) => !x.po_lehote && x.fakturovat_do && x.fakturovat_do <= posunDni(d, 3)).length,
   };
-  return { prehlad, naExport, naFakturaciu, najblizsie, vraciaSa, zmluvyNaFakturaciu, dnes: d };
+  return { prehlad, naExport, naFakturaciu, najblizsie, vraciaSa, poTermine, zmluvyNaFakturaciu, dnes: d };
 });
 
 // Odberatelia
@@ -369,9 +370,19 @@ trasa('POST', '/api/prenajmy', async (_, b) => {
 });
 trasa('PUT', '/api/prenajmy/:id', (p, b) => db.uprav('prenajmy', `id=eq.${cislo(p.id)}`, vyber(b, POLIA_PRENAJOM)));
 trasa('POST', '/api/prenajmy/:id/stav', (p, b) => {
-  const povolene = ['rezervacia', 'aktivny', 'ukonceny', 'zruseny'];
+  const povolene = ['rezervacia', 'aktivny', 'zruseny'];
+  if (b.stav === 'ukonceny') throw new ChybaDb('Vrátenie auta zapíšte tlačidlom „Vrátenie auta“ (so skutočným dňom vrátenia).');
   if (!povolene.includes(b.stav)) throw new ChybaDb('Neplatný stav prenájmu.');
   return db.uprav('prenajmy', `id=eq.${cislo(p.id)}`, { stav: b.stav });
+});
+// Vrátenie auta so skutočným dňom a predĺženie prenájmu (všetky pravidlá stráži databáza)
+trasa('POST', '/api/prenajmy/:id/vratenie', async (p, b) => {
+  if (!jeDatum(b.datum)) throw new ChybaDb('Zadajte deň vrátenia auta.');
+  return { id: await db.funkcia('vrat_auto', { p_prenajom_id: cislo(p.id), p_datum: b.datum }) };
+});
+trasa('POST', '/api/prenajmy/:id/predlzenie', async (p, b) => {
+  if (!jeDatum(b.datum)) throw new ChybaDb('Zadajte nový deň vrátenia.');
+  return { id: await db.funkcia('predlz_prenajom', { p_prenajom_id: cislo(p.id), p_datum: b.datum, p_poznamka: b.poznamka || null }) };
 });
 // Dátum vystavenia určuje databáza (vždy dnešný deň), aplikácia ho neposiela.
 trasa('POST', '/api/prenajmy/:id/faktura', async (p) => {
@@ -500,7 +511,7 @@ trasa('POST', '/api/pohoda/export', async (_, b) => {
   const xml = pohoda.vytvorXml(faktury, podla, n, { davka });
   const nazov = `Autoleas_POHODA_${datum}_${faktury.length}fa.xml`;
   await db.funkcia('zaznamenaj_pohoda_export', { p_davka: davka, p_nazov: nazov, p_xml: xml, p_faktury: faktury.map((f) => f.id) });
-  return { davka, nazov_suboru: nazov, pocet: faktury.length, xml };
+  return { davka, nazov_suboru: nazov, pocet: faktury.length, dobropisy: faktury.filter((f) => f.typ === 'dobropis').length, xml };
 });
 trasa('GET', '/api/pohoda/exporty/:id', async (p) => {
   const e = await db.jeden('pohoda_exporty', `id=eq.${cislo(p.id)}`);

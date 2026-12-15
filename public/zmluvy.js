@@ -393,8 +393,11 @@ async function formDodatok(d, typ, otvorene) {
   const autoMoznost = (u) => `<option value="${u.id}" data-cena="${u.mesacna_cena}" data-do="${u.datum_do || ''}">${esc(u.znacka)} ${esc(u.model)} · ${esc(u.ecv_v_case || u.ecv_teraz || 'bez EČV')} · ${eur(u.mesacna_cena)}/mes.</option>`;
   let telo = '';
   if (typ === 'predlzenie') {
-    telo = `<p>Zmluva je teraz do <b>${z.datum_do ? datum(z.datum_do) : 'neurčito'}</b>. Predĺžia sa všetky autá, ktoré sú na zmluve až do jej konca.</p>
-      <div class="pole"><label>Nový posledný deň zmluvy *</label><input type="date" name="datum" value="${z.datum_do ? pridajDni(z.datum_do, 30) : ''}"></div>`;
+    const sKoncom = zoznamAut.filter((u) => u.datum_do);
+    telo = `<p>Zmluva je teraz do <b>${z.datum_do ? datum(z.datum_do) : 'neurčito'}</b>.</p>
+      <div class="pole"><label>Čo sa predlžuje</label><select name="usek_id"><option value="">Celá zmluva (všetky autá, ktoré sú na zmluve až do jej konca)</option>${sKoncom.map(autoMoznost).join('')}</select></div>
+      <div class="pole"><label>Nový posledný deň *</label><input type="date" name="datum" value="${z.datum_do ? pridajDni(z.datum_do, 30) : ''}"></div>
+      <p class="tlmene">Auto ostáva za rovnakú mesačnú cenu. Dni navyše vyfakturuje najbližšia mesačná dávka (pri fakturácii vopred v ďalšom mesiaci, pri fakturácii za uplynulý mesiac po jeho skončení). Ak bol posledný mesiac už vyfakturovaný len pomerne, dávka doúčtuje rozdiel (cena / 30 × dni). Pri jednom aute sa ostatné autá na zmluve nemenia; ak nový dátum presiahne koniec zmluvy, zmluva sa predĺži tiež.</p>`;
   } else if (typ === 'skorsie_vratenie') {
     telo = `<div class="pole"><label>Ktoré auto sa vracia</label><select name="usek_id"><option value="">Všetky autá na zmluve (ukončenie zmluvy)</option>${zoznamAut.map(autoMoznost).join('')}</select></div>
       <div class="pole"><label>Deň vrátenia (posledný deň nájmu) *</label><input type="date" name="datum" value="${dnesD}"></div>
@@ -438,6 +441,13 @@ async function formDodatok(d, typ, otvorene) {
     }],
   });
   const el = posledneOkno();
+  if (typ === 'predlzenie') {
+    const usek = $('[name=usek_id]', el), datumI = $('[name=datum]', el);
+    usek.addEventListener('change', () => {
+      const koniec = usek.value ? usek.selectedOptions[0].dataset.do : z.datum_do;
+      if (koniec) datumI.value = pridajDni(koniec, 30);
+    });
+  }
   if (typ === 'vymena_vozidla' || typ === 'zmena_ceny') {
     const usek = $('[name=usek_id]', el), cena = $('[name=cena]', el);
     const prepocet = () => {
@@ -536,7 +546,8 @@ stranky.davka = async () => {
         : `<div class="prazdne">Za ${mesiacText(d.mesiac)} nie je čo fakturovať. Všetky zmluvy sú vyfakturované.</div>`}
       <div class="suhrn" style="margin-top:12px; display:flex; align-items:center; gap:12px; flex-wrap:wrap">
         <div>Vybrané: <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov, spolu <b>${eur(suma(vybrane))}</b></div><span class="spacer"></span>
-        <button class="hlavne" id="dv-vystavit" ${vybrane.length ? '' : 'disabled'}>Vystaviť dávku</button>
+        <button id="dv-vystavit" ${vybrane.length ? '' : 'disabled'}>Vystaviť dávku</button>
+        <button class="hlavne" id="dv-vystavit-xml" ${vybrane.length ? '' : 'disabled'} title="Vystaví doklady a hneď ich uloží do XML pre POHODU">Vystaviť a stiahnuť XML</button>
       </div>
       <p class="tlmene">Vystavené doklady sa objavia vo Faktúrach a v Exporte do POHODY. Rovnaký mesiac sa nedá vyfakturovať dvakrát: systém vždy fakturuje iba rozdiel oproti tomu, čo už bolo vyfakturované.</p>
     </div>
@@ -570,16 +581,20 @@ stranky.davka = async () => {
       posledneOkno().querySelector('.okno').classList.add('siroke');
     };
   });
-  $('#dv-vystavit').onclick = async () => {
+  const vystavDavku = async (sXml) => {
     if (!pracuje()) return;
     const nepodp = vybrane.filter((x) => x.bez_podpisu).map((x) => x.zmluva_cislo).filter((v, i, a) => a.indexOf(v) === i);
-    const ok = await potvrd('Vystaviť dávku', `Vystaví sa <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov s dnešným dátumom, spolu <b>${eur(suma(vybrane))}</b>. Vystavené doklady už nie je možné upravovať, iba stornovať.${nepodp.length ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> zmluvy ${nepodp.map(esc).join(', ')} nemajú podpísané PDF.</span>` : ''}`, 'Vystaviť');
+    const ok = await potvrd(sXml ? 'Vystaviť dávku a stiahnuť XML' : 'Vystaviť dávku', `Vystaví sa <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov s dnešným dátumom, spolu <b>${eur(suma(vybrane))}</b>. Vystavené doklady už nie je možné upravovať, iba stornovať.${nepodp.length ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> zmluvy ${nepodp.map(esc).join(', ')} nemajú podpísané PDF.</span>` : ''}${sXml ? '<br><br>Vystavené doklady sa hneď uložia do XML súboru pre POHODU (rovnako ako v Exporte do POHODY).' : ''}`, sXml ? 'Vystaviť a stiahnuť' : 'Vystaviť');
     if (!ok) return;
     try {
       const r = await api('/davka', { method: 'POST', body: { mesiac: d.mesiac, zmluvy: [...new Set(vybrane.map((x) => x.zmluva_id))] } });
-      hlasenie(`Vystavené: ${r.faktury.map((f) => `${f.typ === 'dobropis' ? 'dobropis' : 'faktúra'} ${f.cislo}`).join(', ')}. Nájdete ich v Exporte do POHODY.`, 'ok');
+      const vystavene = `Vystavené: ${r.faktury.map((f) => `${f.typ === 'dobropis' ? 'dobropis' : 'faktúra'} ${f.cislo}`).join(', ')}.`;
       davkaVyber = null;
+      if (sXml) return exportujAStiahni(r.faktury.map((f) => f.id), vystavene);
+      hlasenie(`${vystavene} Nájdete ich v Exporte do POHODY.`, 'ok');
       zobraz();
     } catch (e) { hlasenie(e.message, 'chyba'); }
   };
+  $('#dv-vystavit').onclick = () => vystavDavku(false);
+  $('#dv-vystavit-xml').onclick = () => vystavDavku(true);
 };
