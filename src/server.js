@@ -22,7 +22,8 @@ const VEREJNE = path.join(KOREN, 'public');
 // ---------------------------------------------------------------------
 const POLIA_ODBERATEL = ['typ', 'nazov', 'meno', 'priezvisko', 'ico', 'dic', 'ic_dph', 'ulica', 'mesto', 'psc', 'krajina',
   'email', 'telefon', 'register', 'peppol_id', 'efaktura', 'zdroj_udajov'];
-const POLIA_AUTO = ['vin', 'ecv', 'znacka', 'model', 'rok', 'palivo', 'denna_sadzba', 'stav'];
+// Rok výroby, palivo, stav ani sadzba sa pri aute nezadávajú (cena patrí k prenájmu alebo zmluve).
+const POLIA_AUTO = ['vin', 'ecv', 'znacka', 'model'];
 const POLIA_PRENAJOM = ['auto_id', 'odberatel_id', 'datum_od', 'datum_do', 'denna_sadzba', 'poznamka'];
 
 function vyber(data, polia) {
@@ -71,8 +72,6 @@ function pripravAuto(b) {
   const a = vyber(b, POLIA_AUTO);
   if (a.vin) a.vin = a.vin.toUpperCase().replace(/\s+/g, '');
   if (typeof a.ecv === 'string') a.ecv = a.ecv.trim().toUpperCase() || null; // tvar AA 111AA zjednotí databáza
-  if (a.denna_sadzba === '') a.denna_sadzba = null;
-  if (a.rok === '') a.rok = null;
   return a;
 }
 
@@ -359,16 +358,16 @@ trasa('POST', '/api/prenajmy', async (_, b) => {
   const p = vyber(b, POLIA_PRENAJOM);
   if (!p.auto_id || !p.odberatel_id) throw new ChybaDb('Vyberte auto aj odberateľa.');
   if (!jeDatum(p.datum_od) || !jeDatum(p.datum_do)) throw new ChybaDb('Zadajte dátum prevzatia aj vrátenia.');
-  if (p.denna_sadzba === null || p.denna_sadzba === undefined || p.denna_sadzba === '') {
-    const auto = await db.jeden('auta', `id=eq.${cislo(p.auto_id)}`);
-    if (!auto) throw new ChybaDb('Vybrané auto neexistuje.');
-    p.denna_sadzba = auto.denna_sadzba;
-    if (p.denna_sadzba === null) throw new ChybaDb('Toto auto nemá dennú sadzbu. Zadajte ju do prenájmu (alebo ju doplňte v karte auta).');
+  if (p.denna_sadzba === null || p.denna_sadzba === undefined || p.denna_sadzba === '' || !(Number(p.denna_sadzba) > 0)) {
+    throw new ChybaDb('Zadajte dennú sadzbu bez DPH dohodnutú pre tento prenájom.');
   }
   p.stav = p.datum_od <= dnes() ? 'aktivny' : 'rezervacia';
   return db.vloz('prenajmy', p);
 });
-trasa('PUT', '/api/prenajmy/:id', (p, b) => db.uprav('prenajmy', `id=eq.${cislo(p.id)}`, vyber(b, POLIA_PRENAJOM)));
+trasa('PUT', '/api/prenajmy/:id', (p, b) => {
+  if ('denna_sadzba' in b && !(Number(b.denna_sadzba) > 0)) throw new ChybaDb('Zadajte dennú sadzbu bez DPH dohodnutú pre tento prenájom.');
+  return db.uprav('prenajmy', `id=eq.${cislo(p.id)}`, vyber(b, POLIA_PRENAJOM));
+});
 trasa('POST', '/api/prenajmy/:id/stav', (p, b) => {
   const povolene = ['rezervacia', 'aktivny', 'zruseny'];
   if (b.stav === 'ukonceny') throw new ChybaDb('Vrátenie auta zapíšte tlačidlom „Vrátenie auta“ (so skutočným dňom vrátenia).');

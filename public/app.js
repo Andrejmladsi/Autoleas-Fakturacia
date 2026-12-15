@@ -157,7 +157,7 @@ stranky.prehlad = async () => {
     ${poTermine.length ? `<div class="chyba-box"><b>Po termíne vrátenia (${poTermine.length}):</b> ${poTermine.map((r) => `${esc(r.znacka)} ${esc(r.model)} ${esc(r.ecv || '')} – ${esc(r.odberatel)}, malo sa vrátiť ${datum(r.datum_do)}`).join('; ')}.
       Ak auto už prišlo, zapíšte <b>Vrátenie auta</b> so skutočným dňom. Ak si ho klient nechá dlhšie, prenájom <b>Predĺžte</b>. <a href="#prenajmy">Prejsť na prenájmy →</a></div>` : ''}
     <div class="mriezka kpi">
-      ${kpi('Prenajaté autá dnes', `${p.auta_prenajate_dnes} / ${p.auta_aktivne}`, 'z áut v prevádzke')}
+      ${kpi('Prenajaté autá dnes', `${p.auta_prenajate_dnes} / ${p.auta_aktivne}`, 'z áut v evidencii')}
       ${kpi('Aktívne zmluvy', p.zmluvy_aktivne, `${p.auta_na_zmluvach_dnes} áut na zmluvách${p.zmluvy_bez_podpisu ? ` · <span style="color:var(--cervena)">${p.zmluvy_bez_podpisu} bez podpisu</span>` : ''}`)}
       ${kpi('Čaká na fakturáciu', p.prenajmy_na_fakturaciu + zf.doklady, `${zf.doklady} dokladov v dávke (${zf.dobropisy} dobropisy), ${p.prenajmy_na_fakturaciu} prenájmov`, (p.prenajmy_lehota_konci > 0 || zf.lehota_konci > 0) ? 'varovanie' : (p.prenajmy_na_fakturaciu + zf.doklady) > 0 ? 'akcia' : '')}
       ${kpi('Čaká na export do POHODY', p.na_export_pohoda, p.na_export_pohoda ? `${eur(p.na_export_suma)} s DPH` : 'všetko je v POHODE', p.na_export_pohoda ? 'akcia' : '')}
@@ -424,7 +424,7 @@ async function novyPrenajom(existujuci) {
     </div>
     <div class="pole"><label>Auto <span class="tlmene" id="volne-info"></span></label><select name="auto_id"></select></div>
     <div class="riadok">
-      <div class="pole"><label>Denná sadzba bez DPH (€)</label><input type="number" step="0.01" min="0" name="denna_sadzba" value="${e.denna_sadzba ?? ''}"></div>
+      <div class="pole"><label>Denná sadzba bez DPH (€) *</label><input type="number" step="0.01" min="0" name="denna_sadzba" value="${e.denna_sadzba ?? ''}"></div>
       <div class="pole"><label>Poznámka</label><input name="poznamka" value="${esc(e.poznamka || '')}"></div>
     </div>
     <div class="suhrn" id="suhrn"></div>`;
@@ -446,13 +446,14 @@ async function novyPrenajom(existujuci) {
   let volne = [];
 
   const prepocitaj = () => {
-    const a = auta.find((x) => String(x.id) === sel.value);
     const dni = od.value && doo.value ? rozdielDni(od.value, doo.value) : 0;
-    const s = Number(sadzba.value || (a ? a.denna_sadzba : 0));
-    $('#suhrn', el).innerHTML = dni > 0
-      ? `<b>${dniText(dni)}</b> × ${eur(s)} = <b>${eur(dni * s)}</b> bez DPH <span class="tlmene">(cena sa vypočíta pri vystavení faktúry)</span>`
-      : '<span style="color:var(--cervena)">Dátum vrátenia musí byť neskôr ako dátum prevzatia.</span>';
+    const s = Number(sadzba.value || 0);
+    $('#suhrn', el).innerHTML = dni <= 0 ? '<span style="color:var(--cervena)">Dátum vrátenia musí byť neskôr ako dátum prevzatia.</span>'
+      : !sadzba.value ? `<b>${dniText(dni)}</b>. Zadajte dennú sadzbu dohodnutú pre tento prenájom.`
+      : `<b>${dniText(dni)}</b> × ${eur(s)} = <b>${eur(dni * s)}</b> bez DPH <span class="tlmene">(cena sa vypočíta pri vystavení faktúry)</span>`
+      ;
   };
+  sadzba.oninput = prepocitaj;
   const nacitajVolne = async () => {
     const povodne = sel.value || (existujuci ? String(existujuci.auto_id) : '');
     if (!od.value || !doo.value || doo.value <= od.value) { sel.innerHTML = '<option value="">— najprv zadajte termín —</option>'; prepocitaj(); return; }
@@ -464,14 +465,10 @@ async function novyPrenajom(existujuci) {
     }
     $('#volne-info', el).textContent = `– v tomto termíne je voľných ${volne.length} z ${auta.filter((a) => a.stav === 'aktivne').length} áut`;
     sel.innerHTML = '<option value="">— vyberte auto —</option>' + volne.map((a) =>
-      `<option value="${a.id}" ${String(a.id) === povodne ? 'selected' : ''}>${esc(a.znacka)} ${esc(a.model)} · ${esc(a.ecv || 'bez EČV')} · VIN …${esc(a.vin.slice(-6))} · ${eur(a.denna_sadzba)}/deň</option>`).join('');
+      `<option value="${a.id}" ${String(a.id) === povodne ? 'selected' : ''}>${esc(a.znacka)} ${esc(a.model)} · ${esc(a.ecv || 'bez EČV')} · VIN …${esc(a.vin.slice(-6))}</option>`).join('');
     prepocitaj();
   };
-  sel.onchange = () => {
-    const a = auta.find((x) => String(x.id) === sel.value);
-    if (a && !existujuci) sadzba.value = a.denna_sadzba;
-    prepocitaj();
-  };
+  sel.onchange = prepocitaj;
   od.onchange = () => { if (doo.value <= od.value) doo.value = pridajDni(od.value, 1); nacitajVolne(); };
   doo.onchange = nacitajVolne;
   sadzba.oninput = prepocitaj;
@@ -889,20 +886,19 @@ stranky.historia = async () => {
 stranky.auta = async () => {
   const [zoznam, prenajmy, useky] = await Promise.all([api('/auta'), api('/prenajmy'), api('/zmluvy-auta')]);
   const d = dnes();
-  const teraz = (a) => prenajmy.find((r) => r.auto_id === a.id && r.stav !== 'zruseny' && r.datum_od <= d && r.datum_do > d)
+  const teraz = (a) => prenajmy.find((r) => r.auto_id === a.id && (r.stav === 'aktivny' || (r.stav !== 'zruseny' && r.datum_od <= d && r.datum_do > d)))
     || useky.filter((u) => u.auto_id === a.id && u.datum_od <= d && (!u.datum_do || u.datum_do >= d))
       .map((u) => ({ odberatel: u.odberatel, zmluva: u.zmluva_cislo, datum_do: u.datum_do }))[0];
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Autá</h1><div class="podnadpis">Vozový park na prenájom. Auto je určené číslom VIN, EČV sa môže meniť.</div></div>
       <button class="hlavne" id="novy">+ Nové auto</button></div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>EČV</th><th>Auto</th><th>VIN</th><th class="cislo">Sadzba/deň</th><th>Stav</th><th>Dnes</th><th></th></tr></thead>
+      <thead><tr><th>EČV</th><th>Auto</th><th>VIN</th><th>Dnes</th><th></th></tr></thead>
       <tbody>${zoznam.map((a) => { const t = teraz(a); return `<tr>
-        <td class="nowrap"><b>${esc(a.ecv || '—')}</b></td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}<div class="tlmene">${[a.rok, a.palivo].filter(Boolean).map(esc).join(' · ')}</div></td><td><code>${esc(a.vin)}</code></td>
-        <td class="cislo">${a.denna_sadzba === null ? '<span class="tlmene">—</span>' : eur(a.denna_sadzba)}</td><td>${stitok(STAV_AUTA[a.stav])}</td>
-        <td>${t ? `${stitok([t.zmluva ? 'Na zmluve' : 'Prenajaté', 's-oranzovy'])}<div class="tlmene orez" style="max-width:220px" title="${esc(t.odberatel)}">${esc(t.odberatel)}</div><div class="tlmene">${t.zmluva ? esc(t.zmluva) + ' · ' : ''}${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</div>` : a.stav === 'aktivne' ? stitok(['Voľné', 's-zeleny']) : ''}</td>
+        <td class="nowrap"><b>${esc(a.ecv || '—')}</b></td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}</td><td><code>${esc(a.vin)}</code></td>
+        <td>${t ? `${stitok([t.zmluva ? 'Na zmluve' : 'Prenajaté', 's-oranzovy'])}<div class="tlmene orez" style="max-width:220px" title="${esc(t.odberatel)}">${esc(t.odberatel)}</div><div class="tlmene">${t.zmluva ? esc(t.zmluva) + ' · ' : ''}${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</div>${t.po_termine ? stitok(['Po termíne vrátenia', 's-cerveny']) : ''}` : a.stav === 'aktivne' ? stitok(['Voľné', 's-zeleny']) : stitok(STAV_AUTA[a.stav])}</td>
         <td class="akcie"><button class="male" data-upravit="${a.id}">Upraviť</button> <button class="male" data-historia="${a.id}">História</button> <button class="male nebezpecne" data-zmazat="${a.id}">Zmazať</button></td>
-      </tr>`; }).join('') || '<tr><td colspan="7" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}</tbody>
+      </tr>`; }).join('') || '<tr><td colspan="5" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}</tbody>
     </table></div>`;
   $('#novy').onclick = () => formAuto();
   obsah.querySelectorAll('[data-historia]').forEach((b) => { b.onclick = () => oknoHistorie('auta', b.dataset.historia); });
@@ -921,13 +917,9 @@ function formAuto(a = {}, { vnorene = false } = {}) {
   const promise = okno({
     nadpis: a.id ? 'Upraviť auto' : 'Nové auto',
     telo: `${pole('vin', 'VIN (17 znakov) *', 'text', `maxlength="17" style="font-family:monospace;text-transform:uppercase" ${a.id ? 'readonly title="VIN sa po založení auta nemení"' : ''}`)}
-      <div class="riadok">${pole('ecv', 'EČV * <span class="tlmene">(tvar AA 111AA, môže sa meniť)</span>', 'text', 'maxlength="9" placeholder="BL 123AB" style="text-transform:uppercase"')}${pole('rok', 'Rok výroby', 'number', 'min="1990" max="2100"')}</div>
+      ${pole('ecv', 'EČV * <span class="tlmene">(tvar AA 111AA, môže sa meniť)</span>', 'text', 'maxlength="9" placeholder="BL 123AB" style="text-transform:uppercase"')}
       <div class="riadok">${pole('znacka', 'Značka *')}${pole('model', 'Model *')}</div>
-      <div class="riadok3">
-        <div class="pole"><label>Palivo</label><select name="palivo">${['diesel', 'benzín', 'hybrid', 'elektro', 'LPG'].map((p) => `<option ${a.palivo === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
-        ${pole('denna_sadzba', 'Sadzba/deň bez DPH <span class="tlmene">(krátkodobý prenájom)</span>', 'number', 'step="0.01" min="0"')}
-        <div class="pole"><label>Stav</label><select name="stav">${Object.entries(STAV_AUTA).map(([k, [n]]) => `<option value="${k}" ${a.stav === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-      </div>`,
+      <p class="tlmene">Cena sa pri aute nezadáva. To isté auto sa môže prenajať za rôzne ceny, cenu určuje až konkrétny prenájom (za deň) alebo zmluva (za mesiac).</p>`,
     tlacidla: [{ text: 'Zrušiť' }, {
       text: 'Uložiť', trieda: 'hlavne',
       akcia: async (ctx) => {
@@ -936,9 +928,7 @@ function formAuto(a = {}, { vnorene = false } = {}) {
         if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(d.vin)) throw new Error('VIN musí mať presne 17 znakov (písmená a číslice, bez I, O a Q).');
         if (!d.znacka.trim() || !d.model.trim()) throw new Error('Vyplňte značku a model.');
         d.ecv = formatEcv(d.ecv);
-        if (d.stav !== 'vyradene' && !jeEcv(d.ecv)) throw new Error('EČV je povinné a musí mať tvar AA 111AA (2 písmená okresu, medzera, 3 číslice a 2 písmená, napr. BL 123AB).');
-        if (d.rok === '') d.rok = null;
-        if (d.denna_sadzba === '') d.denna_sadzba = null;
+        if (!jeEcv(d.ecv)) throw new Error('EČV je povinné a musí mať tvar AA 111AA (2 písmená okresu, medzera, 3 číslice a 2 písmená, napr. BL 123AB).');
         const ulozene = await api(a.id ? `/auta/${a.id}` : '/auta', { method: a.id ? 'PUT' : 'POST', body: d });
         ctx.zavri(ulozene || true); hlasenie('Auto bolo uložené.', 'ok'); if (!vnorene) zobraz();
       },
@@ -984,7 +974,6 @@ stranky.nastavenia = async () => {
           <ol class="pravidla">
             <li>To isté auto nemôže byť prenajaté dvom zákazníkom v rovnakom čase. V deň vrátenia ho môže prevziať ďalší zákazník. <span class="predpoklad">PREDPOKLAD</span></li>
             <li>Auto je určené číslom <b>VIN</b>. EČV sa môže meniť, každá zmena sa zapíše do histórie a na faktúre ostane EČV z času prenájmu.</li>
-            <li>Auto v servise alebo vyradené sa nedá prenajať.</li>
             <li>Počet fakturovaných dní = dátum vrátenia − dátum prevzatia. <span class="predpoklad">PREDPOKLAD</span></li>
             <li><b>Dátum vystavenia</b> faktúry je vždy dnešný deň a nedá sa zmeniť (e-faktúra sa odosiela v deň vystavenia).</li>
             <li><b>Dátum dodania</b> je deň vrátenia auta. Faktúru nejde vystaviť pred dodaním ani neskôr ako ${esc(n.lehota_fakturacie_dni || 15)} dní po dodaní (§ 73 zákona o DPH).</li>

@@ -224,6 +224,11 @@ create trigger trg_priprav_auto before insert or update on public.auta
 -- Staršie záznamy (BL123AB) prepíšeme na jednotný tvar BL 123AB, bez zápisu do histórie.
 select set_config('app.bez_historie', '1', true);
 update public.auta set ecv = substr(ecv, 1, 2) || ' ' || substr(ecv, 3) where ecv ~ '^[A-Z]{2}[0-9]{3}[A-Z]{2}$';
+-- Stav auta (servis/vyradené) sa v aplikácii už nezadáva: autá s EČV vrátime do prevádzky,
+-- aby ich nič neblokovalo. Rok výroby, palivo a sadzba ostávajú v databáze, aplikácia ich nepoužíva.
+update public.auta a set stav = 'aktivne'
+ where a.stav <> 'aktivne' and a.ecv is not null
+   and not exists (select 1 from public.auta b where b.ecv = a.ecv and b.id <> a.id and b.stav <> 'vyradene');
 select set_config('app.bez_historie', '', true);
 
 -- ---------- Prenájmy --------------------------------------------------

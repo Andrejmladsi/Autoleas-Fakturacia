@@ -86,8 +86,8 @@ begin
     ('WF0XXXTTGXP000110', 'BL110AA', 'Ford',       'Transit Custom', 2023, 'diesel', 70.00, 'aktivne'),
     ('VF1FL000X6N000111', 'BL111AA', 'Renault',    'Trafic',         2022, 'diesel', 66.00, 'aktivne'),
     ('WBA8E1105P0000112', 'BL112AA', 'BMW',        '320d Touring',   2023, 'diesel', 89.00, 'aktivne'),
-    ('VF3MCYHZRN0000113', 'BL113AA', 'Peugeot',    '3008',           2022, 'diesel', 55.00, 'servis'),
-    ('UU1HSDAG5M0000114', null,      'Dacia',      'Duster',         2021, 'benzín', 35.00, 'vyradene'),
+    ('VF3MCYHZRN0000113', 'BL113AA', 'Peugeot',    '3008',           2022, 'diesel', 55.00, 'aktivne'),
+    ('UU1HSDAG5M0000114', 'BL114AA', 'Dacia',      'Duster',         2021, 'benzín', 35.00, 'aktivne'),
     -- autá na dlhodobý nájom (zmluvy)
     ('WF0XXXTTGXR000115', 'BL115BB', 'Ford',       'Transit',        2024, 'diesel', 75.00, 'aktivne'),
     ('WF0XXXTTGXR000116', 'BL116BB', 'Ford',       'Transit',        2024, 'diesel', 75.00, 'aktivne'),
