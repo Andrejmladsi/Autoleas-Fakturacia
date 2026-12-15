@@ -38,7 +38,11 @@
     .peciatka.storno { color: #b91c1c; }
     .peciatka.uhradene { color: #047857; }
     .demo { color: #b45309; font-weight: 600; }
+    .historia { max-width: 210mm; margin: 0 auto 40px; background: #fff; padding: 14px 18px; border-radius: 8px; font-size: 13px; }
+    .historia h3 { margin: 0 0 6px; font-size: 14px; }
+    .historia td { padding: 5px 8px; }
     @media print {
+      .historia { display: none; }
       body { background: #fff; }
       .lista { display: none; }
       .strana { box-shadow: none; margin: 0; max-width: none; min-height: auto; padding: 0; }
@@ -50,6 +54,7 @@
 <body>
   <div class="lista"><button onclick="window.close()">Zavrieť</button><button class="hlavne" onclick="window.print()">Tlačiť / Uložiť ako PDF</button></div>
   <div class="strana" id="faktura">Načítavam…</div>
+  <div class="historia" id="historia"></div>
 <script>
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const eurF = new Intl.NumberFormat('sk-SK', { style: 'currency', currency: 'EUR' });
@@ -78,6 +83,7 @@
           <div>${esc(d.dodavatel_ulica)}</div><div>${esc(d.dodavatel_psc)} ${esc(d.dodavatel_mesto)}</div>
           <div style="margin-top:6px">IČO: ${esc(d.dodavatel_ico)} · DIČ: ${esc(d.dodavatel_dic)}</div>
           <div>IČ DPH: ${esc(d.dodavatel_ic_dph)}</div>
+          ${d.dodavatel_peppol_id ? `<div>Peppol ID: ${esc(d.dodavatel_peppol_id)}</div>` : ''}
           <div style="color:#6b7280;font-size:12px;margin-top:4px">${esc(d.dodavatel_register)}</div>
         </div>
         <div class="box odb"><h3>Odberateľ</h3>
@@ -85,6 +91,8 @@
           <div>${esc(o.ulica || '')}</div><div>${esc(o.psc || '')} ${esc(o.mesto || '')}</div>
           ${o.ico ? `<div style="margin-top:6px">IČO: ${esc(o.ico)}${o.dic ? ' · DIČ: ' + esc(o.dic) : ''}</div>` : ''}
           ${o.ic_dph ? `<div>IČ DPH: ${esc(o.ic_dph)}</div>` : ''}
+          ${o.peppol_id ? `<div>Peppol ID: ${esc(o.peppol_id)}</div>` : ''}
+          ${o.krajina && o.krajina !== 'SK' ? `<div>${esc(o.krajina)}</div>` : ''}
         </div>
       </div>
       <div class="udaje">
@@ -108,7 +116,11 @@
         <div><small>Variabilný symbol</small><b>${esc(f.cislo)}</b></div>
         <div><small>Suma na úhradu</small><b>${eur(f.spolu)}</b></div>
       </div>
-      <div class="pata">Faktúra slúži zároveň ako daňový doklad. Vystavené v systéme Autoleas Fakturácia (demo verzia).</div>`;
+      <div class="pata">Faktúra slúži zároveň ako daňový doklad. Vystavil: ${esc(f.vystavil || '—')}. Vystavené v systéme Autoleas Fakturácia (demo verzia).</div>`;
+    const h = document.getElementById('historia');
+    h.innerHTML = `<h3>Záznam o faktúre (nezobrazuje sa pri tlači)</h3>
+      <div>${f.efaktura ? 'Odberateľ prijíma e-faktúry – v ostrej verzii sa faktúra odošle cez Peppol v deň vystavenia.' : 'Odberateľ nemá overený príjem e-faktúr – faktúra sa posiela ako PDF.'}</div>
+      <table><tbody>${(data.historia || []).map((x) => `<tr><td>${new Date(x.kedy).toLocaleString('sk-SK')}</td><td>${esc(x.pouzivatel || '—')}</td><td>${esc(x.popis || x.akcia)}</td></tr>`).join('')}</tbody></table>`;
   })();
 </script>
 </body>

@@ -1,0 +1,157 @@
+// Vyhľadávanie v overených verejných registroch.
+//  - Register právnických osôb (RPO), Štatistický úrad SR: názov, sídlo, zápis v registri (licencia CC BY 4.0)
+//  - Register účtovných závierok (RegisterUZ), Ministerstvo financií SR: DIČ
+//  - VIES, Európska komisia: platnosť IČ DPH
+//  - Peppol Directory (OpenPeppol): či firma prijíma e-faktúry cez sieť Peppol
+
+const TIMEOUT_MS = 12000;
+
+async function ziskajJson(url) {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), TIMEOUT_MS);
+  try {
+    const r = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'autoleas-fakturacia-demo' }, signal: ac.signal });
+    const text = await r.text();
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return text ? JSON.parse(text) : null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+const aktualne = (zoznam) => (zoznam || []).filter((x) => !x.validTo);
+const posledne = (zoznam) => {
+  const a = aktualne(zoznam);
+  return a.length ? a[a.length - 1] : null;
+};
+
+// ---------- RPO ----------
+async function rpo(ico) {
+  const url = `https://api.statistics.sk/rpo/v1/search?identifier=${ico}`;
+  // register občas krátko neodpovedá (HTTP 503), preto jeden pokus zopakujeme
+  const data = await ziskajJson(url).catch(() => new Promise((ok) => setTimeout(ok, 800)).then(() => ziskajJson(url)));
+  const vysledky = (data && data.results) || [];
+  if (!vysledky.length) return null;
+  // ak je viac záznamov, uprednostníme ten, ktorý má platný názov (nezaniknutý)
+  const r = vysledky.find((x) => posledne(x.fullNames)) || vysledky[0];
+  const nazov = posledne(r.fullNames) || (r.fullNames || []).slice(-1)[0];
+  const adresa = posledne(r.addresses) || (r.addresses || []).slice(-1)[0] || {};
+  const reg = r.sourceRegister || {};
+  const urad = posledne(reg.registrationOffices);
+  const cislo = posledne(reg.registrationNumbers);
+  const ulica = [adresa.street || (adresa.municipality && adresa.municipality.value), [adresa.regNumber || null, adresa.buildingNumber].filter(Boolean).join('/')]
+    .filter(Boolean).join(' ');
+  return {
+    nazov: nazov ? nazov.value : null,
+    ulica: ulica || null,
+    mesto: adresa.municipality ? adresa.municipality.value : null,
+    psc: adresa.postalCodes && adresa.postalCodes[0] ? adresa.postalCodes[0].replace(/^(\d{3})(\d{2})$/, '$1 $2') : null,
+    register: [reg.value && reg.value.value, urad && urad.value, cislo && cislo.value].filter(Boolean).join(', ') || null,
+    zaniknuta: !posledne(r.fullNames) || Boolean(r.termination),
+    vznik: r.establishment || null,
+  };
+}
+
+// ---------- RegisterUZ (DIČ) ----------
+async function registerUz(ico) {
+  const zoznam = await ziskajJson(`https://www.registeruz.sk/cruz-public/api/uctovne-jednotky?zmenene-od=2000-01-01&ico=${ico}`);
+  const ids = (zoznam && zoznam.id) || [];
+  for (const id of ids.slice(-5).reverse()) {
+    const u = await ziskajJson(`https://www.registeruz.sk/cruz-public/api/uctovna-jednotka?id=${id}`);
+    if (u && u.stav !== 'ZMAZANÉ' && u.ico === ico) {
+      return {
+        nazov: u.nazovUJ || null,
+        dic: u.dic && /^\d{10}$/.test(u.dic) ? u.dic : null,
+        ulica: u.ulica || null,
+        mesto: u.mesto || null,
+        psc: u.psc ? u.psc.replace(/^(\d{3})(\d{2})$/, '$1 $2') : null,
+        zrusena: u.datumZrusenia || null,
+      };
+    }
+  }
+  return null;
+}
+
+// ---------- VIES (IČ DPH) ----------
+async function vies(dic) {
+  const v = await ziskajJson(`https://ec.europa.eu/taxation_customs/vies/rest-api/ms/SK/vat/${dic}`);
+  if (!v) return null;
+  if (v.userError && !['VALID', 'INVALID'].includes(v.userError)) throw new Error(v.userError);
+  return { platne: Boolean(v.isValid), ic_dph: v.isValid ? `SK${dic}` : null, nazov: v.name && v.name !== '---' ? v.name : null };
+}
+
+// ---------- Peppol ----------
+// Slovenské Peppol ID má tvar 0245:DIČ (0245 = slovenská schéma, DIČ má 10 číslic).
+const peppolId = (dic) => `0245:${dic}`;
+
+// Peppol Directory: verejný zoznam účastníkov siete Peppol
+async function peppolDirectory(pid) {
+  const d = await ziskajJson(`https://directory.peppol.eu/search/1.0/json?participant=${encodeURIComponent('iso6523-actorid-upis::' + pid)}`);
+  const m = d && d.matches && d.matches[0];
+  if (!m) return { najdeny: false };
+  const nazov = m.entities && m.entities[0] && m.entities[0].name && m.entities[0].name[0] && m.entities[0].name[0].name;
+  const faktury = (m.docTypes || []).some((t) => /Invoice-2::Invoice/.test(t.value));
+  return { najdeny: true, nazov: nazov || null, prijimaFaktury: faktury || !(m.docTypes || []).length, registrovany: m.entities && m.entities[0] && m.entities[0].regDate };
+}
+
+async function overEfakturu(dic) {
+  const pid = peppolId(dic);
+  let d = null;
+  try { d = await peppolDirectory(pid); } catch { d = null; }
+  return {
+    peppol_id: pid,
+    // „neprijíma“ znamená: Peppol Directory firmu nepozná (firma ešte nemá digitálneho poštára
+    // alebo sa nedala zverejniť v zozname). Ak Directory neodpovie, stav ostáva neoverený.
+    stav: d ? (d.najdeny && d.prijimaFaktury ? 'prijima' : 'neprijima') : 'neovereny',
+    directory: d,
+    nazov: d && d.nazov,
+  };
+}
+
+// Spoločné vyhľadanie podľa IČO alebo DIČ
+async function vyhladaj(vstup) {
+  const q = String(vstup || '').replace(/\s+/g, '').toUpperCase().replace(/^SK/, '');
+  const zdroje = [];
+  const chyby = [];
+  let ico = null, dic = null;
+  if (/^\d{8}$/.test(q)) ico = q;
+  else if (/^\d{10}$/.test(q)) dic = q;
+  else if (/^0245:\d{10}$/.test(q)) dic = q.slice(5);
+  else throw Object.assign(new Error('Zadajte IČO (8 číslic) alebo DIČ (10 číslic).'), { status: 400 });
+
+  let firma = { ico, dic };
+  if (ico) {
+    const [r, u] = await Promise.allSettled([rpo(ico), registerUz(ico)]);
+    if (r.status === 'fulfilled' && r.value) { Object.assign(firma, r.value); zdroje.push('Register právnických osôb (ŠÚ SR)'); }
+    else if (r.status === 'rejected') chyby.push('Register právnických osôb je momentálne nedostupný.');
+    if (u.status === 'fulfilled' && u.value) {
+      const v = u.value;
+      firma.dic = v.dic || firma.dic;
+      for (const k of ['nazov', 'ulica', 'mesto', 'psc']) if (!firma[k] && v[k]) firma[k] = v[k];
+      if (v.zrusena) firma.zaniknuta = true;
+      zdroje.push('Register účtovných závierok (MF SR)');
+    } else if (u.status === 'rejected') chyby.push('Register účtovných závierok je momentálne nedostupný.');
+    if (!firma.nazov) {
+      return { najdene: false, firma, zdroje, chyby, sprava: chyby.length ? chyby.join(' ') : 'Firma s týmto IČO sa v registroch nenašla.' };
+    }
+  }
+  dic = firma.dic;
+  let efaktura = null;
+  if (dic) {
+    const [v, e] = await Promise.allSettled([vies(dic), overEfakturu(dic)]);
+    if (v.status === 'fulfilled' && v.value) {
+      firma.ic_dph = v.value.ic_dph;
+      firma.platca_dph = v.value.platne;
+      if (!firma.nazov && v.value.nazov) firma.nazov = v.value.nazov;
+      zdroje.push('VIES – overenie IČ DPH (Európska komisia)');
+    } else if (v.status === 'rejected') chyby.push('Overenie IČ DPH (VIES) je momentálne nedostupné.');
+    if (e.status === 'fulfilled') {
+      efaktura = e.value;
+      if (!firma.nazov && efaktura.nazov) firma.nazov = efaktura.nazov;
+      if (efaktura.directory) zdroje.push('Peppol Directory (OpenPeppol)');
+    }
+  }
+  return { najdene: Boolean(firma.nazov || efaktura), firma, efaktura, zdroje, chyby, overene_kedy: new Date().toISOString() };
+}
+
+module.exports = { vyhladaj, overEfakturu, peppolId };

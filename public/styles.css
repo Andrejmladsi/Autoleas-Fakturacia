@@ -35,7 +35,14 @@ a { color: var(--modra); }
 .menu nav a:hover { background: rgba(255,255,255,.08); }
 .menu nav a.aktivna { background: rgba(255,255,255,.16); color: #fff; font-weight: 600; }
 .menu .ikona { width: 20px; text-align: center; }
-.menu-pata { margin-top: auto; font-size: 12px; color: #a5b8f3; padding: 8px; }
+.pouzivatel { margin-top: auto; padding: 10px 8px; border-top: 1px solid rgba(255,255,255,.12); }
+.pouzivatel label { color: #a5b8f3; font-weight: 400; font-size: 12px; }
+.pouzivatel select { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.2); padding: 6px 8px; }
+.pouzivatel select option { color: #111; }
+.kluc-hodnota { width: auto; margin-bottom: 10px; }
+.kluc-hodnota td { border: none; padding: 3px 14px 3px 0; }
+.kluc-hodnota td:first-child { color: var(--sivy); }
+.menu-pata { font-size: 12px; color: #a5b8f3; padding: 8px; }
 .bodka { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; margin-right: 6px; }
 .bodka.ok { background: #34d399; }
 .bodka.chyba { background: #f87171; }

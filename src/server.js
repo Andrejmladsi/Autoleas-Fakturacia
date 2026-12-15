@@ -8,7 +8,8 @@ const KOREN = path.join(__dirname, '..');
 const ENV_SUBOR = path.join(KOREN, '.env');
 if (fs.existsSync(ENV_SUBOR)) process.loadEnvFile(ENV_SUBOR);
 
-const { db, konfiguracia, ChybaDb } = require('./supabase');
+const { db, konfiguracia, ChybaDb, kontext } = require('./supabase');
+const registre = require('./registre');
 
 const PORT = Number(process.env.PORT) || 3000;
 const VEREJNE = path.join(KOREN, 'public');
@@ -16,8 +17,9 @@ const VEREJNE = path.join(KOREN, 'public');
 // ---------------------------------------------------------------------
 // Pomocné funkcie
 // ---------------------------------------------------------------------
-const POLIA_ODBERATEL = ['nazov', 'typ', 'ico', 'dic', 'ic_dph', 'ulica', 'mesto', 'psc', 'email', 'telefon'];
-const POLIA_AUTO = ['ecv', 'znacka', 'model', 'rok', 'palivo', 'denna_sadzba', 'stav'];
+const POLIA_ODBERATEL = ['typ', 'nazov', 'meno', 'priezvisko', 'ico', 'dic', 'ic_dph', 'ulica', 'mesto', 'psc', 'krajina',
+  'email', 'telefon', 'register', 'peppol_id', 'efaktura', 'zdroj_udajov'];
+const POLIA_AUTO = ['vin', 'ecv', 'znacka', 'model', 'rok', 'palivo', 'denna_sadzba', 'stav'];
 const POLIA_PRENAJOM = ['auto_id', 'odberatel_id', 'datum_od', 'datum_do', 'denna_sadzba', 'poznamka'];
 
 function vyber(data, polia) {
@@ -45,6 +47,24 @@ function jeDatum(s) {
   return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 }
 
+function pripravOdberatela(b) {
+  const o = vyber(b, POLIA_ODBERATEL);
+  for (const k of ['ico', 'dic']) if (o[k]) o[k] = o[k].replace(/\s+/g, '');
+  if (o.ic_dph) o.ic_dph = o.ic_dph.replace(/\s+/g, '').toUpperCase();
+  if (o.krajina) o.krajina = o.krajina.toUpperCase();
+  if (o.typ === 'osoba') o.nazov = '-'; // názov sa v databáze zloží z mena a priezviska
+  if (o.efaktura === null) delete o.efaktura;
+  return o;
+}
+
+function pripravAuto(b) {
+  const a = vyber(b, POLIA_AUTO);
+  if (a.vin) a.vin = a.vin.toUpperCase().replace(/\s+/g, '');
+  if (a.ecv) a.ecv = a.ecv.toUpperCase().replace(/\s+/g, '');
+  if (a.rok === '') a.rok = null;
+  return a;
+}
+
 // ---------------------------------------------------------------------
 // API
 // ---------------------------------------------------------------------
@@ -59,41 +79,70 @@ trasa('GET', '/api/stav', async () => {
   const k = konfiguracia();
   if (!k.nastavene) return { pripojene: false, sprava: 'Chýba súbor .env alebo v ňom nie je SUPABASE_URL a SUPABASE_SECRET_KEY.' };
   try {
-    await db.vyber('nastavenia', 'select=kluc&limit=1');
+    await db.vyber('pouzivatelia', 'select=id&limit=1');
     return { pripojene: true, url: k.url };
   } catch (e) {
     return { pripojene: false, sprava: e.message };
   }
 });
 
+trasa('GET', '/api/pouzivatelia', () => db.vyber('pouzivatelia', 'aktivny=is.true&order=id.asc'));
+
 trasa('GET', '/api/prehlad', async () => {
   const [prehlad] = await db.vyber('v_prehlad');
-  const poSplatnosti = await db.vyber('v_faktury', 'po_splatnosti=is.true&order=datum_splatnosti.asc&limit=5');
-  const naFakturaciu = await db.vyber('v_prenajmy', 'stav=eq.ukonceny&faktura_id=is.null&order=datum_do.asc');
-  const dnes_ = dnes();
-  const najblizsie = await db.vyber('v_prenajmy', `stav=eq.rezervacia&datum_od=gte.${dnes_}&order=datum_od.asc&limit=5`);
-  const vraciaSa = await db.vyber('v_prenajmy', `stav=eq.aktivny&order=datum_do.asc&limit=5`);
-  return { prehlad, poSplatnosti, naFakturaciu, najblizsie, vraciaSa };
+  const d = dnes();
+  const [poSplatnosti, naFakturaciu, najblizsie, vraciaSa] = await Promise.all([
+    db.vyber('v_faktury', 'po_splatnosti=is.true&order=datum_splatnosti.asc&limit=5'),
+    db.vyber('v_prenajmy', `stav=neq.zruseny&faktura_id=is.null&datum_do=lte.${d}&order=fakturovat_do.asc`),
+    db.vyber('v_prenajmy', `stav=eq.rezervacia&datum_od=gte.${d}&order=datum_od.asc&limit=5`),
+    db.vyber('v_prenajmy', 'stav=eq.aktivny&order=datum_do.asc&limit=5'),
+  ]);
+  return { prehlad, poSplatnosti, naFakturaciu, najblizsie, vraciaSa, dnes: d };
 });
 
 // Odberatelia
 trasa('GET', '/api/odberatelia', () => db.vyber('odberatelia', 'order=nazov.asc'));
-trasa('POST', '/api/odberatelia', (_, b) => db.vloz('odberatelia', vyber(b, POLIA_ODBERATEL)));
-trasa('PUT', '/api/odberatelia/:id', (p, b) => db.uprav('odberatelia', `id=eq.${cislo(p.id)}`, vyber(b, POLIA_ODBERATEL)));
+trasa('POST', '/api/odberatelia', (_, b) => db.vloz('odberatelia', pripravOdberatela(b)));
+trasa('PUT', '/api/odberatelia/:id', (p, b) => db.uprav('odberatelia', `id=eq.${cislo(p.id)}`, pripravOdberatela(b)));
 trasa('DELETE', '/api/odberatelia/:id', (p) => db.zmaz('odberatelia', `id=eq.${cislo(p.id)}`));
+// Overí v sieti Peppol, či odberateľ prijíma e-faktúry, a uloží Peppol ID
+trasa('POST', '/api/odberatelia/:id/overit-efakturu', async (p) => {
+  const id = cislo(p.id);
+  const o = await db.jeden('odberatelia', `id=eq.${id}`);
+  if (!o) throw new ChybaDb('Odberateľ sa nenašiel.', 404);
+  if (o.typ === 'osoba') throw new ChybaDb('Fyzickej osobe (nepodnikateľovi) sa e-faktúra neposiela, stačí PDF alebo papierová faktúra.');
+  let dic = o.dic;
+  if (!dic && o.ico) {
+    const r = await registre.vyhladaj(o.ico);
+    dic = r.firma && r.firma.dic;
+  }
+  if (!dic) throw new ChybaDb('Na overenie e-faktúry treba DIČ odberateľa. Doplňte ho alebo použite vyhľadanie podľa IČO.');
+  const e = await registre.overEfakturu(dic);
+  if (e.stav === 'neovereny') throw new ChybaDb('Peppol Directory momentálne neodpovedá. Skúste to o chvíľu.', 502);
+  const upravene = await db.uprav('odberatelia', `id=eq.${id}`, {
+    dic, peppol_id: e.peppol_id, efaktura: e.stav, efaktura_overene: new Date().toISOString(),
+  });
+  return { odberatel: upravene, efaktura: e };
+});
+
+// Vyhľadanie v registroch (IČO / DIČ)
+trasa('GET', '/api/register', async (_, __, q) => {
+  try {
+    const vysledok = await registre.vyhladaj(q.get('q'));
+    const f = vysledok.firma || {};
+    const filtre = [f.ico && `ico.eq.${f.ico}`, f.dic && `dic.eq.${f.dic}`].filter(Boolean);
+    vysledok.existujuci = filtre.length ? await db.jeden('odberatelia', `or=(${filtre.join(',')})`) : null;
+    return vysledok;
+  } catch (e) {
+    if (e.status === 400) throw new ChybaDb(e.message, 400);
+    throw e;
+  }
+});
 
 // Autá
 trasa('GET', '/api/auta', () => db.vyber('auta', 'order=znacka.asc,model.asc'));
-trasa('POST', '/api/auta', (_, b) => {
-  const a = vyber(b, POLIA_AUTO);
-  if (a.ecv) a.ecv = a.ecv.toUpperCase().replace(/\s+/g, '');
-  return db.vloz('auta', a);
-});
-trasa('PUT', '/api/auta/:id', (p, b) => {
-  const a = vyber(b, POLIA_AUTO);
-  if (a.ecv) a.ecv = a.ecv.toUpperCase().replace(/\s+/g, '');
-  return db.uprav('auta', `id=eq.${cislo(p.id)}`, a);
-});
+trasa('POST', '/api/auta', (_, b) => db.vloz('auta', pripravAuto(b)));
+trasa('PUT', '/api/auta/:id', (p, b) => db.uprav('auta', `id=eq.${cislo(p.id)}`, pripravAuto(b)));
 trasa('DELETE', '/api/auta/:id', (p) => db.zmaz('auta', `id=eq.${cislo(p.id)}`));
 
 // Voľné autá v termíne (pre formulár nového prenájmu)
@@ -126,31 +175,40 @@ trasa('POST', '/api/prenajmy/:id/stav', (p, b) => {
   if (!povolene.includes(b.stav)) throw new ChybaDb('Neplatný stav prenájmu.');
   return db.uprav('prenajmy', `id=eq.${cislo(p.id)}`, { stav: b.stav });
 });
+// Dátum vystavenia určuje databáza (vždy dnešný deň), aplikácia ho neposiela.
 trasa('POST', '/api/prenajmy/:id/faktura', async (p) => {
   const id = await db.funkcia('vystav_fakturu', { p_prenajom_id: cislo(p.id) });
   return db.jeden('v_faktury', `id=eq.${id}`);
 });
 
 // Faktúry
-trasa('GET', '/api/faktury', () => db.vyber('v_faktury', 'order=rok.desc,poradie.desc'));
+trasa('GET', '/api/faktury', () => db.vyber('v_faktury', 'select=*,odberatel_udaje&order=rok.desc,poradie.desc'));
 trasa('GET', '/api/faktury/:id', async (p) => {
   const id = cislo(p.id);
   const faktura = await db.jeden('v_faktury', `id=eq.${id}`);
   if (!faktura) throw new ChybaDb('Faktúra sa nenašla.', 404);
-  const [polozky, odberatel, nastavenia] = await Promise.all([
+  const [polozky, historia] = await Promise.all([
     db.vyber('polozky_faktury', `faktura_id=eq.${id}&order=id.asc`),
-    db.jeden('odberatelia', `id=eq.${faktura.odberatel_id}`),
-    nacitajNastavenia(),
+    db.vyber('historia', `tabulka=eq.faktury&zaznam_id=eq.${id}&order=kedy.asc`),
   ]);
-  return { faktura, polozky, odberatel, dodavatel: nastavenia };
+  return { faktura, polozky, odberatel: faktura.odberatel_udaje, dodavatel: faktura.dodavatel_udaje, historia };
 });
 trasa('POST', '/api/faktury/:id/uhradit', async (p) => {
   await db.funkcia('uhrad_fakturu', { p_faktura_id: cislo(p.id) });
   return { ok: true };
 });
-trasa('POST', '/api/faktury/:id/stornovat', async (p) => {
-  await db.funkcia('stornuj_fakturu', { p_faktura_id: cislo(p.id) });
+trasa('POST', '/api/faktury/:id/stornovat', async (p, b) => {
+  await db.funkcia('stornuj_fakturu', { p_faktura_id: cislo(p.id), p_dovod: String(b.dovod || '') });
   return { ok: true };
+});
+
+// História zmien
+trasa('GET', '/api/historia', (_, __, q) => {
+  const f = ['order=kedy.desc,id.desc', `limit=${Math.min(Number(q.get('limit')) || 200, 500)}`];
+  if (q.get('tabulka')) f.push(`tabulka=eq.${encodeURIComponent(q.get('tabulka'))}`);
+  if (q.get('zaznam_id')) f.push(`zaznam_id=eq.${cislo(q.get('zaznam_id'))}`);
+  if (q.get('pouzivatel_id')) f.push(`pouzivatel_id=eq.${cislo(q.get('pouzivatel_id'))}`);
+  return db.vyber('v_historia', f.join('&'));
 });
 
 // Nastavenia
@@ -166,6 +224,7 @@ trasa('PUT', '/api/nastavenia', async (_, b) => {
     const h = String(hodnota ?? '').trim();
     if (kluc === 'dph_sadzba' && !(Number(h) >= 0 && Number(h) <= 100)) throw new ChybaDb('Sadzba DPH musí byť číslo od 0 do 100.');
     if (kluc === 'splatnost_dni' && !(Number.isInteger(Number(h)) && Number(h) >= 0 && Number(h) <= 365)) throw new ChybaDb('Splatnosť musí byť celý počet dní (0 – 365).');
+    if (kluc === 'lehota_fakturacie_dni' && !(Number.isInteger(Number(h)) && Number(h) >= 0 && Number(h) <= 15)) throw new ChybaDb('Lehota na vystavenie faktúry môže byť najviac 15 dní (§ 73 zákona o DPH).');
     await db.uprav('nastavenia', `kluc=eq.${encodeURIComponent(kluc)}`, { hodnota: h });
   }
   return nacitajNastavenia();
@@ -204,7 +263,12 @@ function statickySubor(res, cesta) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  const uid = String(req.headers['x-pouzivatel-id'] || '');
+  kontext.run(/^\d{1,12}$/.test(uid) ? uid : null, () => obsluz(req, res));
+});
+
+async function obsluz(req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (!url.pathname.startsWith('/api/')) return statickySubor(res, decodeURIComponent(url.pathname));
   try {
@@ -222,7 +286,7 @@ const server = http.createServer(async (req, res) => {
     if (!(e instanceof ChybaDb)) console.error(e);
     posli(res, status, { chyba: e instanceof ChybaDb ? e.message : 'Neočakávaná chyba servera.' });
   }
-});
+}
 
 function otvorPrehliadac(url) {
   const { spawn } = require('node:child_process');

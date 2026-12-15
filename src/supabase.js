@@ -1,6 +1,10 @@
 // Malý klient pre Supabase (REST API / PostgREST) bez externých knižníc.
 // Tajný kľúč sa používa iba tu, na serveri vo vašom počítači – do prehliadača sa nikdy nedostane.
 
+const { AsyncLocalStorage } = require('node:async_hooks');
+// Kto práve pracuje (ID používateľa z aplikácie) – posiela sa do databázy kvôli histórii zmien.
+const kontext = new AsyncLocalStorage();
+
 class ChybaDb extends Error {
   constructor(sprava, status = 400, detail) {
     super(sprava);
@@ -30,11 +34,28 @@ function prelozChybu(status, telo) {
   if (kod === 'P0001') return new ChybaDb(sprava, 400);
   if (kod === '23P01') return new ChybaDb('Auto je v tomto termíne už prenajaté.', 409);
   if (kod === '23505') {
-    if (sprava.includes('ecv')) return new ChybaDb('Auto s týmto EČV už v evidencii existuje.', 409);
-    if (sprava.includes('faktura_jedna_na_prenajom')) return new ChybaDb('K tomuto prenájmu už existuje faktúra.', 409);
+    if (sprava.includes('auta_vin')) return new ChybaDb('Auto s týmto VIN už v evidencii existuje.', 409);
+    if (sprava.includes('auta_ecv_aktualne')) return new ChybaDb('Toto EČV je už priradené inému autu v prevádzke. Najprv ho pri pôvodnom aute odstráňte alebo zmeňte.', 409);
+    if (sprava.includes('odberatel_ico')) return new ChybaDb('Odberateľ s týmto IČO už v evidencii existuje.', 409);
+    if (sprava.includes('faktura_jedna_na_prenajom')) return new ChybaDb('K tomuto prenájmu už existuje faktúra. Dvojitá fakturácia nie je povolená.', 409);
     return new ChybaDb('Takýto záznam už existuje.', 409);
   }
-  if (kod === '23514') return new ChybaDb('Niektorý údaj nemá povolenú hodnotu (skontrolujte dátumy a sumy).', 400);
+  if (kod === '23514') {
+    const texty = {
+      auta_vin_check: 'VIN musí mať presne 17 znakov (písmená a číslice, bez I, O a Q).',
+      odberatelia_ico_check: 'IČO musí mať 8 číslic.',
+      odberatelia_dic_check: 'DIČ musí mať 10 číslic.',
+      odberatelia_ic_dph_check: 'IČ DPH má nesprávny tvar (napr. SK2020000000).',
+      odberatelia_peppol_id_check: 'Peppol ID má nesprávny tvar (napr. 0245:2020000000).',
+      odberatelia_krajina_check: 'Krajina musí byť dvojpísmenový kód (napr. SK).',
+      odberatel_osoba: 'Pri fyzickej osobe vyplňte meno aj priezvisko.',
+      odberatel_firma: 'Pri firme alebo živnostníkovi vyplňte IČO.',
+      faktura_dodanie_pred_vystavenim: 'Dátum dodania nesmie byť neskôr ako dátum vystavenia.',
+      prenajom_datumy: 'Dátum vrátenia musí byť neskôr ako dátum prevzatia.',
+    };
+    const k = Object.keys(texty).find((x) => sprava.includes(x));
+    return new ChybaDb(k ? texty[k] : 'Niektorý údaj nemá povolenú hodnotu (skontrolujte dátumy a sumy).', 400);
+  }
   if (kod === '23502') return new ChybaDb('Chýba povinný údaj.', 400);
   if (kod === '23503') return new ChybaDb('Záznam je prepojený s inými údajmi, preto ho nemožno zmeniť ani zmazať.', 409);
   if (kod === '22P02' || kod === '22007' || kod === '22008') return new ChybaDb('Niektorý údaj má nesprávny formát (číslo alebo dátum).', 400);
@@ -50,6 +71,8 @@ async function dotaz(cesta, { method = 'GET', body, prefer } = {}) {
   if (!k.nastavene) throw new ChybaDb('Aplikácia nie je pripojená k Supabase. Vyplňte súbor .env (pozri návod).', 500);
   const h = hlavicky(k.kluc);
   if (prefer) h.Prefer = prefer;
+  const uid = kontext.getStore();
+  if (uid) h['x-pouzivatel-id'] = String(uid);
   let odpoved;
   try {
     odpoved = await fetch(`${k.restUrl}/${cesta}`, {
@@ -88,4 +111,4 @@ const db = {
   funkcia: (nazov, parametre = {}) => dotaz(`rpc/${nazov}`, { method: 'POST', body: parametre }),
 };
 
-module.exports = { db, konfiguracia, ChybaDb };
+module.exports = { db, konfiguracia, ChybaDb, kontext };

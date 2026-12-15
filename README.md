@@ -8,10 +8,13 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 
 Čo aplikácia vie:
 
-- **Prehľad**: prenajaté autá, neuhradené faktúry a faktúry po splatnosti, čo treba vyfakturovať.
+- **Prehľad**: prenajaté autá, neuhradené faktúry a faktúry po splatnosti, čo treba vyfakturovať a dokedy.
 - **Prenájmy**: nový prenájom ponúkne iba autá, ktoré sú v danom termíne voľné. Ďalej odovzdanie auta, ukončenie a zrušenie.
-- **Faktúry**: vystavenie faktúry z prenájmu jedným klikom, tlač alebo uloženie do PDF, označenie úhrady a storno.
-- **Odberatelia** a **Autá**: evidencia.
+- **Faktúry**: vystavenie faktúry z prenájmu jedným klikom, tlač alebo uloženie do PDF, označenie úhrady a storno s dôvodom.
+- **Odberatelia**: firmy a živnostníci sa zakladajú podľa **IČO** (údaje sa doplnia z verejných registrov), fyzické osoby cez vlastný formulár.
+- **Overenie e-faktúry**: podľa IČO alebo DIČ zistí, či firma prijíma e-faktúry v sieti Peppol, a priradí jej **Peppol ID**.
+- **Autá**: hlavným identifikátorom je **VIN**, EČV sa môže meniť.
+- **História zmien**: kto, kedy a čo zmenil, vyfakturoval, uhradil alebo stornoval.
 - **Nastavenia a pravidlá**: údaje vašej firmy na faktúre, sadzba DPH, splatnosť a tlačidlo na obnovenie ukážkových dát pred prezentáciou.
 
 ---
@@ -45,6 +48,8 @@ Robí sa to iba raz, zaberie to asi 15 minút.
    Ak sa zobrazí upozornenie o „destructive operation“, potvrďte ho, je to v poriadku.
 5. Kliknite na **+** (nový dotaz) a to isté urobte so súborom `supabase\02_demo_data.sql`. Tým sa vložia ukážkové dáta.
 
+> Ak ste už spustili staršiu verziu skriptov, stačí spustiť oba súbory znova. Staré ukážkové tabuľky sa nahradia novými.
+
 ### 4. Prepojte aplikáciu so Supabase
 
 Aplikácia potrebuje dva údaje. **Nikomu ich neposielajte a nevkladajte ich do chatu**, patria iba do súboru `.env` vo vašom počítači.
@@ -70,6 +75,7 @@ Aplikácia potrebuje dva údaje. **Nikomu ich neposielajte a nevkladajte ich do 
 - Dvakrát kliknite na **`SPUSTIT.bat`**. Otvorí sa čierne okno a po chvíli prehliadač s aplikáciou.
 - Kým s aplikáciou pracujete, čierne okno nechajte otvorené. Ukončíte ju zatvorením okna (alebo Ctrl + C).
 - Ak sa prehliadač neotvorí sám, napíšte do neho adresu `http://localhost:3000`.
+- Vľavo dole vyberte, **kto pracuje**. Toto meno sa zapisuje k faktúram a do histórie zmien. (V ostrej verzii to nahradí prihlásenie menom a heslom.)
 
 Pre pokročilých: v priečinku aplikácie stačí v termináli spustiť `npm start`.
 
@@ -81,31 +87,56 @@ Pre pokročilých: v priečinku aplikácie stačí v termináli spustiť `npm st
 - Bezplatný projekt Supabase sa po **7 dňoch bez používania uspí**. Ak aplikácia hlási, že sa nevie spojiť,
   prihláste sa do Supabase a pri projekte kliknite **Restore project**. Ideálne aplikáciu otvorte deň pred prezentáciou.
 
-Ukážka na prezentáciu (asi 5 minút):
+Ukážka na prezentáciu (asi 7 minút):
 
-1. **Prehľad**: koľko áut je dnes prenajatých, čo treba vyfakturovať, kto mešká s platbou.
-2. **Nový prenájom**: vyberte termín, ponúknu sa len voľné autá a hneď sa vypočíta cena.
-3. Skúste prenajať auto, ktoré je v danom termíne obsadené: systém to nedovolí (napr. cez *Upraviť* zmeňte termín na obsadený).
-4. **Vystaviť faktúru** z ukončeného prenájmu: pridelí sa ďalšie číslo, pripočíta sa DPH 23 % a splatnosť 14 dní. Faktúru vytlačte alebo uložte do PDF.
-5. Faktúru označte ako **uhradenú** alebo ju **stornujte**. Vystavenú faktúru nejde prepísať ani zmazať.
+1. Vľavo dole vyberte, kto pracuje.
+2. **Prehľad**: koľko áut je dnes prenajatých, čo treba vyfakturovať a dokedy (lehota 15 dní), kto mešká s platbou.
+3. **Odberatelia → Firma podľa IČO**: zadajte IČO skutočnej firmy a kliknite *Vyhľadať v registri*. Doplní sa názov, adresa, DIČ, IČ DPH aj Peppol ID.
+4. **Overenie e-faktúry**: zadajte IČO a ukážte, či firma prijíma e-faktúry.
+5. **Nový prenájom**: vyberte termín, ponúknu sa len voľné autá a hneď sa vypočíta cena.
+6. **Vystaviť faktúru**: dátum vystavenia je vždy dnešný, pridelí sa ďalšie číslo, DPH 23 % a splatnosť 14 dní. Druhýkrát ten istý prenájom vyfakturovať nejde.
+7. Faktúru označte ako **uhradenú** alebo ju **stornujte** s dôvodom. Všetko sa objaví v **Histórii zmien**.
 
 ---
 
-## Pravidlá (zatiaľ predpoklady, treba potvrdiť s majiteľom)
+## Pravidlá
 
-| Pravidlo | Ako to funguje teraz |
+| Pravidlo | Ako to funguje |
 |---|---|
-| Prekrývanie prenájmov | To isté auto nemôže mať dva prenájmy v rovnakom čase. V deň vrátenia ho môže prevziať ďalší zákazník. |
+| Prekrývanie prenájmov | To isté auto nemôže mať dva prenájmy v rovnakom čase. V deň vrátenia ho môže prevziať ďalší zákazník. *(predpoklad)* |
+| Identifikácia auta | Kľúčom je **VIN** (17 znakov). EČV sa dá zmeniť, zmena sa zapíše do histórie a na faktúre ostane EČV z času prenájmu. Jedno EČV môže byť naraz iba na jednom aute v prevádzke. |
 | Autá mimo prevádzky | Auto v servise alebo vyradené sa nedá prenajať. |
-| Počet dní | dátum vrátenia − dátum prevzatia (napr. 10. → 13. = 3 dni). |
-| Kedy sa fakturuje | Po vrátení auta, z jedného prenájmu jedna faktúra (po storne je možné vystaviť novú). |
+| Počet dní | dátum vrátenia − dátum prevzatia (napr. 10. → 13. = 3 dni). *(predpoklad)* |
+| Dátum vystavenia | Vždy **dnešný deň**, nedá sa zmeniť (e-faktúra sa odosiela v deň vystavenia). |
+| Dátum dodania | Deň vrátenia auta. Faktúru nejde vystaviť pred dodaním ani **neskôr ako 15 dní po dodaní** (§ 73 zákona o DPH). |
+| Dvojitá fakturácia | K jednému prenájmu môže existovať iba jedna platná faktúra. Novú je možné vystaviť len po storne. |
 | DPH | 23 % zo základu, zaokrúhlené na centy (dá sa zmeniť v nastaveniach). |
-| Splatnosť | 14 dní od vystavenia (dá sa zmeniť v nastaveniach). |
-| Číslovanie | `RRRRNNNN` za sebou bez medzier, každý rok od 0001 (napr. 20260001). Variabilný symbol = číslo faktúry. |
-| Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba uhradiť alebo stornovať. Číslo stornovanej faktúry zostáva obsadené. |
+| Splatnosť | 14 dní od vystavenia (dá sa zmeniť v nastaveniach). *(predpoklad)* |
+| Číslovanie | `RRRRNNNN` za sebou bez medzier, každý rok od 0001 (napr. 20260001). Variabilný symbol = číslo faktúry. *(predpoklad)* |
+| Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba uhradiť alebo stornovať s dôvodom. Číslo stornovanej faktúry zostáva obsadené. |
+| Uchovanie údajov | Faktúra si uloží údaje odberateľa, dodávateľa a auta v čase vystavenia, takže neskoršia zmena v evidencii ju nezmení. |
+| História | Každé vytvorenie, zmena, vystavenie, úhrada a storno sa zapíše s menom a časom. Históriu nejde zmeniť ani zmazať. |
 | Mazanie | Odberateľa alebo auto s históriou prenájmov nejde zmazať. |
 
 Pravidlá stráži priamo databáza (súbor `supabase/01_schema.sql`), takže platia aj pre budúcu webovú verziu.
+
+### Čo hovorí zákon (stav k decembru 2026)
+
+- **§ 73 zákona č. 222/2004 Z. z. o DPH**: faktúru treba vyhotoviť najneskôr do 15 dní od dodania tovaru alebo služby. Lehota 15 dní platí aj pre e-faktúry od 1. 1. 2027.
+- **E-faktúra od 1. 1. 2027**: medzi platiteľmi DPH na Slovensku sa faktúry posielajú ako štruktúrované XML (EN 16931) cez sieť **Peppol** prostredníctvom digitálneho poštára. Podľa výkladu Finančnej správy je e-faktúra vyhotovená v deň, keď ju odovzdáte digitálnemu poštárovi, preto má byť dátum vystavenia rovnaký ako deň odoslania.
+- Fyzickým osobám (nepodnikateľom) sa e-faktúra neposiela, stačí PDF alebo papier.
+- Slovenské **Peppol ID** má tvar `0245:DIČ`.
+
+### Odkiaľ berieme údaje o firmách
+
+| Údaj | Zdroj |
+|---|---|
+| Názov, sídlo, zápis v registri | Register právnických osôb, Štatistický úrad SR (`api.statistics.sk`, licencia CC BY 4.0) |
+| DIČ | Register účtovných závierok, Ministerstvo financií SR (`registeruz.sk`) |
+| IČ DPH (platiteľ DPH) | VIES, Európska komisia (`ec.europa.eu`) |
+| Prijíma e-faktúry, Peppol ID | Peppol Directory, OpenPeppol (`directory.peppol.eu`) |
+
+Zápis do Peppol Directory nie je povinný. Ak tam firma nie je, aplikácia ukáže „neprijíma (nie je v Peppol)“ a treba to overiť priamo u odberateľa.
 
 ---
 
@@ -114,7 +145,9 @@ Pravidlá stráži priamo databáza (súbor `supabase/01_schema.sql`), takže pl
 - `src/server.js` je malý server bez externých knižníc (stačí Node.js 20.12 alebo novší). Beží iba na `127.0.0.1`, takže z inej siete nie je dostupný.
 - Tajný kľúč Supabase sa používa iba na serveri vo vašom počítači, do prehliadača sa nedostane. Súbor `.env` je v `.gitignore` a na GitHub sa nedostane.
 - V databáze je zapnuté RLS a verejný (anon/publishable) kľúč nemá prístup k žiadnej tabuľke.
-- `supabase/01_schema.sql`: tabuľky, pravidlá (constraints a triggery), funkcie `vystav_fakturu`, `uhrad_fakturu`, `stornuj_fakturu` a prehľady.
+- `supabase/01_schema.sql`: tabuľky, pravidlá (constraints a triggery), história zmien, funkcie `vystav_fakturu`, `uhrad_fakturu`, `stornuj_fakturu` a prehľady.
+  Faktúry sa dajú vytvoriť iba funkciou `vystav_fakturu`, ktorá berie dátum vystavenia z databázy (dnešný deň).
+- `src/registre.js`: vyhľadávanie v registroch (RPO, RegisterUZ, VIES, Peppol Directory).
   Skript sa dá spustiť opakovane.
 - `supabase/02_demo_data.sql`: funkcia `naplnit_demo_data()` (zmaže dáta a vloží ukážkové). Pri prvom spustení dáta vloží, ak je databáza prázdna.
 - Webová verzia neskôr: tá istá databáza, pridá sa prihlasovanie (Supabase Auth) a hosting.

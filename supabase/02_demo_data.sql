@@ -1,5 +1,5 @@
 -- =====================================================================
--- AUTOLEAS FAKTURÁCIA – skúšobné (fiktívne) dáta
+-- AUTOLEAS FAKTURÁCIA – skúšobné (fiktívne) dáta (verzia 2)
 -- Funkcia naplnit_demo_data() zmaže VŠETKY dáta a vloží ukážkové.
 -- Dátumy sa počítajú od dnešného dňa, takže demo vyzerá vždy aktuálne.
 -- Všetky firmy, osoby, IČO a EČV sú vymyslené.
@@ -13,47 +13,54 @@ declare
   d date := current_date;
   r record;
   v_fid bigint;
+  u1 bigint := (select id from public.pouzivatelia order by id limit 1);
+  u2 bigint := (select id from public.pouzivatelia order by id offset 1 limit 1);
 begin
-  truncate public.polozky_faktury, public.faktury, public.prenajmy, public.auta, public.odberatelia
+  -- počas prípravy dát sa jednotlivé kroky nezapisujú do histórie
+  perform set_config('app.bez_historie', '1', true);
+
+  truncate public.historia, public.polozky_faktury, public.faktury, public.prenajmy, public.auta, public.odberatelia
     restart identity cascade;
 
-  insert into public.odberatelia (nazov, typ, ico, dic, ic_dph, ulica, mesto, psc, email, telefon) values
-    ('Stavebná Dolina s.r.o.',      'firma', '50000101', '2120000101', 'SK2120000101', 'Priemyselná 12',   'Trnava',        '917 01', 'fakturacia@stavebnadolina.example', '+421 900 000 101'),
-    ('Agro Hrušovany a.s.',         'firma', '50000102', '2120000102', 'SK2120000102', 'Poľná 4',          'Nitra',         '949 01', 'uctaren@agrohrusovany.example',     '+421 900 000 102'),
-    ('Kuriér Expres SK s.r.o.',     'firma', '50000103', '2120000103', 'SK2120000103', 'Logistická 88',    'Senec',         '903 01', 'office@kurierexpres.example',       '+421 900 000 103'),
-    ('IT Riešenia Tatry s.r.o.',    'firma', '50000104', '2120000104', 'SK2120000104', 'Hlavná 25',        'Poprad',        '058 01', 'info@itriesenia.example',           '+421 900 000 104'),
-    ('Elektro Montáže Kováč s.r.o.','firma', '50000105', '2120000105', 'SK2120000105', 'Robotnícka 3',     'Žilina',        '010 01', 'kovac@elektromontaze.example',      '+421 900 000 105'),
-    ('Zelená Záhrada s.r.o.',       'firma', '50000106', '2120000106', null,           'Kvetná 17',        'Pezinok',       '902 01', 'zahrada@zelenazahrada.example',     '+421 900 000 106'),
-    ('Hotel Pod Hradom s.r.o.',     'firma', '50000107', '2120000107', 'SK2120000107', 'Hradná 1',         'Trenčín',       '911 01', 'recepcia@podhradom.example',        '+421 900 000 107'),
-    ('Účtovníctvo Plus s.r.o.',     'firma', '50000108', '2120000108', null,           'Námestie SNP 9',   'Banská Bystrica','974 01','plus@uctovnictvoplus.example',      '+421 900 000 108'),
-    ('Peter Ukážkový',              'osoba', null,       null,         null,           'Lipová 21',        'Bratislava',    '831 01', 'peter.ukazkovy@example.com',        '+421 900 000 109'),
-    ('Mária Vzorová',               'osoba', null,       null,         null,           'Javorová 5',       'Košice',        '040 01', 'maria.vzorova@example.com',         '+421 900 000 110'),
-    ('Tomáš Fiktívny – TF Servis',  'firma', '50000111', '1120000111', null,           'Dielenská 2',      'Prešov',        '080 01', 'tf.servis@example.com',             '+421 900 000 111'),
-    ('Event Agentúra Dunaj s.r.o.', 'firma', '50000112', '2120000112', 'SK2120000112', 'Nábrežná 40',      'Komárno',       '945 01', 'eventy@agenturadunaj.example',      '+421 900 000 112');
+  insert into public.odberatelia (typ, nazov, meno, priezvisko, ico, dic, ic_dph, ulica, mesto, psc, email, telefon, register, peppol_id, efaktura, efaktura_overene, zdroj_udajov) values
+    ('firma', 'Stavebná Dolina s.r.o.',      null, null, '50000101', '2120000101', 'SK2120000101', 'Priemyselná 12',  'Trnava',          '917 01', 'fakturacia@stavebnadolina.example', '+421 900 000 101', 'OR OS Trnava, Sro/00101/T (fiktívne)', '0245:2120000101', 'prijima',   now() - interval '3 days', 'ukážkové dáta'),
+    ('firma', 'Agro Hrušovany a.s.',         null, null, '50000102', '2120000102', 'SK2120000102', 'Poľná 4',         'Nitra',           '949 01', 'uctaren@agrohrusovany.example',     '+421 900 000 102', null, '0245:2120000102', 'prijima',   now() - interval '3 days', 'ukážkové dáta'),
+    ('firma', 'Kuriér Expres SK s.r.o.',     null, null, '50000103', '2120000103', 'SK2120000103', 'Logistická 88',   'Senec',           '903 01', 'office@kurierexpres.example',       '+421 900 000 103', null, '0245:2120000103', 'prijima',   now() - interval '3 days', 'ukážkové dáta'),
+    ('firma', 'IT Riešenia Tatry s.r.o.',    null, null, '50000104', '2120000104', 'SK2120000104', 'Hlavná 25',       'Poprad',          '058 01', 'info@itriesenia.example',           '+421 900 000 104', null, '0245:2120000104', 'prijima',   now() - interval '3 days', 'ukážkové dáta'),
+    ('firma', 'Elektro Montáže Kováč s.r.o.',null, null, '50000105', '2120000105', 'SK2120000105', 'Robotnícka 3',    'Žilina',          '010 01', 'kovac@elektromontaze.example',      '+421 900 000 105', null, '0245:2120000105', 'neprijima', now() - interval '3 days', 'ukážkové dáta'),
+    ('firma', 'Zelená Záhrada s.r.o.',       null, null, '50000106', '2120000106', null,           'Kvetná 17',       'Pezinok',         '902 01', 'zahrada@zelenazahrada.example',     '+421 900 000 106', null, null,              'neovereny', null, 'ukážkové dáta'),
+    ('firma', 'Hotel Pod Hradom s.r.o.',     null, null, '50000107', '2120000107', 'SK2120000107', 'Hradná 1',        'Trenčín',         '911 01', 'recepcia@podhradom.example',        '+421 900 000 107', null, '0245:2120000107', 'prijima',   now() - interval '3 days', 'ukážkové dáta'),
+    ('firma', 'Účtovníctvo Plus s.r.o.',     null, null, '50000108', '2120000108', null,           'Námestie SNP 9',  'Banská Bystrica', '974 01', 'plus@uctovnictvoplus.example',      '+421 900 000 108', null, null,              'neovereny', null, 'ukážkové dáta'),
+    ('osoba', '-', 'Peter', 'Ukážkový',      null, null, null, 'Lipová 21',   'Bratislava', '831 01', 'peter.ukazkovy@example.com', '+421 900 000 109', null, null, 'neovereny', null, 'ručne'),
+    ('osoba', '-', 'Mária', 'Vzorová',       null, null, null, 'Javorová 5',  'Košice',     '040 01', 'maria.vzorova@example.com',  '+421 900 000 110', null, null, 'neovereny', null, 'ručne'),
+    ('firma', 'Tomáš Fiktívny – TF Servis',  null, null, '50000111', '1120000111', null,           'Dielenská 2',     'Prešov',          '080 01', 'tf.servis@example.com',             '+421 900 000 111', 'Živnostenský register OÚ Prešov (fiktívne)', null, 'neovereny', null, 'ukážkové dáta'),
+    ('firma', 'Event Agentúra Dunaj s.r.o.', null, null, '50000112', '2120000112', 'SK2120000112', 'Nábrežná 40',     'Komárno',         '945 01', 'eventy@agenturadunaj.example',      '+421 900 000 112', null, '0245:2120000112', 'prijima',   now() - interval '3 days', 'ukážkové dáta');
 
-  insert into public.auta (ecv, znacka, model, rok, palivo, denna_sadzba, stav) values
-    ('BL101AA', 'Škoda',      'Octavia Combi',  2024, 'diesel',   45.00, 'aktivne'),
-    ('BL102AA', 'Škoda',      'Superb',         2023, 'diesel',   65.00, 'aktivne'),
-    ('BL103AA', 'Škoda',      'Kodiaq',         2024, 'benzín',   75.00, 'aktivne'),
-    ('BL104AA', 'Škoda',      'Fabia',          2022, 'benzín',   32.00, 'aktivne'),
-    ('BL105AA', 'Volkswagen', 'Passat Variant', 2023, 'diesel',   62.00, 'aktivne'),
-    ('BL106AA', 'Volkswagen', 'Golf',           2024, 'benzín',   42.00, 'aktivne'),
-    ('BL107AA', 'Hyundai',    'Tucson',         2023, 'hybrid',   58.00, 'aktivne'),
-    ('BL108AA', 'Kia',        'Ceed SW',        2022, 'benzín',   38.00, 'aktivne'),
-    ('BL109AA', 'Toyota',     'Corolla',        2024, 'hybrid',   44.00, 'aktivne'),
-    ('BL110AA', 'Ford',       'Transit Custom', 2023, 'diesel',   70.00, 'aktivne'),
-    ('BL111AA', 'Renault',    'Trafic',         2022, 'diesel',   66.00, 'aktivne'),
-    ('BL112AA', 'BMW',        '320d Touring',   2023, 'diesel',   89.00, 'aktivne'),
-    ('BL113AA', 'Peugeot',    '3008',           2022, 'diesel',   55.00, 'servis'),
-    ('BL114AA', 'Dacia',      'Duster',         2021, 'benzín',   35.00, 'vyradene');
+  -- VIN sú vymyslené (17 znakov, bez písmen I, O, Q)
+  insert into public.auta (vin, ecv, znacka, model, rok, palivo, denna_sadzba, stav) values
+    ('TMBJJ7NX0R0000101', 'BL101AA', 'Škoda',      'Octavia Combi',  2024, 'diesel', 45.00, 'aktivne'),
+    ('TMBJR9NP0P0000102', 'BL102AA', 'Škoda',      'Superb',         2023, 'diesel', 65.00, 'aktivne'),
+    ('TMBLJ9NS0R0000103', 'BL103AA', 'Škoda',      'Kodiaq',         2024, 'benzín', 75.00, 'aktivne'),
+    ('TMBEC6NJ0N0000104', 'BL104AA', 'Škoda',      'Fabia',          2022, 'benzín', 32.00, 'aktivne'),
+    ('WVWZZZCDZP0000105', 'BL105AA', 'Volkswagen', 'Passat Variant', 2023, 'diesel', 62.00, 'aktivne'),
+    ('WVWZZZCDZR0000106', 'BL106AA', 'Volkswagen', 'Golf',           2024, 'benzín', 42.00, 'aktivne'),
+    ('TMAJ381AAP0000107', 'BL107AA', 'Hyundai',    'Tucson',         2023, 'hybrid', 58.00, 'aktivne'),
+    ('U5YH5819AN0000108', 'BL108AA', 'Kia',        'Ceed SW',        2022, 'benzín', 38.00, 'aktivne'),
+    ('SB1ZS3JE0R0000109', 'BL109AA', 'Toyota',     'Corolla',        2024, 'hybrid', 44.00, 'aktivne'),
+    ('WF0XXXTTGXP000110', 'BL110AA', 'Ford',       'Transit Custom', 2023, 'diesel', 70.00, 'aktivne'),
+    ('VF1FL000X6N000111', 'BL111AA', 'Renault',    'Trafic',         2022, 'diesel', 66.00, 'aktivne'),
+    ('WBA8E1105P0000112', 'BL112AA', 'BMW',        '320d Touring',   2023, 'diesel', 89.00, 'aktivne'),
+    ('VF3MCYHZRN0000113', 'BL113AA', 'Peugeot',    '3008',           2022, 'diesel', 55.00, 'servis'),
+    ('UU1HSDAG5M0000114', null,      'Dacia',      'Duster',         2021, 'benzín', 35.00, 'vyradene');
 
   -- prenájmy: (auto, odberateľ, začiatok = dnes + posun, počet dní, poznámka, zrušený?)
-  insert into public.prenajmy (auto_id, odberatel_id, datum_od, datum_do, denna_sadzba, poznamka, stav)
+  insert into public.prenajmy (auto_id, odberatel_id, datum_od, datum_do, denna_sadzba, poznamka, stav, vytvoril_id)
   select x.auto_id, x.odb_id, d + x.posun, d + x.posun + x.dni, a.denna_sadzba, x.pozn,
          case when x.zruseny then 'zruseny'
               when d + x.posun + x.dni <= d then 'ukonceny'
               when d + x.posun <= d then 'aktivny'
-              else 'rezervacia' end
+              else 'rezervacia' end,
+         case when x.auto_id % 2 = 0 then u1 else u2 end
     from (values
       ( 1,  1, -75, 14, 'Dlhodobý projekt Trnava', false),
       ( 2,  4, -72,  5, null, false),
@@ -96,36 +103,52 @@ begin
     join public.auta a on a.id = x.auto_id
    order by x.posun, x.auto_id;
 
-  -- faktúry k ukončeným prenájmom (vystavené v deň vrátenia auta),
-  -- posledné 3 ukončené prenájmy necháme nevyfakturované
+  -- Faktúry k ukončeným prenájmom, vystavené v deň vrátenia auta.
+  -- Niekoľko nedávno ukončených prenájmov necháme nevyfakturovaných (jeden s končiacou lehotou).
   for r in
-    select id, datum_do from public.prenajmy
-     where stav = 'ukonceny'
-       and id not in (select id from public.prenajmy where stav = 'ukonceny'
-                       order by datum_do desc, id desc limit 3)
+    select id, datum_do, auto_id from public.prenajmy
+     where stav = 'ukonceny' and (datum_do < d - 13 or (datum_do = d - 7 and auto_id = 2))
      order by datum_do, id
   loop
-    v_fid := public.vystav_fakturu(r.id, r.datum_do);
+    v_fid := public._vystav_fakturu(r.id, r.datum_do, case when r.id % 3 = 0 then u2 else u1 end);
   end loop;
 
   -- úhrady: väčšina starších faktúr je zaplatená (niekoľko dní po vystavení)
-  for r in select id, datum_vystavenia, datum_splatnosti from public.faktury order by id loop
+  for r in select id, datum_vystavenia from public.faktury order by id loop
     if r.id % 5 = 3 then
       continue; -- tieto zostanú neuhradené (niektoré budú po splatnosti)
     end if;
     if r.datum_vystavenia + 9 <= d then
-      perform public.uhrad_fakturu(r.id, r.datum_vystavenia + 9);
+      update public.faktury set stav = 'uhradena', uhradena_dna = r.datum_vystavenia + 9 where id = r.id;
     end if;
   end loop;
 
-  -- ukážka storna: jedna neuhradená faktúra sa stornuje a vystaví sa nová
-  select id, prenajom_id into r from public.faktury where stav = 'vystavena' order by id limit 1;
+  -- ukážka storna: posledná faktúra sa stornuje (chybná sadzba) a vystaví sa nová s dnešným dátumom
+  select id, prenajom_id, cislo into r from public.faktury where stav = 'vystavena' order by id desc limit 1;
   if found then
-    perform public.stornuj_fakturu(r.id);
-    perform public.vystav_fakturu(r.prenajom_id, d);
+    update public.faktury set stav = 'stornovana' where id = r.id;
+    insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
+    values (now() - interval '2 hours', u2, (select meno from public.pouzivatelia where id = u2), 'faktury', r.id, 'storno',
+            format('Faktúra %s stornovaná. Dôvod: zákazník mal dohodnutú zľavnenú sadzbu', r.cislo));
+    update public.prenajmy set denna_sadzba = denna_sadzba - 5 where id = r.prenajom_id;
+    perform public._vystav_fakturu(r.prenajom_id, d, u2);
   end if;
 
-  return format('Demo dáta pripravené: %s odberateľov, %s áut, %s prenájmov, %s faktúr.',
+  -- história: kto a kedy vystavil a označil úhradu (ukážka)
+  insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
+  select f.vystavene_kedy, f.vystavil_id, pu.meno, 'faktury', f.id, 'vystavenie',
+         format('Vystavená faktúra %s na %s € (prenájom #%s, %s)', f.cislo, replace(f.spolu::text, '.', ','), f.prenajom_id, f.odberatel_udaje ->> 'nazov')
+    from public.faktury f left join public.pouzivatelia pu on pu.id = f.vystavil_id;
+  insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
+  select f.uhradena_dna + time '09:30', u2, (select meno from public.pouzivatelia where id = u2), 'faktury', f.id, 'úhrada',
+         format('Faktúra %s označená ako uhradená', f.cislo)
+    from public.faktury f where f.stav = 'uhradena';
+  insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
+  values (now(), null, 'systém', 'system', null, 'ukážkové dáta', 'Databáza bola naplnená ukážkovými dátami.');
+
+  perform set_config('app.bez_historie', '0', true);
+
+  return format('Ukážkové dáta pripravené: %s odberateľov, %s áut, %s prenájmov, %s faktúr.',
     (select count(*) from public.odberatelia), (select count(*) from public.auta),
     (select count(*) from public.prenajmy), (select count(*) from public.faktury));
 end $$;
