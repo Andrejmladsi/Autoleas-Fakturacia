@@ -138,7 +138,7 @@ stranky.prehlad = async () => {
       <button class="hlavne" id="novy">+ Nový prenájom</button></div>
     <div class="mriezka kpi">
       ${kpi('Prenajaté autá dnes', `${p.auta_prenajate_dnes} / ${p.auta_aktivne}`, 'z áut v prevádzke')}
-      ${kpi('Aktívne zmluvy', p.zmluvy_aktivne, `${p.auta_na_zmluvach_dnes} áut na zmluvách, ${p.prenajmy_otvorene} krátkodobých prenájmov`)}
+      ${kpi('Aktívne zmluvy', p.zmluvy_aktivne, `${p.auta_na_zmluvach_dnes} áut na zmluvách${p.zmluvy_bez_podpisu ? ` · <span style="color:var(--cervena)">${p.zmluvy_bez_podpisu} bez podpisu</span>` : ''}`)}
       ${kpi('Čaká na fakturáciu', p.prenajmy_na_fakturaciu + zf.doklady, `${zf.doklady} dokladov v dávke (${zf.dobropisy} dobropisy), ${p.prenajmy_na_fakturaciu} prenájmov`, (p.prenajmy_lehota_konci > 0 || zf.lehota_konci > 0) ? 'varovanie' : (p.prenajmy_na_fakturaciu + zf.doklady) > 0 ? 'akcia' : '')}
       ${kpi('Neuhradené faktúry', eur(p.neuhradene_suma), `${p.neuhradene_pocet} faktúr`)}
       ${kpi('Po splatnosti', eur(p.po_splatnosti_suma), `${p.po_splatnosti_pocet} faktúr`, p.po_splatnosti_pocet > 0 ? 'varovanie' : '')}
@@ -710,7 +710,7 @@ stranky.pohoda = async () => {
 };
 
 // ---------- História zmien ----------
-const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], 'úhrada': ['Úhrada', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
+const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], 'úhrada': ['Úhrada', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
 const NAZVY_POLI = { cislo: 'číslo', ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ' };
 function popisZmien(h) {
   if (h.popis) return esc(h.popis);
@@ -857,6 +857,7 @@ stranky.nastavenia = async () => {
             <li>Dávka porovná, čo sa malo vyfakturovať, s tým, čo už bolo vyfakturované (bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = <b>dobropis</b>. Ten istý mesiac sa preto nedá vyfakturovať dvakrát.</li>
             <li>Dátum dodania pri faktúre zo zmluvy je posledný deň fakturovaného obdobia (§ 19 ods. 3 zákona o DPH). Faktúru vopred je možné vystaviť pred týmto dňom, neskôr ako 15 dní po ňom už nie.</li>
             <li>Dobropis má dátum vystavenia aj dodania dnešný a odkazuje na pôvodnú faktúru. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>K zmluve sa prikladá PDF. Účtovník zaškrtne, že je <b>kompletne podpísaná</b> (dá sa iba s priloženým PDF). Fakturačná dávka upozorní na zmluvy bez podpisu, fakturáciu však nezablokuje. <span class="predpoklad">PREDPOKLAD</span></li>
           </ol>
         </div>
         <div class="karta" style="margin-top:16px"><h2>Ukážkové dáta</h2>

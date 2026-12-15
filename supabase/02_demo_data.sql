@@ -5,6 +5,38 @@
 -- Všetky firmy, osoby, IČO a EČV sú vymyslené.
 -- =====================================================================
 
+-- Jednoduché ukážkové PDF (jedna strana s textom) pre fiktívne zmluvy
+create or replace function public._demo_pdf(p_riadky text[]) returns text
+language plpgsql immutable as $$
+declare
+  v_stream text := 'BT /F1 14 Tf 60 780 Td 20 TL';
+  v_r text;
+  v_obj text[];
+  v_pdf text := E'%PDF-1.4\n';
+  v_offsets int[] := '{}';
+  v_xref text;
+  i int;
+begin
+  foreach v_r in array p_riadky loop
+    v_stream := v_stream || ' (' || replace(replace(replace(v_r, '\', '\\'), '(', '\('), ')', '\)') || ') Tj T*';
+  end loop;
+  v_stream := v_stream || ' ET';
+  v_obj := array[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    format('<< /Length %s >>', length(v_stream)) || E'\nstream\n' || v_stream || E'\nendstream',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  for i in 1 .. array_length(v_obj, 1) loop
+    v_offsets := v_offsets || octet_length(v_pdf);
+    v_pdf := v_pdf || i || E' 0 obj\n' || v_obj[i] || E'\nendobj\n';
+  end loop;
+  v_xref := E'xref\n0 6\n0000000000 65535 f \n';
+  for i in 1 .. 5 loop v_xref := v_xref || lpad(v_offsets[i]::text, 10, '0') || E' 00000 n \n'; end loop;
+  v_pdf := v_pdf || v_xref || E'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' || octet_length(v_pdf) || E'\n%%EOF\n';
+  return encode(convert_to(v_pdf, 'LATIN1'), 'base64');
+end $$;
+
 create or replace function public.naplnit_demo_data() returns text
 language plpgsql
 security definer -- beží s právami vlastníka (potrebné na vynulovanie číslovania)
@@ -23,7 +55,7 @@ begin
   perform set_config('app.bez_historie', '1', true);
 
   truncate public.historia, public.polozky_faktury, public.faktury, public.pohoda_exporty, public.fakturacne_davky,
-           public.zmluvy_vozidla, public.dodatky, public.zmluvy, public.prenajmy, public.auta, public.odberatelia
+           public.zmluvy_prilohy, public.zmluvy_vozidla, public.dodatky, public.zmluvy, public.prenajmy, public.auta, public.odberatelia
     restart identity cascade;
 
   insert into public.odberatelia (typ, nazov, meno, priezvisko, ico, dic, ic_dph, ulica, mesto, psc, email, telefon, register, peppol_id, efaktura, efaktura_overene, zdroj_udajov) values
@@ -177,6 +209,18 @@ begin
     (select id from public.zmluvy_vozidla where zmluva_id = z3 and auto_id = 19), 20, 890, 'Zákazník chcel väčšie auto', u1, now() - interval '2 days');
   perform public._pridaj_dodatok(z6, 'predlzenie', (m + interval '3 months - 1 day')::date, null, null, null, 'Predĺženie o 2 mesiace', u1, now() - interval '1 day');
 
+  -- Priložené PDF zmlúv a stav podpisu (ZML-002 a 007 čakajú na podpis zákazníka, ZML-006 nemá ani PDF)
+  insert into public.zmluvy_prilohy (zmluva_id, nazov_suboru, velkost, obsah, nahral_id, nahrane)
+  select z.id, z.cislo || '.pdf', length(decode(x.b64, 'base64')), x.b64, u2, z.vytvorene + interval '1 hour'
+    from public.zmluvy z
+    cross join lateral (select public._demo_pdf(array['UKAZKOVA ZMLUVA O NAJME VOZIDIEL - fiktivny dokument',
+         'Cislo zmluvy: ' || z.cislo, 'Prenajimatel: Autoleas s.r.o. (DEMO)',
+         'Najomca: ' || translate((select nazov from public.odberatelia where id = z.odberatel_id), 'áäčďéíĺľňóôŕšťúýžÁČĎÉÍĽŇÓŠŤÚÝŽ', 'aacdeillnoorstuyzACDEILNOSTUYZ'),
+         'Platnost od: ' || to_char(z.datum_od, 'DD.MM.YYYY'), '', 'Tento dokument sluzi iba na ukazku aplikacie.']) as b64) x
+   where z.id in (z1, z2, z3, z4, z6, z7);
+  update public.zmluvy set podpisana = true, podpisana_kedy = vytvorene + interval '2 days', podpisana_oznacil_id = u2
+   where id in (z1, z3, z4, z6);
+
   -- história: kto a kedy vystavil a označil úhradu (ukážka)
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   select f.vystavene_kedy, f.vystavil_id, pu.meno, 'faktury', f.id, 'vystavenie',
@@ -211,6 +255,7 @@ do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'anon') then
     execute 'revoke execute on function public.naplnit_demo_data() from anon, authenticated, public';
+    execute 'revoke execute on function public._demo_pdf(text[]) from anon, authenticated, public';
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     execute 'grant execute on function public.naplnit_demo_data() to service_role';

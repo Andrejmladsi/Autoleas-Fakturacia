@@ -11,6 +11,8 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 - **Prehľad**: prenajaté autá, neuhradené faktúry a faktúry po splatnosti, čo treba vyfakturovať a dokedy.
 - **Zmluvy**: dlhodobý nájom s jedným alebo viacerými autami a mesačnou cenou. Každá zmluva sa fakturuje buď **vopred** (začiatkom mesiaca), alebo **za uplynulý mesiac**.
   Zmeny sa robia **dodatkami**: predĺženie, skoršie vrátenie vozidla, výmena vozidla (za rovnakú alebo inú cenu), zmena ceny.
+- **PDF a podpis zmluvy**: k zmluve sa priloží PDF a účtovník zaškrtne, že je kompletne podpísaná (kto a kedy, ostane v histórii).
+  Zoznam zmlúv aj fakturačná dávka upozornia na zmluvy, ktorým chýba PDF alebo podpis.
 - **Fakturačná dávka**: systém porovná zmluvy a dodatky s tým, čo už bolo vyfakturované, a navrhne faktúry, pomerné faktúry, doúčtovania a **dobropisy**. Ukáže aj, prečo (ktorý dodatok).
 - **Krátkodobé prenájmy**: nový prenájom ponúkne iba autá, ktoré sú v danom termíne voľné. Ďalej odovzdanie auta, ukončenie a zrušenie.
 - **Faktúry**: pred vystavením sa zobrazí **náhľad faktúry** (rovnaký vzhľad ako v POHODE), potom vystavenie jedným klikom, tlač alebo uloženie do PDF, označenie úhrady a storno s dôvodom.
@@ -143,6 +145,7 @@ Dôležité:
 | Zmluvy: výpočet | Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = počet dní × (mesačná cena / 30), denná cena zaokrúhlená na centy, najviac mesačná cena. *(predpoklad, zaokrúhľovanie doladíme)* |
 | Zmluvy: dodatky | Termín, autá a ceny sa menia iba dodatkom. Pri výmene sa pôvodné auto počíta do dňa pred výmenou, nové od dňa výmeny. *(predpoklad)* |
 | Zmluvy: dávka | Pre každé auto a mesiac sa porovná nárok s tým, čo už bolo vyfakturované (faktúry mínus dobropisy, bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = dobropis. Ten istý mesiac sa nedá vyfakturovať dvakrát. |
+| Zmluvy: podpis | Podpísanú zmluvu je možné označiť iba s priloženým PDF (najviac 10 MB, ukladá sa v databáze). Dávka na zmluvy bez podpisu upozorní, fakturáciu nezablokuje. *(predpoklad)* |
 | Zmluvy: dátumy | Dátum dodania = posledný deň fakturovaného obdobia (§ 19 ods. 3 zákona o DPH), faktúru vopred možno vystaviť skôr. Neskôr ako 15 dní po dodaní sa položka nevystaví a dávka na ňu upozorní. Dobropis má dátum dodania dnešný. *(predpoklad pri dobropise)* |
 | Číslovanie | Oficiálne číslo a variabilný symbol pridelí POHODA pri importe. Aplikácia používa interné číslo `RRRRNNNN` (napr. 20260001). |
 | Export do POHODY | Každá faktúra sa dá exportovať iba raz. Stornovanú faktúru exportovať nejde. Každý export sa uloží a dá sa stiahnuť znova. |

@@ -190,14 +190,15 @@ trasa('GET', '/api/zmluvy/:id', async (p) => {
   const id = cislo(p.id);
   const zmluva = await db.jeden('v_zmluvy', `id=eq.${id}`);
   if (!zmluva) throw new ChybaDb('Zmluva sa nenašla.', 404);
-  const [auta, dodatky, faktury, rozpis, historia] = await Promise.all([
+  const [auta, dodatky, faktury, rozpis, historia, prilohy] = await Promise.all([
     db.vyber('v_zmluvy_vozidla', `zmluva_id=eq.${id}&order=datum_od.asc,id.asc`),
     db.vyber('dodatky', `zmluva_id=eq.${id}&order=poradie.asc`),
     db.vyber('v_faktury', `zmluva_id=eq.${id}&select=id,cislo,typ,stav,datum_vystavenia,datum_dodania,obdobie,zaklad,spolu,povodna_cislo,pohoda_davka,po_splatnosti,dni_po_splatnosti,uhradena_dna&order=id.desc`),
     db.funkcia('navrh_fakturacie', { p_mesiac: prvyDenMesiaca(dnes()), p_zmluva_id: id }),
     db.vyber('v_historia', `tabulka=eq.zmluvy&zaznam_id=eq.${id}&order=kedy.desc,id.desc`),
+    db.vyber('zmluvy_prilohy', `zmluva_id=eq.${id}&select=id,nazov_suboru,velkost,nahrane,nahral_id&order=nahrane.asc`),
   ]);
-  return { zmluva, auta, dodatky, faktury, rozpis, historia };
+  return { zmluva, auta, dodatky, faktury, rozpis, historia, prilohy };
 });
 trasa('POST', '/api/zmluvy', async (_, b) => {
   const vozidla = (Array.isArray(b.vozidla) ? b.vozidla : []).map((v) => ({
@@ -222,6 +223,27 @@ trasa('DELETE', '/api/zmluvy/:id', async (p) => {
   await db.funkcia('zmaz_zmluvu', { p_zmluva_id: cislo(p.id) });
   return { ok: true };
 });
+// PDF zmluvy a stav podpisu
+trasa('POST', '/api/zmluvy/:id/prilohy', async (p, b) => {
+  const obsah = String(b.obsah || '').replace(/^data:[^,]*,/, '');
+  if (!obsah) throw new ChybaDb('Vyberte súbor PDF.');
+  const id = await db.funkcia('pridaj_prilohu', { p_zmluva_id: cislo(p.id), p_nazov: String(b.nazov || 'zmluva.pdf'), p_obsah: obsah });
+  return { id };
+});
+trasa('DELETE', '/api/prilohy/:id', async (p) => {
+  await db.funkcia('zmaz_prilohu', { p_priloha_id: cislo(p.id) });
+  return { ok: true };
+});
+trasa('GET', '/api/prilohy/:id', async (p) => {
+  const pr = await db.jeden('zmluvy_prilohy', `id=eq.${cislo(p.id)}`);
+  if (!pr) throw new ChybaDb('Príloha sa nenašla.', 404);
+  return { subor: { typ: 'application/pdf', nazov: pr.nazov_suboru, data: Buffer.from(pr.obsah, 'base64') } };
+});
+trasa('POST', '/api/zmluvy/:id/podpis', async (p, b) => {
+  await db.funkcia('oznac_podpis', { p_zmluva_id: cislo(p.id), p_podpisana: Boolean(b.podpisana) });
+  return { ok: true };
+});
+
 trasa('POST', '/api/zmluvy/:id/dodatok', async (p, b) => {
   const typy = ['predlzenie', 'skorsie_vratenie', 'vymena_vozidla', 'zmena_ceny'];
   if (!typy.includes(b.typ)) throw new ChybaDb('Vyberte typ dodatku.');
@@ -288,6 +310,12 @@ trasa('GET', '/api/davka', async (_, __, q) => {
     db.vyber('pouzivatelia'),
   ]);
   const mena = Object.fromEntries(pouzivatelia.map((u) => [u.id, u.meno]));
+  // Zmluvy bez priloženého PDF alebo bez označenia „kompletne podpísaná“ (upozornenie pred fakturáciou)
+  const vDavke = new Set(doklady.map((x) => x.zmluva_id));
+  const bezPodpisu = (await db.vyber('v_zmluvy', 'podpisana=is.false&select=id,cislo,odberatel,stav,pocet_priloh&order=cislo.asc'))
+    .filter((z) => z.stav !== 'ukoncena' || vDavke.has(z.id))
+    .map((z) => ({ ...z, v_davke: vDavke.has(z.id) }));
+  for (const x of doklady) x.bez_podpisu = bezPodpisu.find((z) => z.id === x.zmluva_id) || null;
   // zmluvy, ktoré sú za tento mesiac už vyfakturované (bez rozdielov)
   const sRozdielom = new Set(stav.filter((x) => Number(x.rozdiel) !== 0).map((x) => x.zmluva_id));
   const vyfakturovane = {};
@@ -300,7 +328,7 @@ trasa('GET', '/api/davka', async (_, __, q) => {
     if (x.mesiac === v.mesiac) v.suma = r2(v.suma + Number(x.vyfakturovane));
   }
   return {
-    mesiac, dnes: dnes(), doklady,
+    mesiac, dnes: dnes(), doklady, bezPodpisu,
     vyfakturovane: Object.values(vyfakturovane).sort((a, b) => a.zmluva_cislo.localeCompare(b.zmluva_cislo)),
     davky: davky.map((x) => ({ ...x, pouzivatel: mena[x.pouzivatel_id] || '—' })),
   };
@@ -489,7 +517,7 @@ async function citajTelo(req) {
   let s = '';
   for await (const kus of req) {
     s += kus;
-    if (s.length > 1e6) throw new ChybaDb('Príliš veľké dáta.', 413);
+    if (s.length > 15e6) throw new ChybaDb('Súbor je príliš veľký (najviac 10 MB).', 413);
   }
   if (!s) return {};
   try { return JSON.parse(s); } catch { throw new ChybaDb('Neplatné dáta.', 400); }
@@ -520,6 +548,14 @@ async function obsluz(req, res) {
       const params = Object.fromEntries(t.kluce.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
       const telo = ['POST', 'PUT'].includes(req.method) ? await citajTelo(req) : {};
       const vysledok = await t.fn(params, telo, url.searchParams);
+      if (vysledok && vysledok.subor && Buffer.isBuffer(vysledok.subor.data)) {
+        const f = vysledok.subor;
+        res.writeHead(200, {
+          'Content-Type': f.typ, 'Content-Length': f.data.length, 'Cache-Control': 'no-store',
+          'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.nazov)}`,
+        });
+        return res.end(f.data);
+      }
       return posli(res, 200, vysledok ?? { ok: true });
     }
     posli(res, 404, { chyba: 'Neznáma požiadavka.' });

@@ -35,6 +35,20 @@ const pracuje = () => {
   return false;
 };
 const posledneOkno = () => [...document.querySelectorAll('.prekrytie')].pop();
+const stavPodpisu = (z) => z.podpisana ? stitok(['Podpísaná', 's-zeleny'])
+  : Number(z.pocet_priloh) ? stitok(['Chýba podpis', 's-cerveny']) : stitok(['Chýba PDF', 's-cerveny']);
+const velkostText = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.ceil(b / 1024)} kB`);
+// Načíta PDF zo vstupu typu file ako base64 a nahrá ho k zmluve
+function nahrajPdf(zmluvaId, subor) {
+  return new Promise((resolve, reject) => {
+    if (!subor) return reject(new Error('Vyberte súbor PDF.'));
+    if (subor.size > 10 * 1024 * 1024) return reject(new Error('Súbor je väčší ako 10 MB.'));
+    const r = new FileReader();
+    r.onload = () => api(`/zmluvy/${zmluvaId}/prilohy`, { method: 'POST', body: { nazov: subor.name, obsah: r.result } }).then(resolve, reject);
+    r.onerror = () => reject(new Error('Súbor sa nepodarilo načítať.'));
+    r.readAsDataURL(subor);
+  });
+}
 
 // ---------- Zoznam zmlúv ----------
 let filterZmluv = 'aktivne';
@@ -50,9 +64,10 @@ stranky.zmluvy = async () => {
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Zmluvy</h1><div class="podnadpis">Dlhodobý nájom s mesačnou fakturáciou. Zmeny sa robia dodatkami a premietnu sa do najbližšej fakturačnej dávky.</div></div>
       <div><a class="tlacidlo" href="#davka">Fakturačná dávka →</a> <button class="hlavne" id="nova">+ Nová zmluva</button></div></div>
+    ${vsetky.some((z) => !z.podpisana && z.stav !== 'ukoncena') ? `<div class="chyba-box">Zmluvy bez podpísaného PDF: ${vsetky.filter((z) => !z.podpisana && z.stav !== 'ukoncena').map((z) => `<b>${esc(z.cislo)}</b> (${esc(z.odberatel)}, ${Number(z.pocet_priloh) ? 'PDF je priložené, chýba označenie podpisu' : 'chýba PDF'})`).join(', ')}.</div>` : ''}
     <div class="filtre">${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterZmluv ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}</div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>Zmluva</th><th>Odberateľ</th><th>Autá</th><th>Termín</th><th>Fakturácia</th><th class="cislo">Mesačne bez DPH</th><th>Vyfakturované do</th><th>Stav</th><th></th></tr></thead>
+      <thead><tr><th>Zmluva</th><th>Odberateľ</th><th>Autá</th><th>Termín</th><th>Fakturácia</th><th class="cislo">Mesačne bez DPH</th><th>Vyfakturované do</th><th>Zmluva (PDF)</th><th>Stav</th><th></th></tr></thead>
       <tbody>${riadky.map((z) => `<tr>
         <td><a href="#zmluvy" data-detail="${z.id}"><b>${esc(z.cislo)}</b></a>${z.pocet_dodatkov ? `<div class="tlmene">${z.pocet_dodatkov} ${z.pocet_dodatkov === 1 ? 'dodatok' : z.pocet_dodatkov < 5 ? 'dodatky' : 'dodatkov'}</div>` : ''}</td>
         <td>${esc(z.odberatel)}${z.poznamka ? `<div class="tlmene">${esc(z.poznamka)}</div>` : ''}</td>
@@ -61,9 +76,10 @@ stranky.zmluvy = async () => {
         <td>${stitok(FAKTURACIA[z.fakturacia])}</td>
         <td class="cislo">${eur(z.mesacne_spolu)}</td>
         <td>${z.vyfakturovane_do ? mesiacKratko(z.vyfakturovane_do) : '<span class="tlmene">zatiaľ nič</span>'}</td>
+        <td>${stavPodpisu(z)}</td>
         <td>${stavZmluvy(z)}</td>
         <td class="akcie"><button class="male" data-detail="${z.id}">Detail a dodatky</button></td></tr>`).join('')
-        || '<tr><td colspan="9" class="prazdne">Žiadne zmluvy.</td></tr>'}</tbody>
+        || '<tr><td colspan="10" class="prazdne">Žiadne zmluvy.</td></tr>'}</tbody>
     </table></div>`;
   $('#nova').onclick = () => novaZmluva();
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterZmluv = b.dataset.filter; zobraz(); }; });
@@ -92,6 +108,10 @@ async function novaZmluva() {
       <div id="zm-auta"></div>
       <button type="button" class="male" id="zm-pridat" style="margin-top:6px">+ Pridať ďalšie auto</button></div>
     <div class="pole"><label>Poznámka</label><input name="poznamka"></div>
+    <div class="riadok">
+      <div class="pole"><label>Zmluva v PDF <span class="tlmene">(dá sa priložiť aj neskôr)</span></label><input type="file" id="zm-pdf" accept="application/pdf,.pdf"></div>
+      <div class="pole"><label>&nbsp;</label><label class="zaskrtnutie"><input type="checkbox" id="zm-podpisana"> Zmluva je kompletne podpísaná (oboma stranami)</label></div>
+    </div>
     <div class="suhrn" id="zm-suhrn"></div>
     <p class="tlmene">Celý kalendárny mesiac sa fakturuje mesačnou cenou. Neúplný mesiac (začiatok, koniec, výmena auta) sa počíta pomerne: počet dní × mesačná cena / 30.</p>`;
   const promise = okno({
@@ -105,9 +125,18 @@ async function novaZmluva() {
         })).filter((v) => v.auto_id || v.mesacna_cena);
         if (!d.odberatel_id) throw new Error('Vyberte odberateľa.');
         if (!vozidla.length) throw new Error('Pridajte na zmluvu aspoň jedno auto.');
+        const pdf = $('#zm-pdf', ctx.el).files[0];
+        const podpisana = $('#zm-podpisana', ctx.el).checked;
+        if (podpisana && !pdf) throw new Error('Ak je zmluva podpísaná, priložte jej PDF.');
+        if (pdf && !/\.pdf$/i.test(pdf.name)) throw new Error('Priložiť je možné iba súbor PDF.');
         const z = await api('/zmluvy', { method: 'POST', body: { ...d, vozidla } });
+        let upoz = '';
+        try {
+          if (pdf) await nahrajPdf(z.id, pdf);
+          if (podpisana) await api(`/zmluvy/${z.id}/podpis`, { method: 'POST', body: { podpisana: true } });
+        } catch (e) { upoz = ` PDF sa nepodarilo uložiť: ${e.message} Priložte ho v detaile zmluvy.`; }
         ctx.zavri(true);
-        hlasenie(`Zmluva ${z.cislo} bola uložená.`, 'ok');
+        hlasenie(`Zmluva ${z.cislo} bola uložená.${upoz}`, upoz ? 'chyba' : 'ok');
         if (location.hash !== '#zmluvy') location.hash = '#zmluvy'; else zobraz();
       },
     }],
@@ -162,6 +191,17 @@ async function detailZmluvy(id) {
       <div><div class="tlmene">Stav</div>${stavZmluvy(z)}</div>
     </div>
     ${z.poznamka ? `<p class="tlmene">${esc(z.poznamka)}</p>` : ''}
+    <div class="zm-podpis ${z.podpisana ? 'ok' : 'chyba'}">
+      <div class="zm-podpis-stav">
+        <label class="zaskrtnutie"><input type="checkbox" id="zm-podpis" ${z.podpisana ? 'checked' : ''}> <b>Zmluva je kompletne podpísaná</b></label>
+        <div class="tlmene">${z.podpisana ? `Označil(a) ${esc(z.podpisana_oznacil || '—')}, ${casText(z.podpisana_kedy)}` : d.prilohy.length ? 'PDF je priložené, účtovník ešte neoznačil podpis.' : 'Chýba PDF zmluvy. Pred fakturáciou sa zobrazí upozornenie.'}</div>
+      </div>
+      <div class="zm-pdf">
+        ${d.prilohy.map((x) => `<div><a href="/api/prilohy/${x.id}" target="_blank">📄 ${esc(x.nazov_suboru)}</a> <span class="tlmene">${velkostText(x.velkost)} · ${datum(x.nahrane)}</span>
+          <button class="male nebezpecne" data-zmaz-pdf="${x.id}" title="Zmazať PDF">×</button></div>`).join('') || '<div class="tlmene">Žiadne PDF</div>'}
+        <label class="tlacidlo male" style="cursor:pointer">+ Priložiť PDF<input type="file" id="zm-pdf-novy" accept="application/pdf,.pdf" hidden></label>
+      </div>
+    </div>
     <div class="zm-akcie">
       <b>Pridať dodatok:</b>
       ${Object.entries(TYP_DODATKU).map(([k, n]) => `<button class="male" data-dodatok="${k}">${n}</button>`).join('')}
@@ -215,6 +255,26 @@ async function detailZmluvy(id) {
   el.querySelector('.okno').classList.add('siroke');
   el.querySelectorAll('[data-dodatok]').forEach((b) => {
     b.onclick = () => formDodatok(d, b.dataset.dodatok, otvorene);
+  });
+  const obnov = () => { el.remove(); detailZmluvy(z.id); if (['#zmluvy', '#davka', '#prehlad', ''].includes(location.hash)) zobraz(); };
+  $('#zm-podpis', el).onchange = async (e) => {
+    if (!pracuje()) { e.target.checked = !e.target.checked; return; }
+    try {
+      await api(`/zmluvy/${z.id}/podpis`, { method: 'POST', body: { podpisana: e.target.checked } });
+      hlasenie(e.target.checked ? `Zmluva ${z.cislo} je označená ako podpísaná.` : `Označenie podpisu zmluvy ${z.cislo} bolo zrušené.`, 'ok');
+      obnov();
+    } catch (err) { e.target.checked = !e.target.checked; hlasenie(err.message, 'chyba'); }
+  };
+  $('#zm-pdf-novy', el).onchange = async (e) => {
+    if (!pracuje()) return;
+    try { await nahrajPdf(z.id, e.target.files[0]); hlasenie('PDF bolo priložené.', 'ok'); obnov(); } catch (err) { hlasenie(err.message, 'chyba'); }
+  };
+  el.querySelectorAll('[data-zmaz-pdf]').forEach((b) => {
+    b.onclick = async () => {
+      if (!pracuje()) return;
+      if (!(await potvrd('Zmazať PDF', 'Naozaj zmazať priložené PDF zmluvy?', 'Zmazať', 'nebezpecne'))) return;
+      try { await api(`/prilohy/${b.dataset.zmazPdf}`, { method: 'DELETE' }); hlasenie('PDF bolo zmazané.', 'ok'); obnov(); } catch (err) { hlasenie(err.message, 'chyba'); }
+    };
   });
 }
 
@@ -334,6 +394,9 @@ stranky.davka = async () => {
       ${kpi('Spolu', eur(suma(vybrane)), 's DPH, po odpočítaní dobropisov')}
       ${kpi('Bez zmeny', d.vyfakturovane.length, 'zmlúv je už vyfakturovaných')}
     </div>
+    ${d.bezPodpisu.length ? `<div class="chyba-box dv-podpis"><b>Pozor, týmto zmluvám chýba podpis:</b>
+      <ul>${d.bezPodpisu.map((z) => `<li><a href="#davka" data-detail="${z.id}">${esc(z.cislo)}</a> · ${esc(z.odberatel)} · ${Number(z.pocet_priloh) ? 'PDF je priložené, nie je označené ako kompletne podpísané' : 'chýba PDF zmluvy'}${z.v_davke ? ' · <b>fakturuje sa v tejto dávke</b>' : ''}</li>`).join('')}</ul>
+      <div class="tlmene">Fakturovať je možné aj tak, ale zmluvu treba čo najskôr doplniť. Kliknite na číslo zmluvy, priložte PDF a zaškrtnite podpis.</div></div>` : ''}
     ${blokovane.length ? `<div class="chyba-box">Tieto položky sa nevystavia, lebo uplynula lehota 15 dní od dodania (§ 73 zákona o DPH). Treba ich riešiť s účtovníčkou:<br>${blokovane.map((b) => `${esc(b.zmluva_cislo)} · ${esc(b.auto)} · ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)}`).join('<br>')}</div>` : ''}
     <div class="karta">
       <div class="nv-toolbar"><h2 style="margin:0">Navrhnuté doklady (${pripravene.length})</h2><span class="spacer"></span>
@@ -342,7 +405,7 @@ stranky.davka = async () => {
         <div class="dv-doklad ${x.typ}">
           <div class="dv-hlava">
             <label><input type="checkbox" data-zmluva="${x.zmluva_id}" ${davkaVyber.zmluvy.has(String(x.zmluva_id)) ? 'checked' : ''} style="width:auto"></label>
-            <div><b>${x.typ === 'dobropis' ? 'Dobropis' : 'Faktúra'}</b> · ${esc(x.odberatel)} · <a href="#davka" data-detail="${x.zmluva_id}">${esc(x.zmluva_cislo)}</a> ${stitok(FAKTURACIA[x.fakturacia])}</div>
+            <div><b>${x.typ === 'dobropis' ? 'Dobropis' : 'Faktúra'}</b> · ${esc(x.odberatel)} · <a href="#davka" data-detail="${x.zmluva_id}">${esc(x.zmluva_cislo)}</a> ${stitok(FAKTURACIA[x.fakturacia])} ${x.bez_podpisu ? stitok([Number(x.bez_podpisu.pocet_priloh) ? 'Zmluva bez podpisu' : 'Chýba PDF zmluvy', 's-cerveny']) : ''}</div>
             <span class="spacer"></span>
             <div class="cislo"><b>${eur(x.faktura.spolu)}</b> <span class="tlmene">s DPH</span></div>
             <button class="male" data-nahlad="${esc(x.kluc)}">Náhľad</button>
@@ -395,7 +458,8 @@ stranky.davka = async () => {
   });
   $('#dv-vystavit').onclick = async () => {
     if (!pracuje()) return;
-    const ok = await potvrd('Vystaviť dávku', `Vystaví sa <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov s dnešným dátumom, spolu <b>${eur(suma(vybrane))}</b>. Vystavené doklady už nie je možné upravovať, iba stornovať.`, 'Vystaviť');
+    const nepodp = vybrane.filter((x) => x.bez_podpisu).map((x) => x.zmluva_cislo).filter((v, i, a) => a.indexOf(v) === i);
+    const ok = await potvrd('Vystaviť dávku', `Vystaví sa <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov s dnešným dátumom, spolu <b>${eur(suma(vybrane))}</b>. Vystavené doklady už nie je možné upravovať, iba stornovať.${nepodp.length ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> zmluvy ${nepodp.map(esc).join(', ')} nemajú podpísané PDF.</span>` : ''}`, 'Vystaviť');
     if (!ok) return;
     try {
       const r = await api('/davka', { method: 'POST', body: { mesiac: d.mesiac, zmluvy: [...new Set(vybrane.map((x) => x.zmluva_id))] } });

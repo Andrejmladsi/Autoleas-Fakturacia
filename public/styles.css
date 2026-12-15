@@ -170,3 +170,10 @@ code { background: #f3f4f6; padding: 1px 6px; border-radius: 5px; font-size: 13p
 .dv-hlava { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; flex-wrap: wrap; }
 .dv-doklad table { font-size: 13px; }
 .dv-preco { max-width: 380px; color: #475569; }
+.zm-podpis { display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; border-radius: 8px; padding: 10px 12px; margin: 8px 0; border: 1px solid var(--ciara); }
+.zm-podpis.ok { background: var(--zelena-bg); border-color: #a7f3d0; }
+.zm-podpis.chyba { background: var(--cervena-bg); border-color: #fecaca; }
+.zm-pdf { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+.zaskrtnutie { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 400; }
+.zaskrtnutie input { width: auto; }
+.dv-podpis ul { margin: 6px 0; padding-left: 20px; }
