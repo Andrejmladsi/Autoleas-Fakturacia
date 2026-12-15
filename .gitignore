@@ -1,3 +1,7 @@
-node_modules/
 *.log
 .env
+# prenosný Node.js rozbalený vedľa aplikácie
+node-v*-win-x64/
+node/
+node.exe
+.verzia

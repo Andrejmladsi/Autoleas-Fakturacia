@@ -11,6 +11,8 @@ if (fs.existsSync(ENV_SUBOR)) process.loadEnvFile(ENV_SUBOR);
 const { db, konfiguracia, ChybaDb, kontext } = require('./supabase');
 const registre = require('./registre');
 const pohoda = require('./pohoda');
+const { aktualizujDatabazu } = require('./migracie');
+let stavMigracii = { stav: 'nenastavene', sprava: '' };
 
 const PORT = Number(process.env.PORT) || 3000;
 const VEREJNE = path.join(KOREN, 'public');
@@ -85,12 +87,13 @@ const trasa = (metoda, vzor, fn) => {
 
 trasa('GET', '/api/stav', async () => {
   const k = konfiguracia();
-  if (!k.nastavene) return { pripojene: false, sprava: 'Chýba súbor .env alebo v ňom nie je SUPABASE_URL a SUPABASE_SECRET_KEY.' };
+  if (!k.nastavene) return { pripojene: false, sprava: 'Chýba súbor .env alebo v ňom nie je SUPABASE_URL a SUPABASE_SECRET_KEY.', migracie: stavMigracii };
   try {
     await db.vyber('pouzivatelia', 'select=id&limit=1');
-    return { pripojene: true, url: k.url };
+    return { pripojene: true, url: k.url, migracie: stavMigracii, verzia: require('../package.json').version };
   } catch (e) {
-    return { pripojene: false, sprava: e.message };
+    const sprava = stavMigracii.stav === 'chyba' ? `${e.message} Automatická aktualizácia databázy zlyhala: ${stavMigracii.sprava}` : e.message;
+    return { pripojene: false, sprava, migracie: stavMigracii };
   }
 });
 
@@ -573,7 +576,11 @@ function otvorPrehliadac(url) {
   try { spawn(prikaz, arg, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch {}
 }
 
-if (require.main === module) {
+async function start() {
+  console.log('');
+  console.log('  Autoleas Fakturácia – kontrolujem databázu…');
+  stavMigracii = await aktualizujDatabazu();
+  console.log(`  ${stavMigracii.stav === 'chyba' ? 'POZOR: ' : ''}${stavMigracii.sprava}`);
   server.listen(PORT, '127.0.0.1', () => {
     const k = konfiguracia();
     console.log('');
@@ -584,6 +591,10 @@ if (require.main === module) {
     console.log('');
     if (process.argv.includes('--otvorit')) otvorPrehliadac(`http://localhost:${PORT}`);
   });
+}
+
+if (require.main === module) {
+  start();
   server.on('error', (e) => {
     if (e.code === 'EADDRINUSE') {
       console.error(`\n  Port ${PORT} je obsadený – aplikácia už pravdepodobne beží v inom okne.`);

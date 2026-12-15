@@ -1,24 +1,15 @@
 -- =====================================================================
 -- AUTOLEAS FAKTURÁCIA – štruktúra databázy a obchodné pravidlá (verzia 4)
--- Spúšťa sa v Supabase: SQL Editor -> vložiť celý súbor -> Run.
--- Skript sa dá spustiť opakovane. Ak ste spustili prvú verziu (autá bez VIN),
--- staré tabuľky sa nahradia novými (ide iba o ukážkové dáta).
+-- Aplikácia tento súbor spúšťa sama pri štarte, ak sa zmenil (pozri src/migracie.js).
+-- Dá sa spustiť aj ručne v Supabase: SQL Editor -> vložiť celý súbor -> Run.
+-- PRAVIDLO: súbor sa dá spustiť opakovane a nikdy nemaže dáta. Tabuľky sa iba vytvárajú
+-- (create ... if not exists) a dopĺňajú (alter table ... add column if not exists);
+-- funkcie, triggery a prehľady (views) sa nahrádzajú novou verziou.
 -- =====================================================================
 
 create schema if not exists extensions;
 create extension if not exists btree_gist with schema extensions;
 
--- Prechod z verzie 1: v starej schéme nemali autá VIN.
-do $$
-begin
-  if exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'auta')
-     and not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'auta' and column_name = 'vin') then
-    drop table if exists public.polozky_faktury, public.faktury, public.prenajmy, public.auta, public.odberatelia cascade;
-    drop view if exists public.v_prenajmy, public.v_faktury, public.v_prehlad cascade;
-    drop function if exists public.vystav_fakturu(bigint, date);
-    drop function if exists public.uhrad_fakturu(bigint, date);
-  end if;
-end $$;
 
 -- =====================================================================
 -- POUŽÍVATELIA A HISTÓRIA ZMIEN

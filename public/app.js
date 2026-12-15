@@ -916,6 +916,9 @@ async function zobraz() {
       ? '<span class="bodka ok"></span>Pripojené k Supabase'
       : '<span class="bodka chyba"></span>Databáza nepripojená';
     if (!s.pripojene) return navodPripojenia(s.sprava);
+    if (s.migracie && s.migracie.stav === 'chyba') hlasenie(`Databázu sa nepodarilo automaticky aktualizovať: ${s.migracie.sprava}`, 'chyba');
+    else if (s.migracie && s.migracie.pouzite && s.migracie.pouzite.length) hlasenie(s.migracie.sprava, 'ok');
+    if (s.verzia) $('#stav-db').title = `Verzia aplikácie ${s.verzia}. ${s.migracie ? s.migracie.sprava : ''}`;
     pouzivatelia = await api('/pouzivatelia').catch(() => []);
     if (!pouzivatelia.some((p) => String(p.id) === localStorage.getItem('pouzivatel'))) localStorage.removeItem('pouzivatel');
     vykresliPouzivatela();

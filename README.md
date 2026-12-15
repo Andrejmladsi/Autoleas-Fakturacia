@@ -97,6 +97,29 @@ Aplikácia potrebuje dva údaje. **Nikomu ich neposielajte a nevkladajte ich do 
 
 Pre pokročilých: v priečinku aplikácie stačí v termináli spustiť `npm start`.
 
+### 6. Aktualizácia (nové verzie jedným dvojklikom)
+
+Raz si nastavte prístup k databáze, aby sa zmeny v databáze robili samé:
+
+1. V Supabase otvorte projekt a hore kliknite na **Connect**.
+2. Vyberte záložku/riadok **Session pooler** a skopírujte adresu (začína `postgresql://postgres.`). Text `[YOUR-PASSWORD]` v nej nechajte tak.
+3. Heslo k databáze ste zadali pri zakladaní projektu. Ak ho nepoznáte: **Project Settings › Database › Reset database password**.
+4. Otvorte `.env` v Poznámkovom bloku a doplňte:
+   ```
+   SUPABASE_DB_URL=sem vložte adresu zo Session pooler
+   SUPABASE_DB_PASSWORD=sem napíšte heslo k databáze
+   ```
+   Heslo nikdy neposielajte e-mailom ani do chatu.
+
+Potom pri každej novej verzii:
+
+- Zatvorte čierne okno aplikácie (ak beží) a dvakrát kliknite na **`AKTUALIZOVAT.bat`**.
+- Stiahne najnovšiu verziu z GitHubu, prepíše súbory aplikácie (súbor `.env` a priečinok s Node.js ostanú) a aplikáciu spustí.
+- Pri štarte aplikácia sama doplní zmeny v databáze. Vaše dáta nemaže.
+
+Ak aktualizácia nefunguje (napr. firemná sieť blokuje PowerShell alebo port 5432), dá sa to urobiť ručne ako doteraz:
+stiahnuť ZIP z GitHubu, prekopírovať súbory do priečinka aplikácie a v Supabase › SQL Editor spustiť `supabase/01_schema.sql`.
+
 ---
 
 ## Pred prezentáciou
@@ -189,7 +212,7 @@ Zápis do Peppol Directory nie je povinný. Ak tam firma nie je, aplikácia uká
 
 ## Technické poznámky
 
-- `src/server.js` je malý server bez externých knižníc (stačí Node.js 20.12 alebo novší). Beží iba na `127.0.0.1`, takže z inej siete nie je dostupný.
+- `src/server.js` je malý server (stačí Node.js 20.12 alebo novší). Jediná knižnica je `pg` (na migrácie), je priložená v `node_modules`, takže netreba `npm install`. Beží iba na `127.0.0.1`, takže z inej siete nie je dostupný.
 - Tajný kľúč Supabase sa používa iba na serveri vo vašom počítači, do prehliadača sa nedostane. Súbor `.env` je v `.gitignore` a na GitHub sa nedostane.
 - V databáze je zapnuté RLS a verejný (anon/publishable) kľúč nemá prístup k žiadnej tabuľke.
 - `supabase/01_schema.sql`: tabuľky, pravidlá (constraints a triggery), história zmien, funkcie `vystav_fakturu`, `uhrad_fakturu`, `stornuj_fakturu` a prehľady.
@@ -200,4 +223,6 @@ Zápis do Peppol Directory nie je povinný. Ak tam firma nie je, aplikácia uká
 - Zmluvy: tabuľky `zmluvy`, `zmluvy_vozidla` (auto na zmluve od – do za mesačnú cenu), `dodatky`, `fakturacne_davky`. Funkcie `vytvor_zmluvu`, `pridaj_dodatok`,
   `navrh_fakturacie` (nárok vs. vyfakturované po autách a mesiacoch), `polozky_navrhu` a `vystav_davku`. Dobropis ide do POHODY ako `issuedCreditNotice` so záporným množstvom.
 - `supabase/02_demo_data.sql`: funkcia `naplnit_demo_data()` (zmaže dáta a vloží ukážkové). Pri prvom spustení dáta vloží, ak je databáza prázdna.
+- Migrácie (`src/migracie.js`): pri štarte sa cez `SUPABASE_DB_URL` spustia súbory `supabase/NN_*.sql`, ktoré sa zmenili (kontrolný súčet v tabuľke `schema_verzie`), každý v samostatnej transakcii. Skripty musia byť opakovateľné a nesmú mazať dáta. Bez `SUPABASE_DB_URL` sa migrácie preskočia.
+- `AKTUALIZOVAT.bat` volá `tools/aktualizovat.ps1`: stiahne ZIP vetvy z GitHubu (bez gitu, bez admin práv), skopíruje ho cez robocopy okrem `.env` a priečinka Node.js, doplní chýbajúce riadky do `.env` a spustí `SPUSTIT.bat`.
 - Webová verzia neskôr: tá istá databáza, pridá sa prihlasovanie (Supabase Auth) a hosting.
