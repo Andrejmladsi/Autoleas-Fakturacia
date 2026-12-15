@@ -141,3 +141,19 @@ code { background: #f3f4f6; padding: 1px 6px; border-radius: 5px; font-size: 13p
   .mriezka.dve { grid-template-columns: 1fr; }
   main { padding: 18px; }
 }
+
+/* náhľad faktúr */
+.okno.siroke { width: min(1100px, 100%); }
+.nahlad-mini { zoom: .72; }
+.nv-layout { display: grid; grid-template-columns: 300px 1fr; gap: 18px; align-items: start; }
+.nv-list { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 16px; max-height: calc(100vh - 140px); overflow: auto; }
+.nv-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; text-align: left; border: 1px solid var(--ciara); background: #fff; border-radius: 10px; padding: 9px 12px; cursor: pointer; }
+.nv-item:hover { border-color: var(--modra); }
+.nv-item.aktivna { background: var(--modra-tmava); border-color: var(--modra-tmava); color: #fff; }
+.nv-item .nv-meno { font-size: 12px; color: var(--sivy); grid-column: 1 / 3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nv-item.aktivna .nv-meno { color: #c7d2fe; }
+.nv-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.spacer { flex: 1; }
+.pohoda-chyby { color: var(--cervena); font-size: 12px; }
+.pohoda-upoz { color: var(--oranzova); font-size: 12px; }
+@media (max-width: 1100px) { .nv-layout { grid-template-columns: 1fr; } .nv-list { position: static; max-height: none; } }

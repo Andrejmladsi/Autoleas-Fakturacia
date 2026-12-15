@@ -133,8 +133,16 @@ insert into public.nastavenia (kluc, hodnota) values
   ('dodavatel_register', 'OR OS Bratislava I, oddiel: Sro, vložka č. 00000/B (fiktívne)'),
   ('dph_sadzba',         '23'),
   ('splatnost_dni',      '14'),
-  ('lehota_fakturacie_dni', '15')
+  ('lehota_fakturacie_dni', '15'),
+  -- Nastavenia pre export do POHODY. Číselný rad ani predkontácia sa zatiaľ neposielajú:
+  -- číslo faktúry a predkontáciu určí POHODA podľa nastavení účtovnej jednotky Autoleas.
+  ('pohoda_clenenie_dph',      'UD'),
+  ('pohoda_kvdph_platca',      'A1'),
+  ('pohoda_kvdph_neplatca',    'D2'),
+  ('pohoda_konst_symbol',      ''),
+  ('pohoda_prepojit_adresar',  'nie')
 on conflict (kluc) do nothing;
+delete from public.nastavenia where kluc in ('ciselny_rad', 'pohoda_predkontacia', 'pohoda_bankovy_ucet', 'pohoda_stredisko');
 
 -- ---------- Odberatelia ----------------------------------------------
 create table if not exists public.odberatelia (
@@ -259,10 +267,32 @@ create table if not exists public.faktury (
   uhradena_dna      date,
   vystavil_id       bigint references public.pouzivatelia(id),
   vystavene_kedy    timestamptz not null default now(),
+  pohoda_export_id  bigint,
   unique (rok, poradie),
   -- PRAVIDLO: dátum dodania nesmie byť po dátume vystavenia.
   constraint faktura_dodanie_pred_vystavenim check (datum_dodania <= datum_vystavenia)
 );
+
+-- Exporty do POHODY: každá stiahnutá dávka XML sa uloží, aby sa dala stiahnuť znova v rovnakom znení
+-- a aby sa žiadna faktúra neexportovala dvakrát.
+create table if not exists public.pohoda_exporty (
+  id             bigint generated always as identity primary key,
+  davka          text not null unique,
+  nazov_suboru   text not null,
+  kedy           timestamptz not null default now(),
+  pouzivatel_id  bigint references public.pouzivatelia(id),
+  pocet          int not null,
+  suma           numeric(12,2) not null,
+  xml            text not null
+);
+-- doplnenie stĺpca pri prechode z verzie 2
+alter table public.faktury add column if not exists pohoda_export_id bigint;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'faktury_pohoda_export_fk') then
+    alter table public.faktury add constraint faktury_pohoda_export_fk foreign key (pohoda_export_id) references public.pohoda_exporty(id);
+  end if;
+end $$;
 
 create table if not exists public.polozky_faktury (
   id               bigint generated always as identity primary key,
@@ -366,8 +396,11 @@ begin
   if tg_op = 'DELETE' then
     raise exception 'Faktúru nie je možné zmazať. Použite storno.';
   end if;
-  if (to_jsonb(new) - 'stav' - 'uhradena_dna') is distinct from (to_jsonb(old) - 'stav' - 'uhradena_dna') then
+  if (to_jsonb(new) - 'stav' - 'uhradena_dna' - 'pohoda_export_id') is distinct from (to_jsonb(old) - 'stav' - 'uhradena_dna' - 'pohoda_export_id') then
     raise exception 'Vystavenú faktúru nie je možné upravovať.';
+  end if;
+  if old.pohoda_export_id is not null and new.pohoda_export_id is distinct from old.pohoda_export_id then
+    raise exception 'Faktúra % už bola exportovaná do POHODY.', old.cislo;
   end if;
   if old.stav = 'stornovana' and new.stav <> 'stornovana' then
     raise exception 'Stornovanú faktúru nie je možné obnoviť.';
@@ -483,7 +516,7 @@ begin
   values (v_cislo, v_rok, v_poradie, v_p.id, v_p.odberatel_id,
        p_datum, v_p.datum_do, p_datum + v_splatnost, v_zaklad, v_dph_sadzba, v_dph, v_zaklad + v_dph,
        to_jsonb(v_o) - 'vytvorene' - 'efaktura_overene' - 'zdroj_udajov',
-       v_n - 'dph_sadzba' - 'splatnost_dni' - 'lehota_fakturacie_dni',
+       (select jsonb_object_agg(kluc, hodnota) from public.nastavenia where kluc like 'dodavatel_%'),
        (v_o.typ = 'firma' and v_o.efaktura = 'prijima' and v_o.peppol_id is not null),
        p_pouzivatel_id,
        case when p_datum = current_date then now() else p_datum + time '10:00' end)
@@ -544,6 +577,35 @@ end $$;
 
 drop function if exists public.stornuj_fakturu(bigint);
 
+-- Zaznamená stiahnutie dávky XML pre POHODU a označí faktúry ako exportované.
+create or replace function public.zaznamenaj_pohoda_export(p_davka text, p_nazov text, p_xml text, p_faktury bigint[])
+returns bigint language plpgsql
+security definer
+set search_path = public as $$
+declare
+  v_uid bigint := public.aktualny_pouzivatel_id();
+  v_id bigint;
+  v_zle text;
+begin
+  if coalesce(array_length(p_faktury, 1), 0) = 0 then raise exception 'Vyberte aspoň jednu faktúru.'; end if;
+  select string_agg(cislo, ', ') into v_zle from public.faktury
+   where id = any(p_faktury) and (pohoda_export_id is not null or stav = 'stornovana');
+  if v_zle is not null then
+    raise exception 'Faktúry % už boli exportované alebo sú stornované. Dvojitý export nie je povolený.', v_zle;
+  end if;
+  if (select count(*) from public.faktury where id = any(p_faktury)) <> array_length(p_faktury, 1) then
+    raise exception 'Niektorá z vybraných faktúr neexistuje.';
+  end if;
+  insert into public.pohoda_exporty (davka, nazov_suboru, pouzivatel_id, pocet, suma, xml)
+  values (p_davka, p_nazov, v_uid, array_length(p_faktury, 1),
+          (select sum(spolu) from public.faktury where id = any(p_faktury)), p_xml)
+  returning id into v_id;
+  update public.faktury set pohoda_export_id = v_id where id = any(p_faktury);
+  perform public.zapis_historiu('faktury', f.id, 'export do POHODY', format('Faktúra %s exportovaná do POHODY (dávka %s)', f.cislo, p_davka))
+     from public.faktury f where f.id = any(p_faktury);
+  return v_id;
+end $$;
+
 -- =====================================================================
 -- PREHĽADY (views) pre aplikáciu
 -- =====================================================================
@@ -570,13 +632,15 @@ select f.*,
        f.odberatel_udaje ->> 'nazov' as odberatel,
        a.vin, p.ecv_v_case as ecv,
        pu.meno as vystavil,
+       pe.davka as pohoda_davka, pe.kedy as pohoda_export_kedy,
        (f.stav = 'vystavena' and f.datum_splatnosti < current_date) as po_splatnosti,
        case when f.stav = 'vystavena' and f.datum_splatnosti < current_date
             then current_date - f.datum_splatnosti else 0 end as dni_po_splatnosti
   from public.faktury f
   join public.prenajmy p on p.id = f.prenajom_id
   join public.auta a on a.id = p.auto_id
-  left join public.pouzivatelia pu on pu.id = f.vystavil_id;
+  left join public.pouzivatelia pu on pu.id = f.vystavil_id
+  left join public.pohoda_exporty pe on pe.id = f.pohoda_export_id;
 
 create view public.v_prehlad with (security_invoker = true) as
 select
@@ -595,6 +659,7 @@ select
   (select count(*) from public.faktury where stav = 'vystavena') as neuhradene_pocet,
   (select coalesce(sum(spolu),0) from public.faktury where stav = 'vystavena' and datum_splatnosti < current_date) as po_splatnosti_suma,
   (select count(*) from public.faktury where stav = 'vystavena' and datum_splatnosti < current_date) as po_splatnosti_pocet,
+  (select count(*) from public.faktury where stav <> 'stornovana' and pohoda_export_id is null) as na_export_pohoda,
   (select coalesce(sum(spolu),0) from public.faktury where stav <> 'stornovana'
      and date_trunc('month', datum_vystavenia) = date_trunc('month', current_date)) as fakturovane_tento_mesiac;
 
@@ -623,6 +688,7 @@ alter table public.auta            enable row level security;
 alter table public.prenajmy        enable row level security;
 alter table public.faktury         enable row level security;
 alter table public.polozky_faktury enable row level security;
+alter table public.pohoda_exporty  enable row level security;
 
 do $$
 begin
@@ -640,5 +706,6 @@ begin
     -- história a faktúry sa cez aplikáciu nedajú priamo prepisovať
     execute 'revoke update, delete, truncate on public.historia from service_role';
     execute 'revoke insert, delete, truncate on public.faktury, public.polozky_faktury from service_role';
+    execute 'revoke insert, update, delete, truncate on public.pohoda_exporty from service_role';
   end if;
 end $$;

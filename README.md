@@ -10,7 +10,9 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 
 - **Prehľad**: prenajaté autá, neuhradené faktúry a faktúry po splatnosti, čo treba vyfakturovať a dokedy.
 - **Prenájmy**: nový prenájom ponúkne iba autá, ktoré sú v danom termíne voľné. Ďalej odovzdanie auta, ukončenie a zrušenie.
-- **Faktúry**: vystavenie faktúry z prenájmu jedným klikom, tlač alebo uloženie do PDF, označenie úhrady a storno s dôvodom.
+- **Faktúry**: pred vystavením sa zobrazí **náhľad faktúry** (rovnaký vzhľad ako v POHODE), potom vystavenie jedným klikom, tlač alebo uloženie do PDF, označenie úhrady a storno s dôvodom.
+- **Náhľad faktúr**: prezeranie vystavených faktúr jedna po druhej pred exportom.
+- **Export do POHODY**: vybrané faktúry sa uložia do **jedného XML súboru**, ktorý sa do POHODY naimportuje jedným krokom. Každá faktúra ide do POHODY iba raz.
 - **Odberatelia**: firmy a živnostníci sa zakladajú podľa **IČO** (údaje sa doplnia z verejných registrov), fyzické osoby cez vlastný formulár.
 - **Overenie e-faktúry**: podľa IČO alebo DIČ zistí, či firma prijíma e-faktúry v sieti Peppol, a priradí jej **Peppol ID**.
 - **Autá**: hlavným identifikátorom je **VIN**, EČV sa môže meniť.
@@ -94,8 +96,27 @@ Ukážka na prezentáciu (asi 7 minút):
 3. **Odberatelia → Firma podľa IČO**: zadajte IČO skutočnej firmy a kliknite *Vyhľadať v registri*. Doplní sa názov, adresa, DIČ, IČ DPH aj Peppol ID.
 4. **Overenie e-faktúry**: zadajte IČO a ukážte, či firma prijíma e-faktúry.
 5. **Nový prenájom**: vyberte termín, ponúknu sa len voľné autá a hneď sa vypočíta cena.
-6. **Vystaviť faktúru**: dátum vystavenia je vždy dnešný, pridelí sa ďalšie číslo, DPH 23 % a splatnosť 14 dní. Druhýkrát ten istý prenájom vyfakturovať nejde.
-7. Faktúru označte ako **uhradenú** alebo ju **stornujte** s dôvodom. Všetko sa objaví v **Histórii zmien**.
+6. **Vystaviť faktúru**: otvorí sa náhľad faktúry. Dátum vystavenia je vždy dnešný, DPH 23 % a splatnosť 14 dní. Druhýkrát ten istý prenájom vyfakturovať nejde.
+7. **Náhľad faktúr**: listovanie vo vystavených faktúrach.
+8. **Export do POHODY**: označte faktúry a kliknite *Stiahnuť XML pre POHODU*. Druhýkrát tie isté faktúry exportovať nejde.
+9. Faktúru označte ako **uhradenú** alebo ju **stornujte** s dôvodom. Všetko sa objaví v **Histórii zmien**.
+
+## Import do POHODY
+
+1. V aplikácii otvorte **Export do POHODY**, označte faktúry a kliknite **Stiahnuť XML pre POHODU**.
+2. V POHODE otvorte účtovnú jednotku Autoleas a zvoľte **Súbor › Dátová komunikácia › XML import...**
+3. Vyberte stiahnutý súbor. Faktúry sa objavia vo **Vydaných faktúrach**.
+
+Dôležité:
+
+- Aplikácia **neposiela číselný rad ani predkontáciu**. Číslo faktúry a variabilný symbol pridelí POHODA z predvoleného číselného radu,
+  predkontáciu, účet a stredisko doplní podľa svojich nastavení. Číselné rady Autoleasu sa doplnia neskôr.
+- V aplikácii má faktúra iba **interné číslo** (napr. 20260001), ktoré sa do POHODY zapíše do internej poznámky.
+- V nastaveniach sa dá zmeniť členenie DPH (predvolené `UD`), kód pre kontrolný výkaz (`A1` pre platiteľov DPH, `D2` pre ostatných),
+  konštantný symbol (predvolene prázdny) a či sa má odberateľ prepojiť s adresárom POHODY.
+- XML súbor sa dá skontrolovať voči oficiálnym schémam POHODY: pretiahnite ho myšou na `validovat-xml.bat`.
+  Platná schéma ešte neznamená úspešný import, preto prvý import skúste na **kópii účtovnej jednotky**.
+- Ak faktúru stornujete až po exporte, aplikácia na to upozorní a storno treba urobiť aj v POHODE.
 
 ---
 
@@ -112,7 +133,8 @@ Ukážka na prezentáciu (asi 7 minút):
 | Dvojitá fakturácia | K jednému prenájmu môže existovať iba jedna platná faktúra. Novú je možné vystaviť len po storne. |
 | DPH | 23 % zo základu, zaokrúhlené na centy (dá sa zmeniť v nastaveniach). |
 | Splatnosť | 14 dní od vystavenia (dá sa zmeniť v nastaveniach). *(predpoklad)* |
-| Číslovanie | `RRRRNNNN` za sebou bez medzier, každý rok od 0001 (napr. 20260001). Variabilný symbol = číslo faktúry. *(predpoklad)* |
+| Číslovanie | Oficiálne číslo a variabilný symbol pridelí POHODA pri importe. Aplikácia používa interné číslo `RRRRNNNN` (napr. 20260001). |
+| Export do POHODY | Každá faktúra sa dá exportovať iba raz. Stornovanú faktúru exportovať nejde. Každý export sa uloží a dá sa stiahnuť znova. |
 | Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba uhradiť alebo stornovať s dôvodom. Číslo stornovanej faktúry zostáva obsadené. |
 | Uchovanie údajov | Faktúra si uloží údaje odberateľa, dodávateľa a auta v čase vystavenia, takže neskoršia zmena v evidencii ju nezmení. |
 | História | Každé vytvorenie, zmena, vystavenie, úhrada a storno sa zapíše s menom a časom. Históriu nejde zmeniť ani zmazať. |
@@ -147,7 +169,8 @@ Zápis do Peppol Directory nie je povinný. Ak tam firma nie je, aplikácia uká
 - V databáze je zapnuté RLS a verejný (anon/publishable) kľúč nemá prístup k žiadnej tabuľke.
 - `supabase/01_schema.sql`: tabuľky, pravidlá (constraints a triggery), história zmien, funkcie `vystav_fakturu`, `uhrad_fakturu`, `stornuj_fakturu` a prehľady.
   Faktúry sa dajú vytvoriť iba funkciou `vystav_fakturu`, ktorá berie dátum vystavenia z databázy (dnešný deň).
-- `src/registre.js`: vyhľadávanie v registroch (RPO, RegisterUZ, VIES, Peppol Directory).
   Skript sa dá spustiť opakovane.
+- `src/registre.js`: vyhľadávanie v registroch (RPO, RegisterUZ, VIES, Peppol Directory).
+- `src/pohoda.js`: tvorba XML pre POHODU (dataPack version 2.0). Schémy POHODY sú v priečinku `schemas/`, kontrola cez `validovat-xml.bat` (využíva .NET vo Windows, nič netreba inštalovať).
 - `supabase/02_demo_data.sql`: funkcia `naplnit_demo_data()` (zmaže dáta a vloží ukážkové). Pri prvom spustení dáta vloží, ak je databáza prázdna.
 - Webová verzia neskôr: tá istá databáza, pridá sa prihlasovanie (Supabase Auth) a hosting.

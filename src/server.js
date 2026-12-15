@@ -10,6 +10,7 @@ if (fs.existsSync(ENV_SUBOR)) process.loadEnvFile(ENV_SUBOR);
 
 const { db, konfiguracia, ChybaDb, kontext } = require('./supabase');
 const registre = require('./registre');
+const pohoda = require('./pohoda');
 
 const PORT = Number(process.env.PORT) || 3000;
 const VEREJNE = path.join(KOREN, 'public');
@@ -191,7 +192,9 @@ trasa('GET', '/api/faktury/:id', async (p) => {
     db.vyber('polozky_faktury', `faktura_id=eq.${id}&order=id.asc`),
     db.vyber('historia', `tabulka=eq.faktury&zaznam_id=eq.${id}&order=kedy.asc`),
   ]);
-  return { faktura, polozky, odberatel: faktura.odberatel_udaje, dodavatel: faktura.dodavatel_udaje, historia };
+  const n = await nacitajNastavenia();
+  return { faktura, polozky, odberatel: faktura.odberatel_udaje, dodavatel: faktura.dodavatel_udaje, historia,
+    nastavenia: { pohoda_konst_symbol: n.pohoda_konst_symbol } };
 });
 trasa('POST', '/api/faktury/:id/uhradit', async (p) => {
   await db.funkcia('uhrad_fakturu', { p_faktura_id: cislo(p.id) });
@@ -224,10 +227,92 @@ trasa('PUT', '/api/nastavenia', async (_, b) => {
     const h = String(hodnota ?? '').trim();
     if (kluc === 'dph_sadzba' && !(Number(h) >= 0 && Number(h) <= 100)) throw new ChybaDb('Sadzba DPH musí byť číslo od 0 do 100.');
     if (kluc === 'splatnost_dni' && !(Number.isInteger(Number(h)) && Number(h) >= 0 && Number(h) <= 365)) throw new ChybaDb('Splatnosť musí byť celý počet dní (0 – 365).');
+    if (kluc === 'pohoda_prepojit_adresar' && !['ano', 'nie'].includes(h)) throw new ChybaDb('Prepojenie s adresárom: áno alebo nie.');
     if (kluc === 'lehota_fakturacie_dni' && !(Number.isInteger(Number(h)) && Number(h) >= 0 && Number(h) <= 15)) throw new ChybaDb('Lehota na vystavenie faktúry môže byť najviac 15 dní (§ 73 zákona o DPH).');
     await db.uprav('nastavenia', `kluc=eq.${encodeURIComponent(kluc)}`, { hodnota: h });
   }
   return nacitajNastavenia();
+});
+
+// Náhľad faktúry pred vystavením (nič sa neukladá)
+trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
+  const id = cislo(p.id);
+  const [r, n] = await Promise.all([db.jeden('v_prenajmy', `id=eq.${id}`), nacitajNastavenia()]);
+  if (!r) throw new ChybaDb('Prenájom sa nenašiel.', 404);
+  const [o, a] = await Promise.all([db.jeden('odberatelia', `id=eq.${r.odberatel_id}`), db.jeden('auta', `id=eq.${r.auto_id}`)]);
+  const d = dnes();
+  const posun = (iso, dni) => { const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + dni); return x.toISOString().slice(0, 10); };
+  const dni = r.dni;
+  const zaklad = Math.round(dni * Number(r.denna_sadzba) * 100) / 100;
+  const sadzba = Number(n.dph_sadzba);
+  const dph = Math.round(zaklad * sadzba) / 100;
+  const upozornenia = [];
+  if (r.faktura_id) upozornenia.push(`K prenájmu už existuje faktúra ${r.faktura_cislo}.`);
+  if (r.datum_do > d) upozornenia.push('Prenájom ešte neskončil – faktúru zatiaľ nie je možné vystaviť.');
+  else if (r.fakturovat_do < d) upozornenia.push('Lehota 15 dní na vystavenie faktúry uplynula.');
+  const fmt = (x) => x.split('-').reverse().join('.');
+  const ecv = r.ecv_v_case || (a && a.ecv) || '—';
+  return {
+    navrh: true,
+    upozornenia,
+    faktura: {
+      cislo: null, datum_vystavenia: d, datum_dodania: r.datum_do, datum_splatnosti: posun(d, Number(n.splatnost_dni)),
+      zaklad, dph_sadzba: sadzba, dph, spolu: Math.round((zaklad + dph) * 100) / 100, stav: 'navrh',
+      vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
+    },
+    polozky: [{
+      popis: `Prenájom vozidla ${a.znacka} ${a.model}, VIN ${a.vin}, EČV ${ecv}, obdobie ${fmt(r.datum_od)} – ${fmt(r.datum_do)}`,
+      mnozstvo: dni, jednotka: 'deň', cena_jednotkova: Number(r.denna_sadzba), zaklad, dph, spolu: Math.round((zaklad + dph) * 100) / 100,
+    }],
+    odberatel: o,
+    dodavatel: Object.fromEntries(Object.entries(n).filter(([k]) => k.startsWith('dodavatel_'))),
+    nastavenia: { pohoda_konst_symbol: n.pohoda_konst_symbol },
+  };
+});
+
+// Export do POHODY
+async function nacitajNaExport(ids) {
+  const filter = ids ? `id=in.(${ids.map(cislo).join(',')})` : 'stav=neq.stornovana&pohoda_export_id=is.null';
+  const faktury = await db.vyber('v_faktury', `select=*,odberatel_udaje,dodavatel_udaje&${filter}&order=rok.asc,poradie.asc`);
+  const polozky = faktury.length ? await db.vyber('polozky_faktury', `faktura_id=in.(${faktury.map((f) => f.id).join(',')})&order=id.asc`) : [];
+  const podla = {};
+  for (const x of polozky) (podla[x.faktura_id] = podla[x.faktura_id] || []).push(x);
+  return { faktury, podla };
+}
+trasa('GET', '/api/pohoda', async () => {
+  const [n, { faktury, podla }, exporty, stornoPoExporte] = await Promise.all([
+    nacitajNastavenia(),
+    nacitajNaExport(),
+    db.vyber('pohoda_exporty', 'select=id,davka,nazov_suboru,kedy,pocet,suma,pouzivatel_id&order=kedy.desc&limit=50'),
+    db.vyber('v_faktury', 'stav=eq.stornovana&pohoda_export_id=not.is.null&select=id,cislo,odberatel,pohoda_davka'),
+  ]);
+  const pouzivatelia = Object.fromEntries((await db.vyber('pouzivatelia')).map((u) => [u.id, u.meno]));
+  return {
+    faktury: faktury.map((f) => ({ ...f, kontrola: pohoda.skontroluj(f, podla[f.id] || [], n) })),
+    exporty: exporty.map((e) => ({ ...e, pouzivatel: pouzivatelia[e.pouzivatel_id] || '—' })),
+    stornoPoExporte,
+    nastavenia: Object.fromEntries(Object.entries(n).filter(([k]) => k.startsWith('pohoda_'))),
+  };
+});
+trasa('POST', '/api/pohoda/export', async (_, b) => {
+  const ids = Array.isArray(b.faktury) ? b.faktury : [];
+  if (!ids.length) throw new ChybaDb('Vyberte aspoň jednu faktúru.');
+  const [n, { faktury, podla }] = await Promise.all([nacitajNastavenia(), nacitajNaExport(ids)]);
+  if (faktury.length !== ids.length) throw new ChybaDb('Niektorá z vybraných faktúr sa nenašla.');
+  const chyby = [];
+  for (const f of faktury) for (const c of pohoda.skontroluj(f, podla[f.id] || [], n).chyby) chyby.push(`${f.cislo}: ${c}`);
+  if (chyby.length) throw new ChybaDb('Export je zablokovaný. ' + chyby.join(' '));
+  const datum = dnes();
+  const davka = pohoda.idDavky(faktury, datum);
+  const xml = pohoda.vytvorXml(faktury, podla, n, { davka });
+  const nazov = `Autoleas_POHODA_${datum}_${faktury.length}fa.xml`;
+  await db.funkcia('zaznamenaj_pohoda_export', { p_davka: davka, p_nazov: nazov, p_xml: xml, p_faktury: faktury.map((f) => f.id) });
+  return { davka, nazov_suboru: nazov, pocet: faktury.length, xml };
+});
+trasa('GET', '/api/pohoda/exporty/:id', async (p) => {
+  const e = await db.jeden('pohoda_exporty', `id=eq.${cislo(p.id)}`);
+  if (!e) throw new ChybaDb('Export sa nenašiel.', 404);
+  return { subor: e.nazov_suboru, xml: e.xml };
 });
 
 // Obnovenie ukážkových dát (zmaže všetko a vloží demo dáta)

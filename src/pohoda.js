@@ -1,0 +1,122 @@
+// Export vystavených faktúr do XML pre STORMWARE POHODA (XML komunikácia, dataPack verzia 2.0).
+// Formát je rovnaký ako v aplikácii TODOS Refakturácia a je overený proti oficiálnym XSD schémam
+// POHODY (priečinok schemas/, version_2). Import do POHODY: Súbor › Dátová komunikácia › XML import.
+const crypto = require('node:crypto');
+
+const NS = {
+  dat: 'http://www.stormware.cz/schema/version_2/data.xsd',
+  inv: 'http://www.stormware.cz/schema/version_2/invoice.xsd',
+  typ: 'http://www.stormware.cz/schema/version_2/type.xsd',
+};
+// Sadzby DPH v POHODE od 1. 1. 2025: 23 % = high, 19 % = low, 5 % = third, 0 % = none
+const SADZBY = { 23: 'high', 19: 'low', 5: 'third', 0: 'none' };
+const LIMITY = { textHlavicky: 240, textPolozky: 90, poznamkaPolozky: 90, firma: 255, meno: 64, mesto: 45, ulica: 64, psc: 15 };
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+const skrat = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
+const suma = (n) => Number(n).toFixed(2);
+const sk = (iso) => String(iso).slice(0, 10).split('-').reverse().join('.');
+
+// Kontroly pred exportom. Vráti { chyby: [...], upozornenia: [...] } pre jednu faktúru.
+function skontroluj(f, polozky, n) {
+  const chyby = [], upozornenia = [];
+  const o = f.odberatel_udaje || {};
+  if (f.stav === 'stornovana') chyby.push('Faktúra je stornovaná.');
+  if (f.pohoda_export_id) chyby.push(`Faktúra už bola exportovaná (dávka ${f.pohoda_davka}).`);
+  if (!(Number(f.zaklad) > 0)) chyby.push('Základ dane musí byť väčší ako 0.');
+  if (String(f.datum_vystavenia) < '2025-01-01') chyby.push('Faktúry vystavené pred 1. 1. 2025 sa neexportujú (iné sadzby DPH).');
+  if (!(Number(f.dph_sadzba) in SADZBY)) chyby.push(`Sadzbu DPH ${f.dph_sadzba} % POHODA nepozná.`);
+  if (!polozky.length) chyby.push('Faktúra nemá položky.');
+  if (o.typ === 'firma' && !/^\d{8}$/.test(o.ico || '')) chyby.push('Odberateľ (firma) nemá platné IČO.');
+  if (!o.ulica || !o.mesto || !o.psc) chyby.push('Odberateľovi chýba adresa.');
+  if (o.krajina && o.krajina !== 'SK') upozornenia.push('Zahraničný odberateľ: skontrolujte v POHODE členenie DPH.');
+  if (!/^\d{8}$/.test((f.dodavatel_udaje || {}).dodavatel_ico || '')) chyby.push('V nastaveniach chýba platné IČO vašej firmy (dodávateľa).');
+  return { chyby, upozornenia };
+}
+
+// Krátky text položky (max. 90 znakov) a poznámka s VIN
+function textPolozky(f, p) {
+  const m = String(p.popis).match(/^Prenájom vozidla (.+?), VIN (\S+), EČV (\S+), obdobie (.+)$/);
+  if (!m) return { text: skrat(p.popis, LIMITY.textPolozky), poznamka: '' };
+  return {
+    text: skrat(`Prenájom ${m[1]}, ${m[3]}, ${m[4]}`, LIMITY.textPolozky),
+    poznamka: skrat(`VIN ${m[2]}`, LIMITY.poznamkaPolozky),
+  };
+}
+
+function idDavky(faktury, datum) {
+  const odtlacok = crypto.createHash('sha256').update(faktury.map((f) => `${f.id}:${f.cislo}:${f.spolu}`).join('|')).digest('hex').slice(0, 10);
+  return `AUTOLEAS-${datum.replace(/-/g, '')}-${odtlacok}`;
+}
+
+// Vygeneruje XML. faktury = záznamy z v_faktury, polozkyPodla = { faktura_id: [položky] }, n = nastavenia
+function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakturácia' } = {}) {
+  const ico = faktury[0].dodavatel_udaje.dodavatel_ico;
+  const L = [];
+  const ref = (tag, ids, odsadenie) => { if (ids) L.push(`${odsadenie}<${tag}><typ:ids>${esc(ids)}</typ:ids></${tag}>`); };
+  const poznamka = `Autoleas Fakturácia – dávka ${davka}, ${faktury.length} faktúr`;
+  L.push('<?xml version="1.0" encoding="UTF-8"?>');
+  L.push(`<dat:dataPack xmlns:dat="${NS.dat}" xmlns:inv="${NS.inv}" xmlns:typ="${NS.typ}" version="2.0" id="${esc(davka)}" ico="${esc(ico)}" application="${esc(aplikacia)}" note="${esc(poznamka)}">`);
+  faktury.forEach((f, i) => {
+    const o = f.odberatel_udaje || {};
+    const polozky = polozkyPodla[f.id] || [];
+    const kvdph = o.ic_dph ? n.pohoda_kvdph_platca : n.pohoda_kvdph_neplatca;
+    const textHlavicky = skrat(polozky.length === 1 ? polozky[0].popis : `Prenájom vozidiel podľa faktúry ${f.cislo}`, LIMITY.textHlavicky);
+    L.push(`  <dat:dataPackItem version="2.0" id="${esc(davka)}-${String(i + 1).padStart(3, '0')}">`);
+    L.push('    <inv:invoice version="2.0">');
+    L.push('      <inv:invoiceHeader>');
+    L.push('        <inv:invoiceType>issuedInvoice</inv:invoiceType>');
+    // Číslo faktúry ani číselný rad sa neposielajú: číslo a variabilný symbol pridelí POHODA
+    // z predvoleného číselného radu účtovnej jednotky. Interné číslo z aplikácie je v internej poznámke.
+    L.push(`        <inv:date>${f.datum_vystavenia}</inv:date>`);
+    L.push(`        <inv:dateTax>${f.datum_dodania}</inv:dateTax>`);
+    L.push(`        <inv:dateAccounting>${f.datum_dodania}</inv:dateAccounting>`);
+    L.push(`        <inv:dateDue>${f.datum_splatnosti}</inv:dateDue>`);
+    // Predkontácia sa neposiela – POHODA použije predvolenú.
+    ref('inv:classificationVAT', n.pohoda_clenenie_dph, '        ');
+    ref('inv:classificationKVDPH', kvdph, '        ');
+    L.push(`        <inv:text>${esc(textHlavicky)}</inv:text>`);
+    L.push('        <inv:partnerIdentity>');
+    L.push(`          <typ:address${n.pohoda_prepojit_adresar === 'ano' ? ' linkToAddress="true"' : ''}>`);
+    if (o.typ === 'osoba') L.push(`            <typ:name>${esc(skrat(o.nazov, LIMITY.meno))}</typ:name>`);
+    else L.push(`            <typ:company>${esc(skrat(o.nazov, LIMITY.firma))}</typ:company>`);
+    L.push(`            <typ:city>${esc(skrat(o.mesto, LIMITY.mesto))}</typ:city>`);
+    L.push(`            <typ:street>${esc(skrat(o.ulica, LIMITY.ulica))}</typ:street>`);
+    L.push(`            <typ:zip>${esc(skrat(o.psc, LIMITY.psc))}</typ:zip>`);
+    if (o.ico) L.push(`            <typ:ico>${esc(o.ico)}</typ:ico>`);
+    if (o.dic) L.push(`            <typ:dic>${esc(o.dic)}</typ:dic>`);
+    if (o.ic_dph) L.push(`            <typ:icDph>${esc(o.ic_dph)}</typ:icDph>`);
+    if (o.peppol_id) L.push(`            <typ:peppolID>${esc(o.peppol_id)}</typ:peppolID>`);
+    L.push(`            <typ:country><typ:ids>${esc(o.krajina || 'SK')}</typ:ids></typ:country>`);
+    if (o.telefon) L.push(`            <typ:phone>${esc(skrat(o.telefon, 40))}</typ:phone>`);
+    if (o.email) L.push(`            <typ:email>${esc(skrat(o.email, 98))}</typ:email>`);
+    L.push('          </typ:address>');
+    L.push('        </inv:partnerIdentity>');
+    L.push('        <inv:paymentType><typ:paymentType>draft</typ:paymentType></inv:paymentType>');
+    if (n.pohoda_konst_symbol) L.push(`        <inv:symConst>${esc(n.pohoda_konst_symbol)}</inv:symConst>`);
+    L.push(`        <inv:intNote>${esc(`Autoleas Fakturácia, interné číslo ${f.cislo}, dávka ${davka}, prenájom #${f.prenajom_id}, vystavil ${f.vystavil || '—'}`)}</inv:intNote>`);
+    L.push('      </inv:invoiceHeader>');
+    L.push('      <inv:invoiceDetail>');
+    for (const p of polozky) {
+      const t = textPolozky(f, p);
+      L.push('        <inv:invoiceItem>');
+      L.push(`          <inv:text>${esc(t.text)}</inv:text>`);
+      L.push(`          <inv:quantity>${Number(p.mnozstvo)}</inv:quantity>`);
+      L.push(`          <inv:unit>${esc(skrat(p.jednotka, 10))}</inv:unit>`);
+      L.push('          <inv:payVAT>false</inv:payVAT>');
+      L.push(`          <inv:rateVAT>${SADZBY[Number(f.dph_sadzba)]}</inv:rateVAT>`);
+      L.push('          <inv:homeCurrency>');
+      L.push(`            <typ:unitPrice>${suma(p.cena_jednotkova)}</typ:unitPrice>`);
+      L.push('          </inv:homeCurrency>');
+      if (t.poznamka) L.push(`          <inv:note>${esc(t.poznamka)}</inv:note>`);
+      L.push('        </inv:invoiceItem>');
+    }
+    L.push('      </inv:invoiceDetail>');
+    L.push('    </inv:invoice>');
+    L.push('  </dat:dataPackItem>');
+  });
+  L.push('</dat:dataPack>');
+  return L.join('\r\n') + '\r\n';
+}
+
+module.exports = { vytvorXml, skontroluj, idDavky, sk };

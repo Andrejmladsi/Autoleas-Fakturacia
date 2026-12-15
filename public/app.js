@@ -237,30 +237,41 @@ function pripojAkciePrenajmu(vsetky) {
 async function vystavFakturu(prenajomId) {
   if (!localStorage.getItem('pouzivatel')) return hlasenie('Najprv vyberte vľavo dole, kto pracuje.', 'chyba');
   try {
-    const [nast, prenajmy] = await Promise.all([api('/nastavenia'), api('/prenajmy')]);
-    const r = prenajmy.find((x) => String(x.id) === String(prenajomId));
-    if (r && r.faktura_id) return hlasenie(`K tomuto prenájmu už existuje faktúra ${r.faktura_cislo}.`, 'chyba');
-    const dni = r ? r.dni : 0;
-    const zaklad = r ? Number(r.suma_bez_dph) : 0;
-    const dph = Math.round(zaklad * Number(nast.dph_sadzba)) / 100;
-    const ok = await potvrd('Vystaviť faktúru', `
-      <div class="suhrn" style="margin-bottom:12px">
-        <b>${esc(r ? r.odberatel : '')}</b> · ${esc(r ? `${r.znacka} ${r.model}, ${r.ecv_v_case || r.ecv || ''}` : '')}<br>
-        ${dniText(dni)} × ${eur(r && r.denna_sadzba)} = ${eur(zaklad)} + DPH ${esc(nast.dph_sadzba)} % ${eur(dph)} = <b>${eur(zaklad + dph)}</b>
-      </div>
-      <table class="kluc-hodnota">
-        <tr><td>Dátum vystavenia</td><td><b>${datum(dnes())}</b> (vždy dnešný deň, nedá sa zmeniť)</td></tr>
-        <tr><td>Dátum dodania</td><td><b>${datum(r && r.datum_do)}</b> (deň vrátenia auta)</td></tr>
-        <tr><td>Splatnosť</td><td>${esc(nast.splatnost_dni)} dní</td></tr>
-        <tr><td>Vystavuje</td><td>${esc(menoPouzivatela())}</td></tr>
-      </table>
-      <p class="tlmene">Faktúra dostane ďalšie poradové číslo. Vystavenú faktúru už nie je možné upravovať, iba stornovať.</p>`,
-      'Vystaviť faktúru');
-    if (!ok) return;
-    const f = await api(`/prenajmy/${prenajomId}/faktura`, { method: 'POST' });
-    hlasenie(`Faktúra ${f.cislo} bola vystavená (${eur(f.spolu)}).`, 'ok');
-    zobraz();
-    window.open(`/faktura.html?id=${f.id}`, '_blank');
+    const nahlad = await api(`/prenajmy/${prenajomId}/nahlad`);
+    const f = nahlad.faktura;
+    nahlad.faktura.vystavil = menoPouzivatela();
+    const p = okno({
+      nadpis: 'Vystaviť faktúru – náhľad',
+      telo: `
+        ${nahlad.upozornenia.length ? `<div class="chyba-box">${nahlad.upozornenia.map(esc).join('<br>')}</div>` : ''}
+        <div class="mriezka" style="grid-template-columns: 1fr 300px; align-items:start">
+          <div class="inv-paper"><div class="nahlad-mini">${window.vykresliFakturu(nahlad, { navrh: true })}</div></div>
+          <div>
+            <table class="kluc-hodnota">
+              <tr><td>Odberateľ</td><td><b>${esc(nahlad.odberatel.nazov)}</b></td></tr>
+              <tr><td>Vystavenie</td><td><b>${datum(f.datum_vystavenia)}</b><div class="tlmene">vždy dnešný deň</div></td></tr>
+              <tr><td>Dodanie</td><td><b>${datum(f.datum_dodania)}</b><div class="tlmene">deň vrátenia auta</div></td></tr>
+              <tr><td>Splatnosť</td><td>${datum(f.datum_splatnosti)}</td></tr>
+              <tr><td>Základ</td><td>${eur(f.zaklad)}</td></tr>
+              <tr><td>DPH ${esc(f.dph_sadzba)} %</td><td>${eur(f.dph)}</td></tr>
+              <tr><td>Spolu</td><td><b>${eur(f.spolu)}</b></td></tr>
+              <tr><td>Vystavuje</td><td>${esc(menoPouzivatela())}</td></tr>
+            </table>
+            <p class="tlmene">Faktúra dostane interné poradové číslo. Číslo faktúry a variabilný symbol pridelí POHODA pri importe. Vystavenú faktúru už nie je možné upravovať, iba stornovať.</p>
+          </div>
+        </div>`,
+      tlacidla: [{ text: 'Späť' }, {
+        text: 'Vystaviť faktúru', trieda: 'hlavne',
+        akcia: async (ctx) => {
+          const nova = await api(`/prenajmy/${prenajomId}/faktura`, { method: 'POST' });
+          ctx.zavri(true);
+          hlasenie(`Faktúra ${nova.cislo} bola vystavená (${eur(nova.spolu)}). Nájdete ju v Exporte do POHODY.`, 'ok');
+          zobraz();
+        },
+      }],
+    });
+    [...document.querySelectorAll('.prekrytie')].pop().querySelector('.okno').classList.add('siroke');
+    return p;
   } catch (e) {
     hlasenie(e.message, 'chyba');
   }
@@ -357,24 +368,26 @@ stranky.faktury = async () => {
       <input id="hladat-f" class="hladat" placeholder="Hľadať číslo, odberateľa, EČV…" value="${esc(hladat)}">
     </div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>Číslo</th><th>Odberateľ</th><th>Auto</th><th>Vystavená</th><th>Splatná</th><th class="cislo">Základ</th><th class="cislo">DPH</th><th class="cislo">Spolu</th><th>Stav</th><th></th></tr></thead>
+      <thead><tr><th>Interné č.</th><th>Odberateľ</th><th>Auto</th><th>Vystavená</th><th>Splatná</th><th class="cislo">Základ</th><th class="cislo">DPH</th><th class="cislo">Spolu</th><th>Stav</th><th>POHODA</th><th></th></tr></thead>
       <tbody>${riadky.length ? riadky.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
         <td><a href="/faktura.html?id=${f.id}" target="_blank"><b>${esc(f.cislo)}</b></a>${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
         <td>${esc(f.odberatel)}</td><td>${esc(f.ecv || '')}</td>
         <td>${datum(f.datum_vystavenia)}<div class="tlmene">${esc(f.vystavil || '')}</div></td><td>${datum(f.datum_splatnosti)}</td>
         <td class="cislo">${eur(f.zaklad)}</td><td class="cislo">${eur(f.dph)}</td><td class="cislo"><b>${eur(f.spolu)}</b></td>
         <td>${stavFaktury(f)}${f.uhradena_dna ? `<div class="tlmene">${datum(f.uhradena_dna)}</div>` : ''}</td>
+        <td>${f.pohoda_davka ? `${stitok(['Exportovaná', 's-zeleny'])}<div class="tlmene">${datum(f.pohoda_export_kedy)}</div>` : f.stav === 'stornovana' ? '' : stitok(['Na export', 's-modry'])}</td>
         <td class="akcie">
-          <a class="tlacidlo male" style="padding:4px 9px;font-size:13px" href="/faktura.html?id=${f.id}" target="_blank">Zobraziť</a>
+          <a class="tlacidlo male" style="padding:4px 9px;font-size:13px" href="#nahlad" data-nahlad="${f.id}">Náhľad</a>
           ${f.stav === 'vystavena' ? `<button class="male" data-uhradit="${f.id}" data-cislo="${esc(f.cislo)}">Uhradená</button>
           <button class="male nebezpecne" data-storno="${f.id}" data-cislo="${esc(f.cislo)}">Storno</button>` : ''}
-        </td></tr>`).join('') : '<tr><td colspan="10" class="prazdne">Žiadne faktúry.</td></tr>'}</tbody>
-      ${riadky.length ? `<tfoot><tr><td colspan="7" class="tlmene">Spolu (bez stornovaných)</td><td class="cislo"><b>${eur(sucet)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}
+        </td></tr>`).join('') : '<tr><td colspan="11" class="prazdne">Žiadne faktúry.</td></tr>'}</tbody>
+      ${riadky.length ? `<tfoot><tr><td colspan="7" class="tlmene">Spolu (bez stornovaných)</td><td class="cislo"><b>${eur(sucet)}</b></td><td colspan="3"></td></tr></tfoot>` : ''}
     </table></div>`;
 
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterFaktur = b.dataset.filter; zobraz(); }; });
   const h = $('#hladat-f');
   h.oninput = () => { clearTimeout(h._t); h._t = setTimeout(async () => { await stranky.faktury(); const n = $('#hladat-f'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+  obsah.querySelectorAll('[data-nahlad]').forEach((a) => { a.onclick = () => { nahladId = a.dataset.nahlad; nahladFilter = 'vsetky'; }; });
   obsah.querySelectorAll('[data-uhradit]').forEach((b) => {
     b.onclick = async () => {
       if (await potvrd('Označiť ako uhradenú', `Faktúra ${esc(b.dataset.cislo)} bude označená ako uhradená k dnešnému dňu.`, 'Označiť ako uhradenú'))
@@ -574,8 +587,125 @@ stranky.efaktura = async () => {
   q.focus();
 };
 
+// ---------- Náhľad faktúr ----------
+let nahladId = null, nahladFilter = 'naexport';
+stranky.nahlad = async () => {
+  const vsetky = await api('/faktury');
+  const filtre = {
+    naexport: ['Na export do POHODY', (f) => f.stav !== 'stornovana' && !f.pohoda_davka],
+    vsetky: ['Všetky', () => true],
+  };
+  const zoznam = vsetky.filter(filtre[nahladFilter][1]);
+  if (!zoznam.some((f) => String(f.id) === String(nahladId))) nahladId = zoznam[0] ? zoznam[0].id : null;
+  const i = zoznam.findIndex((f) => String(f.id) === String(nahladId));
+  obsah.innerHTML = `
+    <div class="hlavicka"><div><h1>Náhľad faktúr</h1><div class="podnadpis">Takto budú faktúry vyzerať po importe do POHODY. Číslo faktúry, variabilný symbol a QR kód doplní POHODA.</div></div>
+      <a class="tlacidlo" href="#pohoda">Pokračovať na export do POHODY →</a></div>
+    <div class="filtre">${Object.entries(filtre).map(([k, [n, fn]]) => `<button data-filter="${k}" class="${k === nahladFilter ? 'zvoleny' : ''}">${n} (${vsetky.filter(fn).length})</button>`).join('')}</div>
+    ${zoznam.length ? `<div class="nv-layout">
+      <div class="nv-list">${zoznam.map((f) => `<button class="nv-item ${String(f.id) === String(nahladId) ? 'aktivna' : ''}" data-id="${f.id}">
+        <b>${esc(f.cislo)}</b><span>${eur(f.spolu)}</span><span class="nv-meno">${esc(f.odberatel)} · ${datum(f.datum_vystavenia)}</span></button>`).join('')}</div>
+      <div><div class="nv-toolbar">
+        <button id="nv-pred" ${i <= 0 ? 'disabled' : ''}>← Predchádzajúca</button>
+        <span class="tlmene">${i + 1} / ${zoznam.length}</span>
+        <button id="nv-dalsia" ${i >= zoznam.length - 1 ? 'disabled' : ''}>Ďalšia →</button>
+        <span class="spacer"></span>
+        <a class="tlacidlo" href="/faktura.html?id=${nahladId}" target="_blank">Tlačiť / PDF</a>
+      </div>
+      <div class="inv-paper" id="nv-harok"><div class="nacitavam">Načítavam…</div></div></div>
+    </div>` : '<div class="karta prazdne">Žiadne faktúry na zobrazenie.</div>'}`;
+  obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { nahladFilter = b.dataset.filter; nahladId = null; zobraz(); }; });
+  obsah.querySelectorAll('.nv-item').forEach((b) => { b.onclick = () => { nahladId = b.dataset.id; stranky.nahlad(); }; });
+  if (!zoznam.length) return;
+  $('#nv-pred').onclick = () => { nahladId = zoznam[i - 1].id; stranky.nahlad(); };
+  $('#nv-dalsia').onclick = () => { nahladId = zoznam[i + 1].id; stranky.nahlad(); };
+  const data = await api(`/faktury/${nahladId}`);
+  $('#nv-harok').innerHTML = window.vykresliFakturu(data);
+};
+
+// ---------- Export do POHODY ----------
+let vybraneNaExport = null;
+function stiahniSubor(nazov, obsahSuboru) {
+  const blob = new Blob([obsahSuboru], { type: 'application/xml;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nazov;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+stranky.pohoda = async () => {
+  const d = await api('/pohoda');
+  const ok = d.faktury.filter((f) => !f.kontrola.chyby.length);
+  if (!vybraneNaExport) vybraneNaExport = new Set(ok.map((f) => String(f.id)));
+  const vybrane = d.faktury.filter((f) => vybraneNaExport.has(String(f.id)) && !f.kontrola.chyby.length);
+  const suma = vybrane.reduce((s, f) => s + Number(f.spolu), 0);
+  obsah.innerHTML = `
+    <div class="hlavicka"><div><h1>Export do POHODY</h1><div class="podnadpis">Vybrané faktúry sa uložia do jedného XML súboru, ktorý sa do POHODY naimportuje jedným krokom.</div></div></div>
+    ${d.stornoPoExporte.length ? `<div class="chyba-box">Tieto faktúry boli stornované až po exporte do POHODY. V POHODE ich treba stornovať ručne: ${d.stornoPoExporte.map((f) => esc(f.cislo) + ' (' + esc(f.odberatel) + ')').join(', ')}.</div>` : ''}
+    <div class="mriezka dve">
+      <div class="karta">
+        <div class="nv-toolbar"><h2 style="margin:0">Faktúry na export (${d.faktury.length})</h2><span class="spacer"></span>
+          <button class="male" id="vsetky">Vybrať všetky</button><button class="male" id="ziadne">Zrušiť výber</button></div>
+        ${d.faktury.length ? `<div class="tabulka-obal"><table>
+          <thead><tr><th></th><th>Interné č.</th><th>Odberateľ</th><th>Vystavená</th><th class="cislo">Spolu</th></tr></thead>
+          <tbody>${d.faktury.map((f) => `<tr>
+            <td><input type="checkbox" data-id="${f.id}" ${vybraneNaExport.has(String(f.id)) && !f.kontrola.chyby.length ? 'checked' : ''} ${f.kontrola.chyby.length ? 'disabled' : ''} style="width:auto"></td>
+            <td><a href="#nahlad" data-nahlad="${f.id}">${esc(f.cislo)}</a></td>
+            <td>${esc(f.odberatel)}${f.kontrola.chyby.map((c) => `<div class="pohoda-chyby">✖ ${esc(c)}</div>`).join('')}${f.kontrola.upozornenia.map((c) => `<div class="pohoda-upoz">⚠ ${esc(c)}</div>`).join('')}</td>
+            <td>${datum(f.datum_vystavenia)}</td><td class="cislo">${eur(f.spolu)}</td></tr>`).join('')}</tbody></table></div>`
+          : '<div class="prazdne">Všetky vystavené faktúry sú už exportované.</div>'}
+        <div class="suhrn" style="margin-top:12px; display:flex; align-items:center; gap:12px; flex-wrap:wrap">
+          <div>Vybrané: <b>${vybrane.length}</b> faktúr, spolu <b>${eur(suma)}</b></div><span class="spacer"></span>
+          <button class="hlavne" id="export" ${vybrane.length ? '' : 'disabled'}>⇩ Stiahnuť XML pre POHODU</button>
+        </div>
+        <p class="tlmene">Každá faktúra sa dá exportovať iba raz. Ak treba súbor stiahnuť znova, použite históriu exportov vpravo, súbor bude rovnaký.</p>
+      </div>
+      <div>
+        <div class="karta"><h2>Ako naimportovať do POHODY</h2>
+          <ol class="pravidla">
+            <li>Kliknite na <b>Stiahnuť XML pre POHODU</b>.</li>
+            <li>V POHODE otvorte účtovnú jednotku Autoleas a zvoľte <b>Súbor › Dátová komunikácia › XML import…</b></li>
+            <li>Vyberte stiahnutý súbor a potvrďte. Faktúry sa objavia vo <b>Vydaných faktúrach</b>.</li>
+            <li>Číslo faktúry a variabilný symbol pridelí POHODA z predvoleného číselného radu, predkontáciu podľa svojich nastavení.</li>
+          </ol>
+          <p class="tlmene">Pred prvým ostrým importom odporúčame skúsiť import na kópii účtovnej jednotky. Súbor sa dá overiť aj proti schémam POHODY: pretiahnite ho na <code>validovat-xml.bat</code>.</p>
+        </div>
+        <div class="karta" style="margin-top:16px"><h2>História exportov</h2>
+          ${d.exporty.length ? `<table><thead><tr><th>Kedy</th><th>Kto</th><th class="cislo">Faktúr</th><th class="cislo">Suma</th><th></th></tr></thead><tbody>
+            ${d.exporty.map((e) => `<tr><td>${casText(e.kedy)}<div class="tlmene">${esc(e.davka)}</div></td><td>${esc(e.pouzivatel)}</td><td class="cislo">${e.pocet}</td><td class="cislo">${eur(e.suma)}</td>
+              <td class="akcie"><button class="male" data-stiahnut="${e.id}">Stiahnuť znova</button></td></tr>`).join('')}</tbody></table>`
+            : '<div class="prazdne">Zatiaľ žiadny export.</div>'}
+        </div>
+      </div>
+    </div>`;
+  obsah.querySelectorAll('input[type=checkbox][data-id]').forEach((c) => {
+    c.onchange = () => { if (c.checked) vybraneNaExport.add(c.dataset.id); else vybraneNaExport.delete(c.dataset.id); stranky.pohoda(); };
+  });
+  obsah.querySelectorAll('[data-nahlad]').forEach((a) => { a.onclick = () => { nahladId = a.dataset.nahlad; nahladFilter = 'naexport'; }; });
+  const v = $('#vsetky'); if (v) v.onclick = () => { vybraneNaExport = new Set(ok.map((f) => String(f.id))); stranky.pohoda(); };
+  const z = $('#ziadne'); if (z) z.onclick = () => { vybraneNaExport = new Set(); stranky.pohoda(); };
+  $('#export').onclick = async () => {
+    if (!localStorage.getItem('pouzivatel')) return hlasenie('Najprv vyberte vľavo dole, kto pracuje.', 'chyba');
+    const ok2 = await potvrd('Stiahnuť XML pre POHODU', `Do súboru sa uloží <b>${vybrane.length}</b> faktúr v sume <b>${eur(suma)}</b>. Faktúry sa označia ako exportované a druhýkrát sa už exportovať nedajú.`, 'Stiahnuť XML');
+    if (!ok2) return;
+    try {
+      const r = await api('/pohoda/export', { method: 'POST', body: { faktury: vybrane.map((f) => f.id) } });
+      stiahniSubor(r.nazov_suboru, r.xml);
+      hlasenie(`Stiahnutý súbor ${r.nazov_suboru} (${r.pocet} faktúr). Teraz ho naimportujte do POHODY.`, 'ok');
+      vybraneNaExport = null;
+      zobraz();
+    } catch (e) { hlasenie(e.message, 'chyba'); }
+  };
+  obsah.querySelectorAll('[data-stiahnut]').forEach((b) => {
+    b.onclick = async () => {
+      try { const r = await api(`/pohoda/exporty/${b.dataset.stiahnut}`); stiahniSubor(r.subor, r.xml); } catch (e) { hlasenie(e.message, 'chyba'); }
+    };
+  });
+};
+
 // ---------- História zmien ----------
-const AKCIE = { vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], 'úhrada': ['Úhrada', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'] };
+const AKCIE = { vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], 'úhrada': ['Úhrada', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
 const NAZVY_POLI = { ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ' };
 function popisZmien(h) {
   if (h.popis) return esc(h.popis);
@@ -685,6 +815,11 @@ stranky.nastavenia = async () => {
         ${pole('dodavatel_register', 'Zápis v obchodnom registri')}
         <h2 style="margin-top:8px">Fakturácia</h2>
         <div class="riadok3">${pole('dph_sadzba', 'Sadzba DPH (%)', 'number')}${pole('splatnost_dni', 'Splatnosť (dni)', 'number')}${pole('lehota_fakturacie_dni', 'Lehota na vystavenie (dni)', 'number')}</div>
+        <h2 style="margin-top:8px">Export do POHODY</h2>
+        <p class="tlmene">Číselný rad ani predkontácia sa zatiaľ neposielajú – číslo faktúry a predkontáciu určí POHODA podľa nastavení účtovnej jednotky Autoleas. Skratky nižšie musia existovať v číselníkoch vašej POHODY.</p>
+        <div class="riadok3">${pole('pohoda_clenenie_dph', 'Členenie DPH')}${pole('pohoda_kvdph_platca', 'KV DPH – platiteľ')}${pole('pohoda_kvdph_neplatca', 'KV DPH – neplatiteľ')}</div>
+        <div class="riadok">${pole('pohoda_konst_symbol', 'Konštantný symbol (nepovinné)')}
+          <div class="pole"><label>Prepojiť s adresárom POHODY podľa IČO</label><select name="pohoda_prepojit_adresar"><option value="nie">nie</option><option value="ano" ${n.pohoda_prepojit_adresar === 'ano' ? 'selected' : ''}>áno</option></select></div></div>
         <button class="hlavne" id="ulozit">Uložiť nastavenia</button>
       </div>
       <div>
@@ -699,7 +834,8 @@ stranky.nastavenia = async () => {
             <li><b>Dátum dodania</b> je deň vrátenia auta. Faktúru nejde vystaviť pred dodaním ani neskôr ako ${esc(n.lehota_fakturacie_dni || 15)} dní po dodaní (§ 73 zákona o DPH).</li>
             <li><b>Ochrana pred dvojitou fakturáciou:</b> k jednému prenájmu môže existovať iba jedna platná faktúra.</li>
             <li>DPH ${esc(n.dph_sadzba)} % sa počíta zo základu a zaokrúhľuje na centy. Splatnosť ${esc(n.splatnost_dni)} dní. <span class="predpoklad">PREDPOKLAD</span></li>
-            <li>Čísla faktúr idú za sebou bez medzier v tvare RRRRNNNN (napr. 20260001), každý rok od 0001. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>Aplikácia dáva faktúram interné čísla za sebou (napr. 20260001). <b>Číslo faktúry a variabilný symbol pridelí POHODA</b> pri importe z číselného radu Autoleas.</li>
+            <li>Každá faktúra sa do POHODY exportuje iba raz. Stiahnutú dávku je možné stiahnuť znova v rovnakom znení.</li>
             <li>Vystavenú faktúru nie je možné upraviť ani zmazať, iba stornovať s uvedením dôvodu. Číslo stornovanej faktúry zostáva obsadené.</li>
             <li>Faktúra si uchováva údaje odberateľa a dodávateľa z času vystavenia. Neskoršia zmena adresy ju nezmení.</li>
             <li>Každá zmena a každé vystavenie, úhrada či storno sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>

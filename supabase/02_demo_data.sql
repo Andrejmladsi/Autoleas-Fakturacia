@@ -19,7 +19,7 @@ begin
   -- počas prípravy dát sa jednotlivé kroky nezapisujú do histórie
   perform set_config('app.bez_historie', '1', true);
 
-  truncate public.historia, public.polozky_faktury, public.faktury, public.prenajmy, public.auta, public.odberatelia
+  truncate public.historia, public.polozky_faktury, public.faktury, public.pohoda_exporty, public.prenajmy, public.auta, public.odberatelia
     restart identity cascade;
 
   insert into public.odberatelia (typ, nazov, meno, priezvisko, ico, dic, ic_dph, ulica, mesto, psc, email, telefon, register, peppol_id, efaktura, efaktura_overene, zdroj_udajov) values
