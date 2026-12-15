@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="utf-8">
+  <title>Faktúra</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #1f2937; background: #eef1f6; margin: 0; font-size: 13.5px; }
+    .lista { max-width: 210mm; margin: 18px auto 10px; display: flex; gap: 8px; justify-content: flex-end; }
+    .lista button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
+    .lista button.hlavne { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+    .strana { background: #fff; max-width: 210mm; min-height: 297mm; margin: 0 auto 30px; padding: 16mm 16mm 14mm; box-shadow: 0 4px 20px rgba(0,0,0,.08); position: relative; }
+    .hore { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1e3a8a; padding-bottom: 14px; }
+    .firma { font-size: 20px; font-weight: 700; color: #1e3a8a; }
+    .nazov-dok { text-align: right; }
+    .nazov-dok h1 { margin: 0; font-size: 26px; letter-spacing: .02em; }
+    .nazov-dok .c { font-size: 16px; margin-top: 2px; }
+    .strany { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin: 18px 0; }
+    .box h3 { font-size: 11px; text-transform: uppercase; color: #6b7280; letter-spacing: .05em; margin: 0 0 6px; }
+    .box .meno { font-weight: 700; font-size: 15px; }
+    .box.odb { border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 14px; }
+    .udaje { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 18px; }
+    .udaje div { padding: 9px 12px; border-right: 1px solid #e5e7eb; }
+    .udaje div:last-child { border-right: none; }
+    .udaje small { display: block; color: #6b7280; font-size: 11px; }
+    .udaje b { font-size: 14px; }
+    table { width: 100%; border-collapse: collapse; }
+    th { background: #f3f5f9; text-align: left; font-size: 11px; text-transform: uppercase; color: #4b5563; padding: 8px; }
+    td { padding: 9px 8px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+    .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .sucty { margin-left: auto; width: 300px; margin-top: 14px; }
+    .sucty div { display: flex; justify-content: space-between; padding: 4px 0; }
+    .sucty .spolu { border-top: 2px solid #1e3a8a; margin-top: 6px; padding-top: 8px; font-size: 18px; font-weight: 700; color: #1e3a8a; }
+    .platba { margin-top: 26px; background: #f8fafc; border-radius: 8px; padding: 12px 14px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .platba small { display: block; color: #6b7280; font-size: 11px; }
+    .pata { position: absolute; left: 16mm; right: 16mm; bottom: 12mm; font-size: 11px; color: #6b7280; border-top: 1px solid #e5e7eb; padding-top: 8px; }
+    .peciatka { position: absolute; top: 70mm; right: 22mm; transform: rotate(-14deg); font-size: 34px; font-weight: 800; padding: 6px 18px; border: 4px solid; border-radius: 10px; opacity: .7; }
+    .peciatka.storno { color: #b91c1c; }
+    .peciatka.uhradene { color: #047857; }
+    .demo { color: #b45309; font-weight: 600; }
+    @media print {
+      body { background: #fff; }
+      .lista { display: none; }
+      .strana { box-shadow: none; margin: 0; max-width: none; min-height: auto; padding: 0; }
+      .pata { position: static; margin-top: 40px; }
+      @page { size: A4; margin: 14mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="lista"><button onclick="window.close()">Zavrieť</button><button class="hlavne" onclick="window.print()">Tlačiť / Uložiť ako PDF</button></div>
+  <div class="strana" id="faktura">Načítavam…</div>
+<script>
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const eurF = new Intl.NumberFormat('sk-SK', { style: 'currency', currency: 'EUR' });
+  const eur = (n) => eurF.format(Number(n || 0));
+  const num = (n) => new Intl.NumberFormat('sk-SK', { maximumFractionDigits: 2 }).format(Number(n));
+  const datum = (s) => (s ? s.slice(0, 10).split('-').reverse().join('.') : '');
+
+  (async () => {
+    const id = new URLSearchParams(location.search).get('id');
+    const r = await fetch('/api/faktury/' + encodeURIComponent(id));
+    const data = await r.json();
+    const el = document.getElementById('faktura');
+    if (!r.ok) { el.textContent = data.chyba || 'Faktúra sa nenašla.'; return; }
+    const { faktura: f, polozky, odberatel: o, dodavatel: d } = data;
+    document.title = `Faktúra ${f.cislo}`;
+    el.innerHTML = `
+      ${f.stav === 'stornovana' ? '<div class="peciatka storno">STORNOVANÁ</div>' : ''}
+      ${f.stav === 'uhradena' ? '<div class="peciatka uhradene">UHRADENÉ</div>' : ''}
+      <div class="hore">
+        <div><div class="firma">${esc(d.dodavatel_nazov)}</div><div class="demo">Ukážková faktúra – fiktívne údaje</div></div>
+        <div class="nazov-dok"><h1>FAKTÚRA</h1><div class="c">č. <b>${esc(f.cislo)}</b></div></div>
+      </div>
+      <div class="strany">
+        <div class="box"><h3>Dodávateľ</h3>
+          <div class="meno">${esc(d.dodavatel_nazov)}</div>
+          <div>${esc(d.dodavatel_ulica)}</div><div>${esc(d.dodavatel_psc)} ${esc(d.dodavatel_mesto)}</div>
+          <div style="margin-top:6px">IČO: ${esc(d.dodavatel_ico)} · DIČ: ${esc(d.dodavatel_dic)}</div>
+          <div>IČ DPH: ${esc(d.dodavatel_ic_dph)}</div>
+          <div style="color:#6b7280;font-size:12px;margin-top:4px">${esc(d.dodavatel_register)}</div>
+        </div>
+        <div class="box odb"><h3>Odberateľ</h3>
+          <div class="meno">${esc(o.nazov)}</div>
+          <div>${esc(o.ulica || '')}</div><div>${esc(o.psc || '')} ${esc(o.mesto || '')}</div>
+          ${o.ico ? `<div style="margin-top:6px">IČO: ${esc(o.ico)}${o.dic ? ' · DIČ: ' + esc(o.dic) : ''}</div>` : ''}
+          ${o.ic_dph ? `<div>IČ DPH: ${esc(o.ic_dph)}</div>` : ''}
+        </div>
+      </div>
+      <div class="udaje">
+        <div><small>Dátum vystavenia</small><b>${datum(f.datum_vystavenia)}</b></div>
+        <div><small>Dátum dodania</small><b>${datum(f.datum_dodania)}</b></div>
+        <div><small>Dátum splatnosti</small><b>${datum(f.datum_splatnosti)}</b></div>
+        <div><small>Forma úhrady</small><b>Prevodom</b></div>
+      </div>
+      <table>
+        <thead><tr><th>Popis</th><th class="r">Množstvo</th><th>MJ</th><th class="r">Cena/MJ bez DPH</th><th class="r">DPH %</th><th class="r">Základ</th><th class="r">Spolu s DPH</th></tr></thead>
+        <tbody>${polozky.map((p) => `<tr><td>${esc(p.popis)}</td><td class="r">${num(p.mnozstvo)}</td><td>${esc(p.jednotka)}</td>
+          <td class="r">${eur(p.cena_jednotkova)}</td><td class="r">${num(f.dph_sadzba)} %</td><td class="r">${eur(p.zaklad)}</td><td class="r">${eur(p.spolu)}</td></tr>`).join('')}</tbody>
+      </table>
+      <div class="sucty">
+        <div><span>Základ dane</span><span>${eur(f.zaklad)}</span></div>
+        <div><span>DPH ${num(f.dph_sadzba)} %</span><span>${eur(f.dph)}</span></div>
+        <div class="spolu"><span>K úhrade</span><span>${eur(f.spolu)}</span></div>
+      </div>
+      <div class="platba">
+        <div><small>IBAN</small><b>${esc(d.dodavatel_iban)}</b></div>
+        <div><small>Variabilný symbol</small><b>${esc(f.cislo)}</b></div>
+        <div><small>Suma na úhradu</small><b>${eur(f.spolu)}</b></div>
+      </div>
+      <div class="pata">Faktúra slúži zároveň ako daňový doklad. Vystavené v systéme Autoleas Fakturácia (demo verzia).</div>`;
+  })();
+</script>
+</body>
+</html>

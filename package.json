@@ -1,0 +1,10 @@
+{
+  "name": "autoleas-fakturacia",
+  "version": "0.1.0",
+  "description": "Demo fakturačného systému pre prenájom áut (Autoleas) – beží lokálne, dáta v Supabase",
+  "private": true,
+  "engines": { "node": ">=20.12" },
+  "scripts": {
+    "start": "node src/server.js"
+  }
+}

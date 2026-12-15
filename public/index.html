@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Autoleas Fakturácia</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231e3a8a'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>A</text></svg>">
+</head>
+<body>
+  <div class="app">
+    <aside class="menu">
+      <div class="logo"><div class="logo-znak">A</div><div>Autoleas<small>Fakturácia · demo</small></div></div>
+      <nav id="navigacia">
+        <a href="#prehlad" data-stranka="prehlad"><span class="ikona">▦</span> Prehľad</a>
+        <a href="#prenajmy" data-stranka="prenajmy"><span class="ikona">⇄</span> Prenájmy</a>
+        <a href="#faktury" data-stranka="faktury"><span class="ikona">€</span> Faktúry</a>
+        <a href="#odberatelia" data-stranka="odberatelia"><span class="ikona">☺</span> Odberatelia</a>
+        <a href="#auta" data-stranka="auta"><span class="ikona">◉</span> Autá</a>
+        <a href="#nastavenia" data-stranka="nastavenia"><span class="ikona">⚙</span> Nastavenia a pravidlá</a>
+      </nav>
+      <div class="menu-pata" id="stav-db"><span class="bodka"></span>Overujem databázu…</div>
+    </aside>
+    <main id="obsah"><div class="nacitavam">Načítavam…</div></main>
+  </div>
+  <div id="hlasenia"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
