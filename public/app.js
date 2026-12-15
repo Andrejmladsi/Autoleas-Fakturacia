@@ -213,15 +213,15 @@ stranky.prenajmy = async () => {
       <input id="hladat-p" class="hladat" placeholder="Hľadať odberateľa alebo auto…" value="${esc(hladat)}">
     </div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>Odberateľ</th><th>Auto</th><th>Termín</th><th class="cislo">Dni</th><th class="cislo">Sadzba/deň</th><th class="cislo">Spolu bez DPH</th><th>Stav</th><th>Faktúra</th><th></th></tr></thead>
+      <thead><tr><th>Odberateľ</th><th>Auto</th><th>Termín</th><th class="cislo">Spolu bez DPH</th><th>Stav</th><th>Faktúra</th><th></th></tr></thead>
       <tbody>${riadky.length ? riadky.map((r) => `<tr>
         <td>${esc(r.odberatel)}${r.poznamka ? `<div class="tlmene">${esc(r.poznamka)}</div>` : ''}</td>
-        <td>${esc(r.znacka)} ${esc(r.model)}<div class="tlmene">${esc(r.ecv_v_case || r.ecv || 'bez EČV')} · VIN …${esc(r.vin.slice(-6))}</div></td>
-        <td>${datum(r.datum_od)} – ${datum(r.datum_do)}</td>
-        <td class="cislo">${r.dni}</td><td class="cislo">${eur(r.denna_sadzba)}</td><td class="cislo">${eur(r.suma_bez_dph)}</td>
+        <td class="nowrap">${esc(r.znacka)} ${esc(r.model)}<div class="tlmene">${esc(r.ecv_v_case || r.ecv || 'bez EČV')} · VIN …${esc(r.vin.slice(-6))}</div></td>
+        <td class="nowrap">${datum(r.datum_od)}<div class="tlmene">do ${datum(r.datum_do)} · ${dniText(r.dni)}</div></td>
+        <td class="cislo"><b>${eur(r.suma_bez_dph)}</b><div class="tlmene">${eur(r.denna_sadzba)}/deň</div></td>
         <td>${stitok(STAV_PRENAJMU[r.stav])}</td>
         <td>${r.faktura_id ? `<a href="/faktura.html?id=${r.faktura_id}" target="_blank">${esc(r.faktura_cislo)}</a>` : r.stav === 'ukonceny' ? lehotaFakturacie(r) : ''}</td>
-        <td class="akcie">${akciePrenajmu(r)}</td></tr>`).join('') : '<tr><td colspan="9" class="prazdne">Žiadne prenájmy.</td></tr>'}</tbody>
+        <td class="akcie">${akciePrenajmu(r)}</td></tr>`).join('') : '<tr><td colspan="7" class="prazdne">Žiadne prenájmy.</td></tr>'}</tbody>
     </table></div>`;
 
   $('#novy').onclick = () => novyPrenajom();
@@ -391,20 +391,19 @@ stranky.faktury = async () => {
       <input id="hladat-f" class="hladat" placeholder="Hľadať číslo, odberateľa, EČV…" value="${esc(hladat)}">
     </div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>Interné č.</th><th>Odberateľ</th><th>Zdroj / auto</th><th>Vystavená</th><th>Splatná</th><th class="cislo">Základ</th><th class="cislo">DPH</th><th class="cislo">Spolu</th><th>Stav</th><th>POHODA</th><th></th></tr></thead>
+      <thead><tr><th>Interné č.</th><th>Odberateľ</th><th>Zdroj / auto</th><th>Vystavená</th><th>Splatná</th><th class="cislo">Spolu s DPH</th><th>Stav / POHODA</th><th></th></tr></thead>
       <tbody>${riadky.length ? riadky.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
         <td><a href="/faktura.html?id=${f.id}" target="_blank"><b>${esc(f.cislo)}</b></a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}</div>` : ''}${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
-        <td>${esc(f.odberatel)}</td><td>${f.zmluva_cislo ? `Zmluva ${esc(f.zmluva_cislo)}<div class="tlmene">${f.obdobie ? f.obdobie.slice(5, 7) + '/' + f.obdobie.slice(0, 4) + ' · ' : ''}${esc(f.ecv || '')}</div>` : `Prenájom<div class="tlmene">${esc(f.ecv || '')}</div>`}</td>
-        <td>${datum(f.datum_vystavenia)}<div class="tlmene">${esc(f.vystavil || '')}</div></td><td>${datum(f.datum_splatnosti)}</td>
-        <td class="cislo">${eur(f.zaklad)}</td><td class="cislo">${eur(f.dph)}</td><td class="cislo"><b>${eur(f.spolu)}</b></td>
-        <td>${stavFaktury(f)}${f.uhradena_dna ? `<div class="tlmene">${datum(f.uhradena_dna)}</div>` : ''}</td>
-        <td>${f.pohoda_davka ? `${stitok(['Exportovaná', 's-zeleny'])}<div class="tlmene">${datum(f.pohoda_export_kedy)}</div>` : f.stav === 'stornovana' ? '' : stitok(['Na export', 's-modry'])}</td>
+        <td>${esc(f.odberatel)}</td><td>${f.zmluva_cislo ? `<span class="nowrap">${esc(f.zmluva_cislo)}</span><div class="tlmene">Zmluva${f.obdobie ? ' · ' + f.obdobie.slice(5, 7) + '/' + f.obdobie.slice(0, 4) : ''}</div><div class="tlmene orez" title="${esc(f.ecv || '')}">${esc(f.ecv || '')}</div>` : `Prenájom<div class="tlmene nowrap">${esc(f.ecv || '')}</div>`}</td>
+        <td class="nowrap" title="Vystavil: ${esc(f.vystavil || '')}">${datum(f.datum_vystavenia)}</td><td>${datum(f.datum_splatnosti)}</td>
+        <td class="cislo"><b>${eur(f.spolu)}</b><div class="tlmene">základ ${eur(f.zaklad)}</div></td>
+        <td><div class="stitky">${stavFaktury(f)}<span class="tlmene nowrap">${f.uhradena_dna ? `${datum(f.uhradena_dna)} · ` : ''}${f.pohoda_davka ? `<span style="color:var(--zelena)" title="Exportovaná do POHODY ${datum(f.pohoda_export_kedy)}">✓ v POHODE</span>` : f.stav === 'stornovana' ? '' : 'POHODA: čaká'}</span></div></td>
         <td class="akcie">
-          <a class="tlacidlo male" style="padding:4px 9px;font-size:13px" href="#nahlad" data-nahlad="${f.id}">Náhľad</a>
+          <a class="tlacidlo male" style="padding:5px 10px;font-size:13px;border-radius:8px" href="#nahlad" data-nahlad="${f.id}">Náhľad</a>
           ${f.stav === 'vystavena' ? `<button class="male" data-uhradit="${f.id}" data-cislo="${esc(f.cislo)}">Uhradená</button>
           <button class="male nebezpecne" data-storno="${f.id}" data-cislo="${esc(f.cislo)}">Storno</button>` : ''}
-        </td></tr>`).join('') : '<tr><td colspan="11" class="prazdne">Žiadne faktúry.</td></tr>'}</tbody>
-      ${riadky.length ? `<tfoot><tr><td colspan="7" class="tlmene">Spolu (bez stornovaných)</td><td class="cislo"><b>${eur(sucet)}</b></td><td colspan="3"></td></tr></tfoot>` : ''}
+        </td></tr>`).join('') : '<tr><td colspan="8" class="prazdne">Žiadne faktúry.</td></tr>'}</tbody>
+      ${riadky.length ? `<tfoot><tr><td colspan="5" class="tlmene">Spolu (bez stornovaných)</td><td class="cislo"><b>${eur(sucet)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}
     </table></div>`;
 
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterFaktur = b.dataset.filter; zobraz(); }; });
@@ -446,9 +445,9 @@ stranky.odberatelia = async () => {
       <tbody>${zoznam.map((o) => `<tr>
         <td><b>${esc(o.nazov)}</b><div class="tlmene">${o.typ === 'osoba' ? 'Fyzická osoba' : 'Firma / živnostník'}${o.email ? ' · ' + esc(o.email) : ''}</div></td>
         <td>${o.ico ? esc(o.ico) : '—'}<div class="tlmene">${esc(o.dic || '')}</div></td><td>${esc(o.ic_dph || '—')}</td>
-        <td>${esc(o.ulica || '')}<div class="tlmene">${esc(o.psc || '')} ${esc(o.mesto || '')}${o.krajina && o.krajina !== 'SK' ? ', ' + esc(o.krajina) : ''}</div></td>
+        <td class="nowrap">${esc(o.ulica || '')}<div class="tlmene">${esc(o.psc || '')} ${esc(o.mesto || '')}${o.krajina && o.krajina !== 'SK' ? ', ' + esc(o.krajina) : ''}</div></td>
         <td>${o.typ === 'osoba' ? '<span class="tlmene">netreba (PDF)</span>' : `${stitok(EFAKTURA[o.efaktura])}${o.peppol_id ? `<div class="tlmene">${esc(o.peppol_id)}</div>` : ''}${o.efaktura_overene ? `<div class="tlmene">overené ${datum(o.efaktura_overene)}</div>` : ''}`}</td>
-        <td class="akcie">${o.typ === 'firma' ? `<button class="male" data-overit="${o.id}">Overiť e-faktúru</button> ` : ''}<button class="male" data-upravit="${o.id}">Upraviť</button> <button class="male" data-historia="${o.id}">História</button> <button class="male nebezpecne" data-zmazat="${o.id}">Zmazať</button></td>
+        <td class="akcie">${o.typ === 'firma' ? `<button class="male" data-overit="${o.id}" title="Overiť, či prijíma e-faktúry (Peppol)">Overiť</button> ` : ''}<button class="male" data-upravit="${o.id}">Upraviť</button> <button class="male" data-historia="${o.id}">História</button> <button class="male nebezpecne" data-zmazat="${o.id}">Zmazať</button></td>
       </tr>`).join('') || '<tr><td colspan="6" class="prazdne">Zatiaľ žiadni odberatelia.</td></tr>'}</tbody>
     </table></div>`;
   $('#novy').onclick = () => formOdberatel({ typ: 'firma' });
@@ -772,18 +771,18 @@ stranky.auta = async () => {
   const d = dnes();
   const teraz = (a) => prenajmy.find((r) => r.auto_id === a.id && r.stav !== 'zruseny' && r.datum_od <= d && r.datum_do > d)
     || useky.filter((u) => u.auto_id === a.id && u.datum_od <= d && (!u.datum_do || u.datum_do >= d))
-      .map((u) => ({ odberatel: `${u.odberatel} (zmluva ${u.zmluva_cislo})`, datum_do: u.datum_do }))[0];
+      .map((u) => ({ odberatel: u.odberatel, zmluva: u.zmluva_cislo, datum_do: u.datum_do }))[0];
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Autá</h1><div class="podnadpis">Vozový park na prenájom. Auto je určené číslom VIN, EČV sa môže meniť.</div></div>
       <button class="hlavne" id="novy">+ Nové auto</button></div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>VIN</th><th>EČV</th><th>Auto</th><th>Rok</th><th>Palivo</th><th class="cislo">Sadzba/deň bez DPH</th><th>Stav</th><th>Dnes</th><th></th></tr></thead>
+      <thead><tr><th>EČV</th><th>Auto</th><th>VIN</th><th class="cislo">Sadzba/deň</th><th>Stav</th><th>Dnes</th><th></th></tr></thead>
       <tbody>${zoznam.map((a) => { const t = teraz(a); return `<tr>
-        <td><code>${esc(a.vin)}</code></td><td><b>${esc(a.ecv || '—')}</b></td><td>${esc(a.znacka)} ${esc(a.model)}</td><td>${esc(a.rok || '')}</td><td>${esc(a.palivo || '')}</td>
-        <td class="cislo">${eur(a.denna_sadzba)}</td><td>${stitok(STAV_AUTA[a.stav])}</td>
-        <td>${t ? `<span class="tlmene">u: ${esc(t.odberatel)} ${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</span>` : a.stav === 'aktivne' ? stitok(['Voľné', 's-modry']) : ''}</td>
+        <td class="nowrap"><b>${esc(a.ecv || '—')}</b></td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}<div class="tlmene">${[a.rok, a.palivo].filter(Boolean).map(esc).join(' · ')}</div></td><td><code>${esc(a.vin)}</code></td>
+        <td class="cislo">${a.denna_sadzba === null ? '<span class="tlmene">—</span>' : eur(a.denna_sadzba)}</td><td>${stitok(STAV_AUTA[a.stav])}</td>
+        <td>${t ? `${stitok([t.zmluva ? 'Na zmluve' : 'Prenajaté', 's-oranzovy'])}<div class="tlmene orez" style="max-width:220px" title="${esc(t.odberatel)}">${esc(t.odberatel)}</div><div class="tlmene">${t.zmluva ? esc(t.zmluva) + ' · ' : ''}${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</div>` : a.stav === 'aktivne' ? stitok(['Voľné', 's-zeleny']) : ''}</td>
         <td class="akcie"><button class="male" data-upravit="${a.id}">Upraviť</button> <button class="male" data-historia="${a.id}">História</button> <button class="male nebezpecne" data-zmazat="${a.id}">Zmazať</button></td>
-      </tr>`; }).join('') || '<tr><td colspan="9" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}</tbody>
+      </tr>`; }).join('') || '<tr><td colspan="7" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}</tbody>
     </table></div>`;
   $('#novy').onclick = () => formAuto();
   obsah.querySelectorAll('[data-historia]').forEach((b) => { b.onclick = () => oknoHistorie('auta', b.dataset.historia); });

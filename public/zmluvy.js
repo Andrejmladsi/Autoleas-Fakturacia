@@ -9,6 +9,7 @@ const mesiacText = (iso) => (iso ? `${MESIACE[Number(iso.slice(5, 7)) - 1]} ${is
 const mesiacKratko = (iso) => (iso ? `${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—');
 const posunMesiac = (iso, n) => { const d = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
 const FAKTURACIA = { vopred: ['Vopred (začiatkom mesiaca)', 's-modry'], pozadu: ['Za uplynulý mesiac', 's-oranzovy'] };
+const FAKTURACIA_KRATKO = { vopred: ['Vopred', 's-modry'], pozadu: ['Za uplynulý mesiac', 's-oranzovy'] };
 const STAV_ZMLUVY = { aktivna: ['Aktívna', 's-zeleny'], pripravena: ['Začne ' , 's-modry'], ukoncena: ['Ukončená', 's-sivy'] };
 const DRUH = {
   faktura: ['Nájom', 's-modry'],
@@ -64,22 +65,20 @@ stranky.zmluvy = async () => {
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Zmluvy</h1><div class="podnadpis">Dlhodobý nájom s mesačnou fakturáciou. Zmeny sa robia dodatkami a premietnu sa do najbližšej fakturačnej dávky.</div></div>
       <div><a class="tlacidlo" href="#davka">Fakturačná dávka →</a> <button class="hlavne" id="nova">+ Nová zmluva</button></div></div>
-    ${vsetky.some((z) => !z.podpisana && z.stav !== 'ukoncena') ? `<div class="chyba-box">Zmluvy bez podpísaného PDF: ${vsetky.filter((z) => !z.podpisana && z.stav !== 'ukoncena').map((z) => `<b>${esc(z.cislo)}</b> (${esc(z.odberatel)}, ${Number(z.pocet_priloh) ? 'PDF je priložené, chýba označenie podpisu' : 'chýba PDF'})`).join(', ')}.</div>` : ''}
+    ${vsetky.some((z) => !z.podpisana && z.stav !== 'ukoncena') ? `<div class="upozornenie-box"><b>Zmluvy bez podpísaného PDF:</b> ${vsetky.filter((z) => !z.podpisana && z.stav !== 'ukoncena').map((z) => `<b>${esc(z.cislo)}</b> (${esc(z.odberatel)}, ${Number(z.pocet_priloh) ? 'PDF je priložené, chýba označenie podpisu' : 'chýba PDF'})`).join(', ')}.</div>` : ''}
     <div class="filtre">${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterZmluv ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}</div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>Zmluva</th><th>Odberateľ</th><th>Autá</th><th>Termín</th><th>Fakturácia</th><th class="cislo">Mesačne bez DPH</th><th>Vyfakturované do</th><th>Zmluva (PDF)</th><th>Stav</th><th></th></tr></thead>
+      <thead><tr><th>Zmluva</th><th>Odberateľ</th><th>Autá</th><th>Termín</th><th>Fakturácia</th><th class="cislo">Mesačne bez DPH</th><th>Stav a podpis</th><th></th></tr></thead>
       <tbody>${riadky.map((z) => `<tr>
         <td><a href="#zmluvy" data-detail="${z.id}"><b>${esc(z.cislo)}</b></a>${z.pocet_dodatkov ? `<div class="tlmene">${z.pocet_dodatkov} ${z.pocet_dodatkov === 1 ? 'dodatok' : z.pocet_dodatkov < 5 ? 'dodatky' : 'dodatkov'}</div>` : ''}</td>
-        <td>${esc(z.odberatel)}${z.poznamka ? `<div class="tlmene">${esc(z.poznamka)}</div>` : ''}</td>
-        <td>${esc(z.auta_text || '—')}<div class="tlmene">${z.pocet_aut} ${z.pocet_aut === 1 ? 'auto' : z.pocet_aut >= 2 && z.pocet_aut <= 4 ? 'autá' : 'áut'}</div></td>
-        <td>${terminZmluvy(z)}</td>
-        <td>${stitok(FAKTURACIA[z.fakturacia])}</td>
+        <td><b class="vaha-500">${esc(z.odberatel)}</b>${z.poznamka ? `<div class="tlmene orez" style="max-width:220px" title="${esc(z.poznamka)}">${esc(z.poznamka)}</div>` : ''}</td>
+        <td class="nowrap">${esc(z.auta_text || '—')}<div class="tlmene">${z.pocet_aut} ${z.pocet_aut === 1 ? 'auto' : z.pocet_aut >= 2 && z.pocet_aut <= 4 ? 'autá' : 'áut'}</div></td>
+        <td class="nowrap">${datum(z.datum_od)}<div class="tlmene">${z.datum_do ? `do ${datum(z.datum_do)}` : 'na dobu neurčitú'}</div></td>
+        <td>${stitok(FAKTURACIA_KRATKO[z.fakturacia])}<div class="tlmene nowrap">vyfakturované do ${z.vyfakturovane_do ? mesiacKratko(z.vyfakturovane_do) : '—'}</div></td>
         <td class="cislo">${eur(z.mesacne_spolu)}</td>
-        <td>${z.vyfakturovane_do ? mesiacKratko(z.vyfakturovane_do) : '<span class="tlmene">zatiaľ nič</span>'}</td>
-        <td>${stavPodpisu(z)}</td>
-        <td>${stavZmluvy(z)}</td>
-        <td class="akcie"><button class="male" data-detail="${z.id}">Detail a dodatky</button></td></tr>`).join('')
-        || '<tr><td colspan="10" class="prazdne">Žiadne zmluvy.</td></tr>'}</tbody>
+        <td><div class="stitky">${stavZmluvy(z)}${stavPodpisu(z)}</div></td>
+        <td class="akcie"><button class="male" data-detail="${z.id}">Detail</button></td></tr>`).join('')
+        || '<tr><td colspan="8" class="prazdne">Žiadne zmluvy.</td></tr>'}</tbody>
     </table></div>`;
   $('#nova').onclick = () => novaZmluva();
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterZmluv = b.dataset.filter; zobraz(); }; });
@@ -509,7 +508,7 @@ stranky.davka = async () => {
       ${kpi('Spolu', eur(suma(vybrane)), 's DPH, po odpočítaní dobropisov')}
       ${kpi('Bez zmeny', d.vyfakturovane.length, 'zmlúv je už vyfakturovaných')}
     </div>
-    ${d.bezPodpisu.length ? `<div class="chyba-box dv-podpis"><b>Pozor, týmto zmluvám chýba podpis:</b>
+    ${d.bezPodpisu.length ? `<div class="upozornenie-box dv-podpis"><b>Pozor, týmto zmluvám chýba podpis:</b>
       <ul>${d.bezPodpisu.map((z) => `<li><a href="#davka" data-detail="${z.id}">${esc(z.cislo)}</a> · ${esc(z.odberatel)} · ${Number(z.pocet_priloh) ? 'PDF je priložené, nie je označené ako kompletne podpísané' : 'chýba PDF zmluvy'}${z.v_davke ? ' · <b>fakturuje sa v tejto dávke</b>' : ''}</li>`).join('')}</ul>
       <div class="tlmene">Fakturovať je možné aj tak, ale zmluvu treba čo najskôr doplniť. Kliknite na číslo zmluvy, priložte PDF a zaškrtnite podpis.</div></div>` : ''}
     ${blokovane.length ? `<div class="chyba-box">Tieto položky sa nevystavia, lebo uplynula lehota 15 dní od dodania (§ 73 zákona o DPH). Treba ich riešiť s účtovníčkou:<br>${blokovane.map((b) => `${esc(b.zmluva_cislo)} · ${esc(b.auto)} · ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)}`).join('<br>')}</div>` : ''}
