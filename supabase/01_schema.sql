@@ -270,8 +270,8 @@ create table if not exists public.faktury (
   odberatel_udaje   jsonb not null,
   dodavatel_udaje   jsonb not null,
   efaktura          boolean not null default false,
-  stav              text not null default 'vystavena' check (stav in ('vystavena','uhradena','stornovana')),
-  uhradena_dna      date,
+  -- Úhrady a splatnosti sa sledujú iba v POHODE. Splatnosť sa len posiela v XML.
+  stav              text not null default 'vystavena' check (stav in ('vystavena','stornovana')),
   vystavil_id       bigint references public.pouzivatelia(id),
   vystavene_kedy    timestamptz not null default now(),
   pohoda_export_id  bigint,
@@ -512,7 +512,7 @@ drop trigger if exists trg_kontrola_prenajmu on public.prenajmy;
 create trigger trg_kontrola_prenajmu before insert or update on public.prenajmy
   for each row execute function public.kontrola_prenajmu();
 
--- PRAVIDLO: vystavená faktúra sa nedá prepísať ani zmazať (iba uhradiť / stornovať).
+-- PRAVIDLO: vystavená faktúra sa nedá prepísať ani zmazať (iba stornovať).
 create or replace function public.ochrana_faktury() returns trigger
 language plpgsql set search_path = public as $$
 begin
@@ -520,7 +520,7 @@ begin
   if tg_op = 'DELETE' then
     raise exception 'Faktúru nie je možné zmazať. Použite storno.';
   end if;
-  if (to_jsonb(new) - 'stav' - 'uhradena_dna' - 'pohoda_export_id') is distinct from (to_jsonb(old) - 'stav' - 'uhradena_dna' - 'pohoda_export_id') then
+  if (to_jsonb(new) - 'stav' - 'pohoda_export_id') is distinct from (to_jsonb(old) - 'stav' - 'pohoda_export_id') then
     raise exception 'Vystavenú faktúru nie je možné upravovať.';
   end if;
   if old.pohoda_export_id is not null and new.pohoda_export_id is distinct from old.pohoda_export_id then
@@ -786,15 +786,8 @@ begin
   return public._vystav_fakturu(p_prenajom_id, current_date, v_uid);
 end $$;
 
-create or replace function public.uhrad_fakturu(p_faktura_id bigint)
-returns void language plpgsql set search_path = public as $$
-declare v_cislo text;
-begin
-  update public.faktury set stav = 'uhradena', uhradena_dna = current_date
-   where id = p_faktura_id and stav = 'vystavena' returning cislo into v_cislo;
-  if not found then raise exception 'Uhradiť je možné iba vystavenú (neuhradenú) faktúru.'; end if;
-  perform public.zapis_historiu('faktury', p_faktura_id, 'úhrada', format('Faktúra %s označená ako uhradená', v_cislo));
-end $$;
+-- Úhrady sa v aplikácii nesledujú (zostávajú v POHODE).
+drop function if exists public.uhrad_fakturu(bigint);
 
 create or replace function public.stornuj_fakturu(p_faktura_id bigint, p_dovod text default null)
 returns void language plpgsql set search_path = public as $$
@@ -804,7 +797,7 @@ begin
     raise exception 'Zadajte dôvod storna.';
   end if;
   update public.faktury set stav = 'stornovana' where id = p_faktura_id and stav = 'vystavena' returning cislo into v_cislo;
-  if not found then raise exception 'Stornovať je možné iba vystavenú a neuhradenú faktúru.'; end if;
+  if not found then raise exception 'Stornovať je možné iba vystavenú faktúru (nie už stornovanú).'; end if;
   perform public.zapis_historiu('faktury', p_faktura_id, 'storno', format('Faktúra %s stornovaná. Dôvod: %s', v_cislo, trim(p_dovod)));
 end $$;
 
@@ -1365,6 +1358,16 @@ end $$;
 
 drop view if exists public.v_prehlad, public.v_faktury, public.v_prenajmy, public.v_historia, public.v_zmluvy, public.v_zmluvy_vozidla;
 
+-- Verzia 8: aplikácia nesleduje úhrady ani splatnosti (to robí POHODA).
+-- Staršie „uhradené“ faktúry sa vrátia na „vystavené“, stĺpec s dátumom úhrady sa odstráni.
+select set_config('app.bez_historie', '1', true);
+update public.faktury set stav = 'vystavena' where stav = 'uhradena';
+delete from public.historia where akcia = 'úhrada';
+select set_config('app.bez_historie', '', true);
+alter table public.faktury drop constraint if exists faktury_stav_check;
+alter table public.faktury add constraint faktury_stav_check check (stav in ('vystavena','stornovana'));
+alter table public.faktury drop column if exists uhradena_dna;
+
 create view public.v_prenajmy with (security_invoker = true) as
 select p.*,
        a.vin, a.ecv, a.znacka, a.model,
@@ -1391,10 +1394,7 @@ select f.*,
        z.cislo as zmluva_cislo,
        pov.cislo as povodna_cislo,
        pu.meno as vystavil,
-       pe.davka as pohoda_davka, pe.kedy as pohoda_export_kedy,
-       (f.stav = 'vystavena' and f.datum_splatnosti < current_date) as po_splatnosti,
-       case when f.stav = 'vystavena' and f.datum_splatnosti < current_date
-            then current_date - f.datum_splatnosti else 0 end as dni_po_splatnosti
+       pe.davka as pohoda_davka, pe.kedy as pohoda_export_kedy
   from public.faktury f
   left join public.prenajmy p on p.id = f.prenajom_id
   left join public.auta a on a.id = p.auto_id
@@ -1422,11 +1422,10 @@ select
      and datum_do <= current_date) as prenajmy_na_fakturaciu,
   (select count(*) from public.v_prenajmy where stav <> 'zruseny' and faktura_id is null
      and datum_do <= current_date and fakturovat_do - current_date <= 3) as prenajmy_lehota_konci,
-  (select coalesce(sum(spolu),0) from public.faktury where stav = 'vystavena') as neuhradene_suma,
-  (select count(*) from public.faktury where stav = 'vystavena') as neuhradene_pocet,
-  (select coalesce(sum(spolu),0) from public.faktury where stav = 'vystavena' and datum_splatnosti < current_date) as po_splatnosti_suma,
-  (select count(*) from public.faktury where stav = 'vystavena' and datum_splatnosti < current_date) as po_splatnosti_pocet,
   (select count(*) from public.faktury where stav <> 'stornovana' and pohoda_export_id is null) as na_export_pohoda,
+  (select coalesce(sum(spolu),0) from public.faktury where stav <> 'stornovana' and pohoda_export_id is null) as na_export_suma,
+  (select count(*) from public.faktury where stav <> 'stornovana'
+     and date_trunc('month', datum_vystavenia) = date_trunc('month', current_date)) as fakturovane_tento_mesiac_pocet,
   (select coalesce(sum(spolu),0) from public.faktury where stav <> 'stornovana'
      and date_trunc('month', datum_vystavenia) = date_trunc('month', current_date)) as fakturovane_tento_mesiac;
 

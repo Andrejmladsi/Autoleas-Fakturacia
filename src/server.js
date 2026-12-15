@@ -103,8 +103,8 @@ trasa('GET', '/api/pouzivatelia', () => db.vyber('pouzivatelia', 'aktivny=is.tru
 trasa('GET', '/api/prehlad', async () => {
   const [prehlad] = await db.vyber('v_prehlad');
   const d = dnes();
-  const [poSplatnosti, naFakturaciu, najblizsie, vraciaSa] = await Promise.all([
-    db.vyber('v_faktury', 'po_splatnosti=is.true&order=datum_splatnosti.asc&limit=5'),
+  const [naExport, naFakturaciu, najblizsie, vraciaSa] = await Promise.all([
+    db.vyber('v_faktury', 'stav=neq.stornovana&pohoda_export_id=is.null&select=id,cislo,typ,odberatel,datum_vystavenia,spolu&order=id.desc'),
     db.vyber('v_prenajmy', `stav=neq.zruseny&faktura_id=is.null&datum_do=lte.${d}&order=fakturovat_do.asc`),
     db.vyber('v_prenajmy', `stav=eq.rezervacia&datum_od=gte.${d}&order=datum_od.asc&limit=5`),
     db.vyber('v_prenajmy', 'stav=eq.aktivny&order=datum_do.asc&limit=5'),
@@ -116,7 +116,7 @@ trasa('GET', '/api/prehlad', async () => {
     dobropisy: [...doklady].filter((k) => k.endsWith('true')).length,
     lehota_konci: davka.filter((x) => !x.po_lehote && x.fakturovat_do && x.fakturovat_do <= posunDni(d, 3)).length,
   };
-  return { prehlad, poSplatnosti, naFakturaciu, najblizsie, vraciaSa, zmluvyNaFakturaciu, dnes: d };
+  return { prehlad, naExport, naFakturaciu, najblizsie, vraciaSa, zmluvyNaFakturaciu, dnes: d };
 });
 
 // Odberatelia
@@ -197,7 +197,7 @@ trasa('GET', '/api/zmluvy/:id', async (p) => {
   const [auta, dodatky, faktury, rozpis, historia, prilohy] = await Promise.all([
     db.vyber('v_zmluvy_vozidla', `zmluva_id=eq.${id}&order=datum_od.asc,id.asc`),
     db.vyber('dodatky', `zmluva_id=eq.${id}&order=poradie.asc`),
-    db.vyber('v_faktury', `zmluva_id=eq.${id}&select=id,cislo,typ,stav,datum_vystavenia,datum_dodania,obdobie,zaklad,spolu,povodna_cislo,pohoda_davka,po_splatnosti,dni_po_splatnosti,uhradena_dna&order=id.desc`),
+    db.vyber('v_faktury', `zmluva_id=eq.${id}&select=id,cislo,typ,stav,datum_vystavenia,datum_dodania,obdobie,zaklad,spolu,povodna_cislo,pohoda_davka&order=id.desc`),
     db.funkcia('navrh_fakturacie', { p_mesiac: prvyDenMesiaca(dnes()), p_zmluva_id: id }),
     db.vyber('v_historia', `tabulka=eq.zmluvy&zaznam_id=eq.${id}&order=kedy.desc,id.desc`),
     db.vyber('zmluvy_prilohy', `zmluva_id=eq.${id}&select=id,nazov_suboru,velkost,nahrane,nahral_id&order=nahrane.asc`),
@@ -392,10 +392,6 @@ trasa('GET', '/api/faktury/:id', async (p) => {
   const n = await nacitajNastavenia();
   return { faktura, polozky, odberatel: faktura.odberatel_udaje, dodavatel: faktura.dodavatel_udaje, historia,
     nastavenia: { pohoda_konst_symbol: n.pohoda_konst_symbol } };
-});
-trasa('POST', '/api/faktury/:id/uhradit', async (p) => {
-  await db.funkcia('uhrad_fakturu', { p_faktura_id: cislo(p.id) });
-  return { ok: true };
 });
 trasa('POST', '/api/faktury/:id/stornovat', async (p, b) => {
   await db.funkcia('stornuj_fakturu', { p_faktura_id: cislo(p.id), p_dovod: String(b.dovod || '') });

@@ -8,20 +8,20 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 
 Čo aplikácia vie:
 
-- **Prehľad**: prenajaté autá, neuhradené faktúry a faktúry po splatnosti, čo treba vyfakturovať a dokedy.
+- **Prehľad**: prenajaté autá, čo treba vyfakturovať a dokedy, a čo ešte čaká na export do POHODY. Úhrady a splatnosti aplikácia nesleduje, tie ostávajú v POHODE.
 - **Zmluvy**: dlhodobý nájom s jedným alebo viacerými autami a mesačnou cenou. Každá zmluva sa fakturuje buď **vopred** (začiatkom mesiaca), alebo **za uplynulý mesiac**.
   Zmeny sa robia **dodatkami**: predĺženie, skoršie vrátenie vozidla, výmena vozidla (za rovnakú alebo inú cenu), zmena ceny.
 - **PDF a podpis zmluvy**: k zmluve sa priloží PDF a účtovník zaškrtne, že je kompletne podpísaná (kto a kedy, ostane v histórii).
   Zoznam zmlúv aj fakturačná dávka upozornia na zmluvy, ktorým chýba PDF alebo podpis.
 - **Fakturačná dávka**: systém porovná zmluvy a dodatky s tým, čo už bolo vyfakturované, a navrhne faktúry, pomerné faktúry, doúčtovania a **dobropisy**. Ukáže aj, prečo (ktorý dodatok).
 - **Krátkodobé prenájmy**: nový prenájom ponúkne iba autá, ktoré sú v danom termíne voľné. Ďalej odovzdanie auta, ukončenie a zrušenie.
-- **Faktúry**: pred vystavením sa zobrazí **náhľad faktúry** (rovnaký vzhľad ako v POHODE), potom vystavenie jedným klikom, tlač alebo uloženie do PDF, označenie úhrady a storno s dôvodom.
+- **Faktúry**: pred vystavením sa zobrazí **náhľad faktúry** (rovnaký vzhľad ako v POHODE), potom vystavenie jedným klikom, tlač alebo uloženie do PDF a storno s dôvodom.
 - **Náhľad faktúr**: prezeranie vystavených faktúr jedna po druhej pred exportom.
 - **Export do POHODY**: vybrané faktúry sa uložia do **jedného XML súboru**, ktorý sa do POHODY naimportuje jedným krokom. Každá faktúra ide do POHODY iba raz.
 - **Odberatelia**: firmy a živnostníci sa zakladajú podľa **IČO** (údaje sa doplnia z verejných registrov), fyzické osoby cez vlastný formulár.
 - **Overenie e-faktúry**: podľa IČO alebo DIČ zistí, či firma prijíma e-faktúry v sieti Peppol, a priradí jej **Peppol ID**.
 - **Autá**: hlavným identifikátorom je **VIN**, EČV sa môže meniť.
-- **História zmien**: kto, kedy a čo zmenil, vyfakturoval, uhradil alebo stornoval.
+- **História zmien**: kto, kedy a čo zmenil, vyfakturoval, stornoval alebo exportoval.
 - **Nastavenia a pravidlá**: údaje vašej firmy na faktúre, sadzba DPH, splatnosť a tlačidlo na obnovenie ukážkových dát pred prezentáciou.
 
 ---
@@ -140,7 +140,7 @@ Ukážka na prezentáciu (asi 10 minút):
 8. **Vystaviť faktúru**: otvorí sa náhľad faktúry. Dátum vystavenia je vždy dnešný, DPH 23 % a splatnosť 14 dní. Druhýkrát ten istý prenájom vyfakturovať nejde.
 9. **Náhľad faktúr**: listovanie vo vystavených faktúrach.
 10. **Export do POHODY**: označte faktúry a kliknite *Stiahnuť XML pre POHODU*. Druhýkrát tie isté faktúry exportovať nejde.
-11. Faktúru označte ako **uhradenú** alebo ju **stornujte** s dôvodom. Všetko sa objaví v **Histórii zmien**.
+11. Faktúru môžete **stornovať** s dôvodom. Všetko sa objaví v **Histórii zmien**.
 
 ## Import do POHODY
 
@@ -186,9 +186,9 @@ Dôležité:
 | Zmluvy: dátumy | Dátum dodania = posledný deň fakturovaného obdobia (§ 19 ods. 3 zákona o DPH), faktúru vopred možno vystaviť skôr. Neskôr ako 15 dní po dodaní sa položka nevystaví a dávka na ňu upozorní. Dobropis má dátum dodania dnešný. *(predpoklad pri dobropise)* |
 | Číslovanie | Oficiálne číslo a variabilný symbol pridelí POHODA pri importe. Aplikácia používa interné číslo `RRRRNNNN` (napr. 20260001). |
 | Export do POHODY | Každá faktúra sa dá exportovať iba raz. Stornovanú faktúru exportovať nejde. Každý export sa uloží a dá sa stiahnuť znova. |
-| Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba uhradiť alebo stornovať s dôvodom. Číslo stornovanej faktúry zostáva obsadené. |
+| Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba stornovať s dôvodom. Číslo stornovanej faktúry zostáva obsadené. |
 | Uchovanie údajov | Faktúra si uloží údaje odberateľa, dodávateľa a auta v čase vystavenia, takže neskoršia zmena v evidencii ju nezmení. |
-| História | Každé vytvorenie, zmena, vystavenie, úhrada a storno sa zapíše s menom a časom. Históriu nejde zmeniť ani zmazať. |
+| História | Každé vytvorenie, zmena, vystavenie, storno a export sa zapíše s menom a časom. Históriu nejde zmeniť ani zmazať. |
 | Mazanie | Odberateľa alebo auto s históriou prenájmov nejde zmazať. |
 
 Pravidlá stráži priamo databáza (súbor `supabase/01_schema.sql`), takže platia aj pre budúcu webovú verziu.
@@ -218,7 +218,7 @@ Zápis do Peppol Directory nie je povinný. Ak tam firma nie je, aplikácia uká
 - `src/server.js` je malý server (stačí Node.js 20.12 alebo novší). Jediná knižnica je `pg` (na migrácie), je priložená v `node_modules`, takže netreba `npm install`. Beží iba na `127.0.0.1`, takže z inej siete nie je dostupný.
 - Tajný kľúč Supabase sa používa iba na serveri vo vašom počítači, do prehliadača sa nedostane. Súbor `.env` je v `.gitignore` a na GitHub sa nedostane.
 - V databáze je zapnuté RLS a verejný (anon/publishable) kľúč nemá prístup k žiadnej tabuľke.
-- `supabase/01_schema.sql`: tabuľky, pravidlá (constraints a triggery), história zmien, funkcie `vystav_fakturu`, `uhrad_fakturu`, `stornuj_fakturu` a prehľady.
+- `supabase/01_schema.sql`: tabuľky, pravidlá (constraints a triggery), história zmien, funkcie `vystav_fakturu`, `stornuj_fakturu` a prehľady.
   Faktúry sa dajú vytvoriť iba funkciou `vystav_fakturu`, ktorá berie dátum vystavenia z databázy (dnešný deň).
   Skript sa dá spustiť opakovane.
 - `src/registre.js`: vyhľadávanie v registroch (RPO, RegisterUZ, VIES, Peppol Directory).

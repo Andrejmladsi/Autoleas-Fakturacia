@@ -52,9 +52,9 @@ function lehotaFakturacie(r, dnesD = dnes()) {
 }
 function stavFaktury(f) {
   if (f.stav === 'stornovana') return stitok(['Stornovaná', 's-sivy']);
-  if (f.stav === 'uhradena') return stitok(['Uhradená', 's-zeleny']);
-  if (f.po_splatnosti) return stitok([`Po splatnosti ${f.dni_po_splatnosti} d.`, 's-cerveny']);
-  return stitok(['Neuhradená', 's-oranzovy']);
+  // Úhrady a splatnosti sleduje POHODA. Tu vidíme iba to, či je doklad už v POHODE.
+  if (f.pohoda_davka) return stitok(['V POHODE', 's-zeleny']);
+  return stitok(['Na export', 's-modry']);
 }
 
 // ---------- komunikácia so serverom ----------
@@ -144,7 +144,7 @@ const stranky = {};
 
 // ---------- Prehľad ----------
 stranky.prehlad = async () => {
-  const { prehlad: p, poSplatnosti, naFakturaciu, najblizsie, vraciaSa, zmluvyNaFakturaciu: zf } = await api('/prehlad');
+  const { prehlad: p, naExport, naFakturaciu, najblizsie, vraciaSa, zmluvyNaFakturaciu: zf } = await api('/prehlad');
   const kpi = (nazov, hodnota, pozn, trieda = '') =>
     `<div class="karta ${trieda}"><div class="kpi-nazov">${nazov}</div><div class="kpi-hodnota">${hodnota}</div><div class="kpi-pozn">${pozn}</div></div>`;
   const zoznam = (riadky, prazdne, hlavicka, riadok) => riadky.length
@@ -158,9 +158,9 @@ stranky.prehlad = async () => {
       ${kpi('Prenajaté autá dnes', `${p.auta_prenajate_dnes} / ${p.auta_aktivne}`, 'z áut v prevádzke')}
       ${kpi('Aktívne zmluvy', p.zmluvy_aktivne, `${p.auta_na_zmluvach_dnes} áut na zmluvách${p.zmluvy_bez_podpisu ? ` · <span style="color:var(--cervena)">${p.zmluvy_bez_podpisu} bez podpisu</span>` : ''}`)}
       ${kpi('Čaká na fakturáciu', p.prenajmy_na_fakturaciu + zf.doklady, `${zf.doklady} dokladov v dávke (${zf.dobropisy} dobropisy), ${p.prenajmy_na_fakturaciu} prenájmov`, (p.prenajmy_lehota_konci > 0 || zf.lehota_konci > 0) ? 'varovanie' : (p.prenajmy_na_fakturaciu + zf.doklady) > 0 ? 'akcia' : '')}
-      ${kpi('Neuhradené faktúry', eur(p.neuhradene_suma), `${p.neuhradene_pocet} faktúr`)}
-      ${kpi('Po splatnosti', eur(p.po_splatnosti_suma), `${p.po_splatnosti_pocet} faktúr`, p.po_splatnosti_pocet > 0 ? 'varovanie' : '')}
-      ${kpi('Fakturované tento mesiac', eur(p.fakturovane_tento_mesiac), 's DPH, bez storien')}
+      ${kpi('Čaká na export do POHODY', p.na_export_pohoda, p.na_export_pohoda ? `${eur(p.na_export_suma)} s DPH` : 'všetko je v POHODE', p.na_export_pohoda ? 'akcia' : '')}
+      ${kpi('Vystavené tento mesiac', eur(p.fakturovane_tento_mesiac), `${p.fakturovane_tento_mesiac_pocet} dokladov s DPH, bez storien`)}
+      ${kpi('Odberatelia', p.odberatelia, `${p.odberatelia_efaktura} prijíma e-faktúry`)}
     </div>
     <div class="mriezka dve">
       <div class="karta"><h2>Čaká na fakturáciu</h2>
@@ -172,10 +172,12 @@ stranky.prehlad = async () => {
           (r) => `<tr><td>${esc(r.odberatel)}<div class="tlmene">${esc(r.znacka)} ${esc(r.model)} · ${esc(r.ecv_v_case || r.ecv || '')}</div></td><td>${datum(r.datum_do)}<div>${lehotaFakturacie(r)}</div></td><td class="cislo">${eur(r.suma_bez_dph)}</td>
             <td class="akcie"><button class="male hlavne" data-fakturovat="${r.id}">Fakturovať</button></td></tr>`)}
       </div>
-      <div class="karta"><h2>Faktúry po splatnosti</h2>
-        ${zoznam(poSplatnosti, 'Žiadna faktúra nie je po splatnosti.', '<th>Číslo</th><th>Odberateľ</th><th>Splatná</th><th class="cislo">Suma</th>',
-          (f) => `<tr><td><a href="/faktura.html?id=${f.id}" target="_blank">${esc(f.cislo)}</a></td><td>${esc(f.odberatel)}</td>
-            <td>${datum(f.datum_splatnosti)} ${stitok([`+${f.dni_po_splatnosti} d.`, 's-cerveny'])}</td><td class="cislo">${eur(f.spolu)}</td></tr>`)}
+      <div class="karta"><div style="display:flex;align-items:center;gap:12px;margin-bottom:14px"><h2 style="margin:0">Čaká na export do POHODY</h2><span class="spacer"></span>
+          ${naExport.length ? '<a class="tlacidlo hlavne" href="#pohoda">Export do POHODY →</a>' : ''}</div>
+        ${zoznam(naExport.slice(0, 6), 'Všetky vystavené doklady sú už v POHODE.', '<th>Interné č.</th><th>Odberateľ</th><th>Vystavená</th><th class="cislo">Spolu</th>',
+          (f) => `<tr><td><a href="/faktura.html?id=${f.id}" target="_blank">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ` ${stitok(['Dobropis', 's-cerveny'])}` : ''}</td><td>${esc(f.odberatel)}</td>
+            <td>${datum(f.datum_vystavenia)}</td><td class="cislo">${eur(f.spolu)}</td></tr>`)}
+        ${naExport.length > 6 ? `<div class="tlmene" style="margin-top:8px">a ďalších ${naExport.length - 6}</div>` : ''}
       </div>
       <div class="karta"><h2>Autá, ktoré sa vracajú</h2>
         ${zoznam(vraciaSa, 'Momentálne nie je prenajaté žiadne auto.', '<th>Auto</th><th>Odberateľ</th><th>Vrátenie</th>',
@@ -273,7 +275,7 @@ async function vystavFakturu(prenajomId) {
               <tr><td>Odberateľ</td><td><b>${esc(nahlad.odberatel.nazov)}</b></td></tr>
               <tr><td>Vystavenie</td><td><b>${datum(f.datum_vystavenia)}</b><div class="tlmene">vždy dnešný deň</div></td></tr>
               <tr><td>Dodanie</td><td><b>${datum(f.datum_dodania)}</b><div class="tlmene">deň vrátenia auta</div></td></tr>
-              <tr><td>Splatnosť</td><td>${datum(f.datum_splatnosti)}</td></tr>
+              <tr><td>Splatnosť</td><td>${datum(f.datum_splatnosti)}<div class="tlmene">iba údaj do POHODY</div></td></tr>
               <tr><td>Základ</td><td>${eur(f.zaklad)}</td></tr>
               <tr><td>DPH ${esc(f.dph_sadzba)} %</td><td>${eur(f.dph)}</td></tr>
               <tr><td>Spolu</td><td><b>${eur(f.spolu)}</b></td></tr>
@@ -373,9 +375,8 @@ stranky.faktury = async () => {
   const vsetky = await api('/faktury');
   const filtre = {
     vsetky: ['Všetky', () => true],
-    neuhradene: ['Neuhradené', (f) => f.stav === 'vystavena'],
-    posplatnosti: ['Po splatnosti', (f) => f.po_splatnosti],
-    uhradene: ['Uhradené', (f) => f.stav === 'uhradena'],
+    naexport: ['Na export do POHODY', (f) => f.stav !== 'stornovana' && !f.pohoda_davka],
+    vpohode: ['V POHODE', (f) => f.stav !== 'stornovana' && f.pohoda_davka],
     stornovane: ['Stornované', (f) => f.stav === 'stornovana'],
     dobropisy: ['Dobropisy', (f) => f.typ === 'dobropis'],
   };
@@ -391,31 +392,24 @@ stranky.faktury = async () => {
       <input id="hladat-f" class="hladat" placeholder="Hľadať číslo, odberateľa, EČV…" value="${esc(hladat)}">
     </div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>Interné č.</th><th>Odberateľ</th><th>Zdroj / auto</th><th>Vystavená</th><th>Splatná</th><th class="cislo">Spolu s DPH</th><th>Stav / POHODA</th><th></th></tr></thead>
+      <thead><tr><th>Interné č.</th><th>Odberateľ</th><th>Zdroj / auto</th><th>Vystavená</th><th class="cislo">Spolu s DPH</th><th>Stav</th><th></th></tr></thead>
       <tbody>${riadky.length ? riadky.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
         <td><a href="/faktura.html?id=${f.id}" target="_blank"><b>${esc(f.cislo)}</b></a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}</div>` : ''}${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
         <td>${esc(f.odberatel)}</td><td>${f.zmluva_cislo ? `<span class="nowrap">${esc(f.zmluva_cislo)}</span><div class="tlmene">Zmluva${f.obdobie ? ' · ' + f.obdobie.slice(5, 7) + '/' + f.obdobie.slice(0, 4) : ''}</div><div class="tlmene orez" title="${esc(f.ecv || '')}">${esc(f.ecv || '')}</div>` : `Prenájom<div class="tlmene nowrap">${esc(f.ecv || '')}</div>`}</td>
-        <td class="nowrap" title="Vystavil: ${esc(f.vystavil || '')}">${datum(f.datum_vystavenia)}</td><td>${datum(f.datum_splatnosti)}</td>
+        <td class="nowrap">${datum(f.datum_vystavenia)}<div class="tlmene orez" title="Vystavil: ${esc(f.vystavil || '')}">${esc(f.vystavil || '')}</div></td>
         <td class="cislo"><b>${eur(f.spolu)}</b><div class="tlmene">základ ${eur(f.zaklad)}</div></td>
-        <td><div class="stitky">${stavFaktury(f)}<span class="tlmene nowrap">${f.uhradena_dna ? `${datum(f.uhradena_dna)} · ` : ''}${f.pohoda_davka ? `<span style="color:var(--zelena)" title="Exportovaná do POHODY ${datum(f.pohoda_export_kedy)}">✓ v POHODE</span>` : f.stav === 'stornovana' ? '' : 'POHODA: čaká'}</span></div></td>
+        <td><div class="stitky">${stavFaktury(f)}${f.pohoda_davka ? `<span class="tlmene nowrap">export ${datum(f.pohoda_export_kedy)}</span>` : ''}</div></td>
         <td class="akcie">
           <a class="tlacidlo male" style="padding:5px 10px;font-size:13px;border-radius:8px" href="#nahlad" data-nahlad="${f.id}">Náhľad</a>
-          ${f.stav === 'vystavena' ? `<button class="male" data-uhradit="${f.id}" data-cislo="${esc(f.cislo)}">Uhradená</button>
-          <button class="male nebezpecne" data-storno="${f.id}" data-cislo="${esc(f.cislo)}">Storno</button>` : ''}
-        </td></tr>`).join('') : '<tr><td colspan="8" class="prazdne">Žiadne faktúry.</td></tr>'}</tbody>
-      ${riadky.length ? `<tfoot><tr><td colspan="5" class="tlmene">Spolu (bez stornovaných)</td><td class="cislo"><b>${eur(sucet)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}
+          ${f.stav === 'vystavena' ? `<button class="male nebezpecne" data-storno="${f.id}" data-cislo="${esc(f.cislo)}">Storno</button>` : ''}
+        </td></tr>`).join('') : '<tr><td colspan="7" class="prazdne">Žiadne faktúry.</td></tr>'}</tbody>
+      ${riadky.length ? `<tfoot><tr><td colspan="4" class="tlmene">Spolu (bez stornovaných)</td><td class="cislo"><b>${eur(sucet)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}
     </table></div>`;
 
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterFaktur = b.dataset.filter; zobraz(); }; });
   const h = $('#hladat-f');
   h.oninput = () => { clearTimeout(h._t); h._t = setTimeout(async () => { await stranky.faktury(); const n = $('#hladat-f'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
   obsah.querySelectorAll('[data-nahlad]').forEach((a) => { a.onclick = () => { nahladId = a.dataset.nahlad; nahladFilter = 'vsetky'; }; });
-  obsah.querySelectorAll('[data-uhradit]').forEach((b) => {
-    b.onclick = async () => {
-      if (await potvrd('Označiť ako uhradenú', `Faktúra ${esc(b.dataset.cislo)} bude označená ako uhradená k dnešnému dňu.`, 'Označiť ako uhradenú'))
-        akcia(() => api(`/faktury/${b.dataset.uhradit}/uhradit`, { method: 'POST' }), `Faktúra ${b.dataset.cislo} je uhradená.`);
-    };
-  });
   obsah.querySelectorAll('[data-storno]').forEach((b) => {
     b.onclick = async () => {
       okno({
@@ -727,7 +721,7 @@ stranky.pohoda = async () => {
 };
 
 // ---------- História zmien ----------
-const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], 'úhrada': ['Úhrada', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
+const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
 const NAZVY_POLI = { cislo: 'číslo', ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ' };
 function popisZmien(h) {
   if (h.popis) return esc(h.popis);
@@ -850,7 +844,7 @@ stranky.nastavenia = async () => {
         <div class="riadok">${pole('dodavatel_iban', 'IBAN')}${pole('dodavatel_peppol_id', 'Peppol ID (0245:DIČ)')}</div>
         ${pole('dodavatel_register', 'Zápis v obchodnom registri')}
         <h2 style="margin-top:8px">Fakturácia</h2>
-        <div class="riadok3">${pole('dph_sadzba', 'Sadzba DPH (%)', 'number')}${pole('splatnost_dni', 'Splatnosť (dni)', 'number')}${pole('lehota_fakturacie_dni', 'Lehota na vystavenie (dni)', 'number')}</div>
+        <div class="riadok3">${pole('dph_sadzba', 'Sadzba DPH (%)', 'number')}${pole('splatnost_dni', 'Splatnosť do XML (dni)', 'number')}${pole('lehota_fakturacie_dni', 'Lehota na vystavenie (dni)', 'number')}</div>
         <h2 style="margin-top:8px">Export do POHODY</h2>
         <p class="tlmene">Číselný rad ani predkontácia sa zatiaľ neposielajú – číslo faktúry a predkontáciu určí POHODA podľa nastavení účtovnej jednotky Autoleas. Skratky nižšie musia existovať v číselníkoch vašej POHODY.</p>
         <div class="riadok3">${pole('pohoda_clenenie_dph', 'Členenie DPH')}${pole('pohoda_kvdph_platca', 'KV DPH – platiteľ')}${pole('pohoda_kvdph_neplatca', 'KV DPH – neplatiteľ')}</div>
@@ -869,13 +863,14 @@ stranky.nastavenia = async () => {
             <li><b>Dátum vystavenia</b> faktúry je vždy dnešný deň a nedá sa zmeniť (e-faktúra sa odosiela v deň vystavenia).</li>
             <li><b>Dátum dodania</b> je deň vrátenia auta. Faktúru nejde vystaviť pred dodaním ani neskôr ako ${esc(n.lehota_fakturacie_dni || 15)} dní po dodaní (§ 73 zákona o DPH).</li>
             <li><b>Ochrana pred dvojitou fakturáciou:</b> k jednému prenájmu môže existovať iba jedna platná faktúra.</li>
-            <li>DPH ${esc(n.dph_sadzba)} % sa počíta zo <b>súčtu základov</b> na faktúre a zaokrúhľuje na centy (matematicky). Rovnako to robí POHODA pri nastavení „Zaokrúhliť súčet DPH v každej sadzbe“, ktoré aplikácia posiela v XML, a aj e-faktúra (EN 16931). Celková suma dokladu sa nezaokrúhľuje. Splatnosť ${esc(n.splatnost_dni)} dní. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>Aplikácia <b>nesleduje úhrady ani splatnosti</b>. Platby, výpisy z banky a upomienky ostávajú v POHODE. Splatnosť (${esc(n.splatnost_dni)} dní) sa iba zapíše do XML.</li>
+            <li>DPH ${esc(n.dph_sadzba)} % sa počíta zo <b>súčtu základov</b> na faktúre a zaokrúhľuje na centy (matematicky). Rovnako to robí POHODA pri nastavení „Zaokrúhliť súčet DPH v každej sadzbe“, ktoré aplikácia posiela v XML, a aj e-faktúra (EN 16931). Celková suma dokladu sa nezaokrúhľuje. <span class="predpoklad">PREDPOKLAD</span></li>
             <li><b>EČV</b> sa zapisuje v tvare <b>AA 111AA</b> a je povinné (okrem vyradených áut). <b>VIN</b> musí mať 17 znakov.</li>
             <li>Aplikácia dáva faktúram interné čísla za sebou (napr. 20260001). <b>Číslo faktúry a variabilný symbol pridelí POHODA</b> pri importe z číselného radu Autoleas.</li>
             <li>Každá faktúra sa do POHODY exportuje iba raz. Stiahnutú dávku je možné stiahnuť znova v rovnakom znení.</li>
             <li>Vystavenú faktúru nie je možné upraviť ani zmazať, iba stornovať s uvedením dôvodu. Číslo stornovanej faktúry zostáva obsadené.</li>
             <li>Faktúra si uchováva údaje odberateľa a dodávateľa z času vystavenia. Neskoršia zmena adresy ju nezmení.</li>
-            <li>Každá zmena a každé vystavenie, úhrada či storno sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>
+            <li>Každá zmena, vystavenie, storno a export do POHODY sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>
             <li>Odberateľa alebo auto s históriou prenájmov nie je možné zmazať.</li>
           </ol>
           <h2 style="margin-top:16px">Zmluvy a mesačná fakturácia</h2>

@@ -176,16 +176,6 @@ begin
     end if;
   end loop;
 
-  -- úhrady: väčšina starších faktúr je zaplatená (niekoľko dní po vystavení)
-  for r in select id, datum_vystavenia from public.faktury order by id loop
-    if r.id % 5 = 3 then
-      continue; -- tieto zostanú neuhradené (niektoré budú po splatnosti)
-    end if;
-    if r.datum_vystavenia + 9 <= d then
-      update public.faktury set stav = 'uhradena', uhradena_dna = r.datum_vystavenia + 9 where id = r.id;
-    end if;
-  end loop;
-
   -- ukážka storna: posledná faktúra sa stornuje (chybná sadzba) a vystaví sa nová s dnešným dátumom
   select id, prenajom_id, cislo into r from public.faktury where stav = 'vystavena' and prenajom_id is not null order by id desc limit 1;
   if found then
@@ -228,10 +218,6 @@ begin
                 coalesce('prenájom #' || f.prenajom_id, 'zmluva ' || (select cislo from public.zmluvy where id = f.zmluva_id) || ', mesačná dávka'),
                 f.odberatel_udaje ->> 'nazov')
     from public.faktury f left join public.pouzivatelia pu on pu.id = f.vystavil_id;
-  insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
-  select f.uhradena_dna + time '09:30', u2, (select meno from public.pouzivatelia where id = u2), 'faktury', f.id, 'úhrada',
-         format('Faktúra %s označená ako uhradená', f.cislo)
-    from public.faktury f where f.stav = 'uhradena';
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   select z.vytvorene, z.vytvoril_id, pu.meno, 'zmluvy', z.id, 'nová zmluva',
          format('Zmluva %s, %s, fakturácia %s', z.cislo, to_char(z.datum_od, 'DD.MM.YYYY') || ' – ' || coalesce(to_char(z.datum_do, 'DD.MM.YYYY'), 'na dobu neurčitú'),
