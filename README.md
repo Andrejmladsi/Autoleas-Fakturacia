@@ -30,10 +30,21 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 
 Robí sa to iba raz, zaberie to asi 15 minút.
 
-### 1. Nainštalujte Node.js
+### 1. Node.js (program, na ktorom aplikácia beží)
 
-1. Otvorte <https://nodejs.org> a stiahnite verziu **LTS**.
-2. Nainštalujte ju (stačí stále klikať *Next*).
+Node.js je bezplatný program, ktorý spúšťa aplikáciu vo vašom počítači. Sú dve možnosti:
+
+**A) Bez administrátora (odporúčané, ak nemáte práva na inštaláciu)**
+
+1. Otvorte <https://nodejs.org/en/download>, zvoľte **Windows**, **x64** a stiahnite **Windows Binary (.zip)** vo verzii **LTS**
+   (v decembri 2026 je to `node-v26.15.0-win-x64.zip`).
+2. Najprv rozbaľte aplikáciu (krok 2). Potom ZIP s Node.js rozbaľte **priamo do priečinka aplikácie**, vedľa súboru `SPUSTIT.bat`.
+   Vznikne priečinok `node-v26.15.0-win-x64`, nič v ňom nepremenúvajte.
+3. `SPUSTIT.bat` si ho nájde sám. Nič sa neinštaluje a nič sa nemení vo Windows.
+
+**B) Klasická inštalácia (ak máte práva administrátora)**
+
+1. Na <https://nodejs.org> stiahnite verziu **LTS** (Windows Installer .msi) a nainštalujte ju (stačí stále klikať *Next*).
 
 ### 2. Stiahnite si aplikáciu
 
