@@ -11,6 +11,7 @@
   window.vykresliFakturu = function (data, moznosti = {}) {
     const f = data.faktura, o = data.odberatel || {}, d = data.dodavatel || {}, n = data.nastavenia || {};
     const navrh = moznosti.navrh || !f.cislo;
+    const dobropis = f.typ === 'dobropis';
     const sadzba = Number(f.dph_sadzba);
     const polozky = data.polozky || [];
     const recap = [0, 5, 19, 23].map((r) => {
@@ -23,7 +24,7 @@
     const register = d.dodavatel_register ? (/^obchodn|^OR /i.test(d.dodavatel_register) ? d.dodavatel_register : 'Obchodný register: ' + d.dodavatel_register) : '';
     return `<div class="inv-sheet">
       ${vodoznak}
-      <div class="inv-head"><div class="inv-iname">${esc(d.dodavatel_nazov)}</div><div class="inv-title">FAKTÚRA č. ${cislo}</div></div>
+      <div class="inv-head"><div class="inv-iname">${esc(d.dodavatel_nazov)}</div><div class="inv-title">${dobropis ? 'DOBROPIS' : 'FAKTÚRA'} č. ${cislo}</div></div>
       <div class="inv-frame">
         <div class="inv-row">
           <div class="inv-cell inv-sup"><div class="lbl">Dodávateľ:</div>
@@ -33,7 +34,8 @@
           <div class="inv-cell inv-sym"><table>
             <tr><td>Variabilný symbol:</td><td class="n"><span class="ph">z čísla faktúry</span></td></tr>
             <tr><td>Konštantný symbol:</td><td class="n">${esc(n.pohoda_konst_symbol || '')}</td></tr>
-            <tr><td>Objednávka č.:</td><td class="n">zo dňa:</td></tr>
+            ${f.zmluva_cislo ? `<tr><td>Zmluva č.:</td><td class="n">${esc(f.zmluva_cislo)}</td></tr>` : '<tr><td>Objednávka č.:</td><td class="n">zo dňa:</td></tr>'}
+            ${dobropis ? `<tr><td>K faktúre (interné č.):</td><td class="n">${esc(f.povodna_cislo || 'pôvodná faktúra zmluvy')}</td></tr>` : ''}
             <tr><td class="ph">Interné číslo (aplikácia):</td><td class="n ph">${f.cislo ? esc(f.cislo) : 'pridelí sa pri vystavení'}</td></tr></table></div>
         </div>
         <div class="inv-row">
@@ -63,7 +65,7 @@
         </table></div>
         <div class="inv-sum"><table>
           <tr><td>Súčet</td><td class="n">${money(f.zaklad)}</td><td></td><td class="n">${money(f.dph)}</td><td class="n">${money(f.spolu)}</td></tr>
-          <tr class="due"><td>SPOLU NA ÚHRADU</td><td></td><td></td><td></td><td class="n">${money(f.spolu)} €</td></tr></table></div>
+          <tr class="due"><td>${dobropis ? 'SPOLU NA VRÁTENIE' : 'SPOLU NA ÚHRADU'}</td><td></td><td></td><td></td><td class="n">${money(f.spolu)} €</td></tr></table></div>
         <div class="inv-sign"><div><span>Vystavil:</span> ${f.vystavil ? esc(f.vystavil) : '<span class="ph">doplní sa pri vystavení</span>'}</div><div class="qr ph">PAY by square<br>doplní POHODA</div></div>
         <div class="inv-reg">${esc(register)}</div>
         <div class="inv-recap"><table>

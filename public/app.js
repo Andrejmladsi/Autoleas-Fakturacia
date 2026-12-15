@@ -126,7 +126,7 @@ const stranky = {};
 
 // ---------- Prehľad ----------
 stranky.prehlad = async () => {
-  const { prehlad: p, poSplatnosti, naFakturaciu, najblizsie, vraciaSa } = await api('/prehlad');
+  const { prehlad: p, poSplatnosti, naFakturaciu, najblizsie, vraciaSa, zmluvyNaFakturaciu: zf } = await api('/prehlad');
   const kpi = (nazov, hodnota, pozn, trieda = '') =>
     `<div class="karta ${trieda}"><div class="kpi-nazov">${nazov}</div><div class="kpi-hodnota">${hodnota}</div><div class="kpi-pozn">${pozn}</div></div>`;
   const zoznam = (riadky, prazdne, hlavicka, riadok) => riadky.length
@@ -138,14 +138,18 @@ stranky.prehlad = async () => {
       <button class="hlavne" id="novy">+ Nový prenájom</button></div>
     <div class="mriezka kpi">
       ${kpi('Prenajaté autá dnes', `${p.auta_prenajate_dnes} / ${p.auta_aktivne}`, 'z áut v prevádzke')}
-      ${kpi('Otvorené prenájmy', p.prenajmy_otvorene, 'prebiehajúce a rezervácie')}
-      ${kpi('Čaká na fakturáciu', p.prenajmy_na_fakturaciu, p.prenajmy_lehota_konci > 0 ? `${p.prenajmy_lehota_konci} s lehotou do 3 dní` : 'ukončené bez faktúry', p.prenajmy_lehota_konci > 0 ? 'varovanie' : p.prenajmy_na_fakturaciu > 0 ? 'akcia' : '')}
+      ${kpi('Aktívne zmluvy', p.zmluvy_aktivne, `${p.auta_na_zmluvach_dnes} áut na zmluvách, ${p.prenajmy_otvorene} krátkodobých prenájmov`)}
+      ${kpi('Čaká na fakturáciu', p.prenajmy_na_fakturaciu + zf.doklady, `${zf.doklady} dokladov v dávke (${zf.dobropisy} dobropisy), ${p.prenajmy_na_fakturaciu} prenájmov`, (p.prenajmy_lehota_konci > 0 || zf.lehota_konci > 0) ? 'varovanie' : (p.prenajmy_na_fakturaciu + zf.doklady) > 0 ? 'akcia' : '')}
       ${kpi('Neuhradené faktúry', eur(p.neuhradene_suma), `${p.neuhradene_pocet} faktúr`)}
       ${kpi('Po splatnosti', eur(p.po_splatnosti_suma), `${p.po_splatnosti_pocet} faktúr`, p.po_splatnosti_pocet > 0 ? 'varovanie' : '')}
       ${kpi('Fakturované tento mesiac', eur(p.fakturovane_tento_mesiac), 's DPH, bez storien')}
     </div>
     <div class="mriezka dve">
       <div class="karta"><h2>Čaká na fakturáciu</h2>
+        <div class="suhrn" style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
+          <div><b>Zmluvy:</b> ${zf.doklady ? `${zf.doklady} dokladov v mesačnej dávke${zf.dobropisy ? `, z toho ${zf.dobropisy} dobropisy` : ''}${zf.lehota_konci ? ` · <span style="color:var(--cervena)">lehota končí do 3 dní</span>` : ''}` : 'všetko vyfakturované'}</div>
+          <span class="spacer"></span><a class="tlacidlo ${zf.doklady ? 'hlavne' : ''}" href="#davka">Fakturačná dávka →</a></div>
+        <div class="tlmene" style="margin-bottom:6px"><b>Krátkodobé prenájmy</b></div>
         ${zoznam(naFakturaciu, 'Všetky ukončené prenájmy sú vyfakturované.', '<th>Odberateľ / auto</th><th>Dodanie</th><th class="cislo">Bez DPH</th><th></th>',
           (r) => `<tr><td>${esc(r.odberatel)}<div class="tlmene">${esc(r.znacka)} ${esc(r.model)} · ${esc(r.ecv_v_case || r.ecv || '')}</div></td><td>${datum(r.datum_do)}<div>${lehotaFakturacie(r)}</div></td><td class="cislo">${eur(r.suma_bez_dph)}</td>
             <td class="akcie"><button class="male hlavne" data-fakturovat="${r.id}">Fakturovať</button></td></tr>`)}
@@ -355,23 +359,24 @@ stranky.faktury = async () => {
     posplatnosti: ['Po splatnosti', (f) => f.po_splatnosti],
     uhradene: ['Uhradené', (f) => f.stav === 'uhradena'],
     stornovane: ['Stornované', (f) => f.stav === 'stornovana'],
+    dobropisy: ['Dobropisy', (f) => f.typ === 'dobropis'],
   };
   const hladat = ($('#hladat-f') || {}).value || '';
   const riadky = vsetky.filter(filtre[filterFaktur][1]).filter((f) =>
-    !hladat || `${f.cislo} ${f.odberatel} ${f.ecv}`.toLowerCase().includes(hladat.toLowerCase()));
+    !hladat || `${f.cislo} ${f.odberatel} ${f.ecv} ${f.zmluva_cislo || ''}`.toLowerCase().includes(hladat.toLowerCase()));
   const sucet = riadky.filter((f) => f.stav !== 'stornovana').reduce((s, f) => s + Number(f.spolu), 0);
 
   obsah.innerHTML = `
-    <div class="hlavicka"><div><h1>Faktúry</h1><div class="podnadpis">Faktúry sa vystavujú z ukončených prenájmov</div></div></div>
+    <div class="hlavicka"><div><h1>Faktúry</h1><div class="podnadpis">Faktúry a dobropisy zo zmlúv (mesačné dávky) a z ukončených krátkodobých prenájmov</div></div></div>
     <div class="filtre">
       ${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterFaktur ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}
       <input id="hladat-f" class="hladat" placeholder="Hľadať číslo, odberateľa, EČV…" value="${esc(hladat)}">
     </div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>Interné č.</th><th>Odberateľ</th><th>Auto</th><th>Vystavená</th><th>Splatná</th><th class="cislo">Základ</th><th class="cislo">DPH</th><th class="cislo">Spolu</th><th>Stav</th><th>POHODA</th><th></th></tr></thead>
+      <thead><tr><th>Interné č.</th><th>Odberateľ</th><th>Zdroj / auto</th><th>Vystavená</th><th>Splatná</th><th class="cislo">Základ</th><th class="cislo">DPH</th><th class="cislo">Spolu</th><th>Stav</th><th>POHODA</th><th></th></tr></thead>
       <tbody>${riadky.length ? riadky.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
-        <td><a href="/faktura.html?id=${f.id}" target="_blank"><b>${esc(f.cislo)}</b></a>${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
-        <td>${esc(f.odberatel)}</td><td>${esc(f.ecv || '')}</td>
+        <td><a href="/faktura.html?id=${f.id}" target="_blank"><b>${esc(f.cislo)}</b></a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}</div>` : ''}${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
+        <td>${esc(f.odberatel)}</td><td>${f.zmluva_cislo ? `Zmluva ${esc(f.zmluva_cislo)}<div class="tlmene">${f.obdobie ? f.obdobie.slice(5, 7) + '/' + f.obdobie.slice(0, 4) + ' · ' : ''}${esc(f.ecv || '')}</div>` : `Prenájom<div class="tlmene">${esc(f.ecv || '')}</div>`}</td>
         <td>${datum(f.datum_vystavenia)}<div class="tlmene">${esc(f.vystavil || '')}</div></td><td>${datum(f.datum_splatnosti)}</td>
         <td class="cislo">${eur(f.zaklad)}</td><td class="cislo">${eur(f.dph)}</td><td class="cislo"><b>${eur(f.spolu)}</b></td>
         <td>${stavFaktury(f)}${f.uhradena_dna ? `<div class="tlmene">${datum(f.uhradena_dna)}</div>` : ''}</td>
@@ -398,7 +403,7 @@ stranky.faktury = async () => {
     b.onclick = async () => {
       okno({
         nadpis: `Stornovať faktúru ${b.dataset.cislo}`,
-        telo: `<p>Číslo faktúry zostane obsadené a prenájom bude možné vyfakturovať znova (s dnešným dátumom).</p>
+        telo: `<p>Číslo faktúry zostane obsadené. Prenájom bude možné vyfakturovať znova s dnešným dátumom, pri zmluve sa suma objaví znova v najbližšej fakturačnej dávke.</p>
           <div class="pole"><label>Dôvod storna *</label><textarea name="dovod" rows="2" placeholder="napr. nesprávna sadzba"></textarea></div>`,
         tlacidla: [{ text: 'Späť' }, {
           text: 'Stornovať', trieda: 'nebezpecne',
@@ -705,8 +710,8 @@ stranky.pohoda = async () => {
 };
 
 // ---------- História zmien ----------
-const AKCIE = { vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], 'úhrada': ['Úhrada', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
-const NAZVY_POLI = { ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ' };
+const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], 'úhrada': ['Úhrada', 's-zeleny'], storno: ['Storno', 's-cerveny'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
+const NAZVY_POLI = { cislo: 'číslo', ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ' };
 function popisZmien(h) {
   if (h.popis) return esc(h.popis);
   if (!h.zmeny) return '';
@@ -735,7 +740,7 @@ async function oknoHistorie(tabulka, id) {
 let filterHistorie = '';
 stranky.historia = async () => {
   const riadky = await api(`/historia?limit=300${filterHistorie ? '&tabulka=' + filterHistorie : ''}`);
-  const filtre = { '': 'Všetko', faktury: 'Faktúry', prenajmy: 'Prenájmy', odberatelia: 'Odberatelia', auta: 'Autá' };
+  const filtre = { '': 'Všetko', faktury: 'Faktúry', zmluvy: 'Zmluvy', prenajmy: 'Prenájmy', odberatelia: 'Odberatelia', auta: 'Autá' };
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>História zmien</h1><div class="podnadpis">Kto, kedy a čo zmenil alebo vyfakturoval. Záznamy sa nedajú upraviť ani zmazať.</div></div></div>
     <div class="filtre">${Object.entries(filtre).map(([k, n]) => `<button data-filter="${k}" class="${k === filterHistorie ? 'zvoleny' : ''}">${n}</button>`).join('')}</div>
@@ -745,9 +750,11 @@ stranky.historia = async () => {
 
 // ---------- Autá ----------
 stranky.auta = async () => {
-  const [zoznam, prenajmy] = await Promise.all([api('/auta'), api('/prenajmy')]);
+  const [zoznam, prenajmy, useky] = await Promise.all([api('/auta'), api('/prenajmy'), api('/zmluvy-auta')]);
   const d = dnes();
-  const teraz = (a) => prenajmy.find((r) => r.auto_id === a.id && r.stav !== 'zruseny' && r.datum_od <= d && r.datum_do > d);
+  const teraz = (a) => prenajmy.find((r) => r.auto_id === a.id && r.stav !== 'zruseny' && r.datum_od <= d && r.datum_do > d)
+    || useky.filter((u) => u.auto_id === a.id && u.datum_od <= d && (!u.datum_do || u.datum_do >= d))
+      .map((u) => ({ odberatel: `${u.odberatel} (zmluva ${u.zmluva_cislo})`, datum_do: u.datum_do }))[0];
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Autá</h1><div class="podnadpis">Vozový park na prenájom. Auto je určené číslom VIN, EČV sa môže meniť.</div></div>
       <button class="hlavne" id="novy">+ Nové auto</button></div>
@@ -756,7 +763,7 @@ stranky.auta = async () => {
       <tbody>${zoznam.map((a) => { const t = teraz(a); return `<tr>
         <td><code>${esc(a.vin)}</code></td><td><b>${esc(a.ecv || '—')}</b></td><td>${esc(a.znacka)} ${esc(a.model)}</td><td>${esc(a.rok || '')}</td><td>${esc(a.palivo || '')}</td>
         <td class="cislo">${eur(a.denna_sadzba)}</td><td>${stitok(STAV_AUTA[a.stav])}</td>
-        <td>${t ? `<span class="tlmene">u: ${esc(t.odberatel)} do ${datum(t.datum_do)}</span>` : a.stav === 'aktivne' ? stitok(['Voľné', 's-modry']) : ''}</td>
+        <td>${t ? `<span class="tlmene">u: ${esc(t.odberatel)} ${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</span>` : a.stav === 'aktivne' ? stitok(['Voľné', 's-modry']) : ''}</td>
         <td class="akcie"><button class="male" data-upravit="${a.id}">Upraviť</button> <button class="male" data-historia="${a.id}">História</button> <button class="male nebezpecne" data-zmazat="${a.id}">Zmazať</button></td>
       </tr>`; }).join('') || '<tr><td colspan="9" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}</tbody>
     </table></div>`;
@@ -840,6 +847,16 @@ stranky.nastavenia = async () => {
             <li>Faktúra si uchováva údaje odberateľa a dodávateľa z času vystavenia. Neskoršia zmena adresy ju nezmení.</li>
             <li>Každá zmena a každé vystavenie, úhrada či storno sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>
             <li>Odberateľa alebo auto s históriou prenájmov nie je možné zmazať.</li>
+          </ol>
+          <h2 style="margin-top:16px">Zmluvy a mesačná fakturácia</h2>
+          <ol class="pravidla">
+            <li>Auto je na zmluve od – do (vrátane). Auto nemôže byť naraz na dvoch zmluvách ani krátkodobo prenajaté.</li>
+            <li>Zmluva sa fakturuje buď <b>vopred</b> (začiatkom mesiaca za aktuálny mesiac), alebo <b>za uplynulý mesiac</b>.</li>
+            <li>Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = počet dní × (mesačná cena / 30), denná cena zaokrúhlená na centy. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>Termín, autá a ceny sa menia iba <b>dodatkom</b>: predĺženie, skoršie vrátenie, výmena vozidla, zmena ceny. Pri výmene sa staré auto počíta do dňa pred výmenou, nové od dňa výmeny. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>Dávka porovná, čo sa malo vyfakturovať, s tým, čo už bolo vyfakturované (bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = <b>dobropis</b>. Ten istý mesiac sa preto nedá vyfakturovať dvakrát.</li>
+            <li>Dátum dodania pri faktúre zo zmluvy je posledný deň fakturovaného obdobia (§ 19 ods. 3 zákona o DPH). Faktúru vopred je možné vystaviť pred týmto dňom, neskôr ako 15 dní po ňom už nie.</li>
+            <li>Dobropis má dátum vystavenia aj dodania dnešný a odkazuje na pôvodnú faktúru. <span class="predpoklad">PREDPOKLAD</span></li>
           </ol>
         </div>
         <div class="karta" style="margin-top:16px"><h2>Ukážkové dáta</h2>

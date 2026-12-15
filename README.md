@@ -9,7 +9,10 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 Čo aplikácia vie:
 
 - **Prehľad**: prenajaté autá, neuhradené faktúry a faktúry po splatnosti, čo treba vyfakturovať a dokedy.
-- **Prenájmy**: nový prenájom ponúkne iba autá, ktoré sú v danom termíne voľné. Ďalej odovzdanie auta, ukončenie a zrušenie.
+- **Zmluvy**: dlhodobý nájom s jedným alebo viacerými autami a mesačnou cenou. Každá zmluva sa fakturuje buď **vopred** (začiatkom mesiaca), alebo **za uplynulý mesiac**.
+  Zmeny sa robia **dodatkami**: predĺženie, skoršie vrátenie vozidla, výmena vozidla (za rovnakú alebo inú cenu), zmena ceny.
+- **Fakturačná dávka**: systém porovná zmluvy a dodatky s tým, čo už bolo vyfakturované, a navrhne faktúry, pomerné faktúry, doúčtovania a **dobropisy**. Ukáže aj, prečo (ktorý dodatok).
+- **Krátkodobé prenájmy**: nový prenájom ponúkne iba autá, ktoré sú v danom termíne voľné. Ďalej odovzdanie auta, ukončenie a zrušenie.
 - **Faktúry**: pred vystavením sa zobrazí **náhľad faktúry** (rovnaký vzhľad ako v POHODE), potom vystavenie jedným klikom, tlač alebo uloženie do PDF, označenie úhrady a storno s dôvodom.
 - **Náhľad faktúr**: prezeranie vystavených faktúr jedna po druhej pred exportom.
 - **Export do POHODY**: vybrané faktúry sa uložia do **jedného XML súboru**, ktorý sa do POHODY naimportuje jedným krokom. Každá faktúra ide do POHODY iba raz.
@@ -89,17 +92,19 @@ Pre pokročilých: v priečinku aplikácie stačí v termináli spustiť `npm st
 - Bezplatný projekt Supabase sa po **7 dňoch bez používania uspí**. Ak aplikácia hlási, že sa nevie spojiť,
   prihláste sa do Supabase a pri projekte kliknite **Restore project**. Ideálne aplikáciu otvorte deň pred prezentáciou.
 
-Ukážka na prezentáciu (asi 7 minút):
+Ukážka na prezentáciu (asi 10 minút):
 
 1. Vľavo dole vyberte, kto pracuje.
-2. **Prehľad**: koľko áut je dnes prenajatých, čo treba vyfakturovať a dokedy (lehota 15 dní), kto mešká s platbou.
-3. **Odberatelia → Firma podľa IČO**: zadajte IČO skutočnej firmy a kliknite *Vyhľadať v registri*. Doplní sa názov, adresa, DIČ, IČ DPH aj Peppol ID.
-4. **Overenie e-faktúry**: zadajte IČO a ukážte, či firma prijíma e-faktúry.
-5. **Nový prenájom**: vyberte termín, ponúknu sa len voľné autá a hneď sa vypočíta cena.
-6. **Vystaviť faktúru**: otvorí sa náhľad faktúry. Dátum vystavenia je vždy dnešný, DPH 23 % a splatnosť 14 dní. Druhýkrát ten istý prenájom vyfakturovať nejde.
-7. **Náhľad faktúr**: listovanie vo vystavených faktúrach.
-8. **Export do POHODY**: označte faktúry a kliknite *Stiahnuť XML pre POHODU*. Druhýkrát tie isté faktúry exportovať nejde.
-9. Faktúru označte ako **uhradenú** alebo ju **stornujte** s dôvodom. Všetko sa objaví v **Histórii zmien**.
+2. **Zmluvy → ZML-2026-003 → Detail a dodatky**: autá na zmluve, dodatok s výmenou vozidla a tabuľka *Fakturácia po mesiacoch* (čo sa malo vyfakturovať, čo už bolo a aký je rozdiel).
+3. **Fakturačná dávka**: navrhnuté doklady za tento mesiac. Ukážte dobropis po skoršom vrátení (ZML-2026-002), výmenu auta (dobropis + pomerná faktúra), doúčtovanie po predĺžení a pomernú faktúru pri známom skoršom konci (ZML-2026-007). Kliknite *Vystaviť dávku* a potom ešte raz: druhýkrát už nie je čo fakturovať.
+4. **Prehľad**: koľko áut je dnes prenajatých, čo treba vyfakturovať a dokedy (lehota 15 dní), kto mešká s platbou.
+5. **Odberatelia → Firma podľa IČO**: zadajte IČO skutočnej firmy a kliknite *Vyhľadať v registri*. Doplní sa názov, adresa, DIČ, IČ DPH aj Peppol ID.
+6. **Overenie e-faktúry**: zadajte IČO a ukážte, či firma prijíma e-faktúry.
+7. **Nový prenájom**: vyberte termín, ponúknu sa len voľné autá a hneď sa vypočíta cena.
+8. **Vystaviť faktúru**: otvorí sa náhľad faktúry. Dátum vystavenia je vždy dnešný, DPH 23 % a splatnosť 14 dní. Druhýkrát ten istý prenájom vyfakturovať nejde.
+9. **Náhľad faktúr**: listovanie vo vystavených faktúrach.
+10. **Export do POHODY**: označte faktúry a kliknite *Stiahnuť XML pre POHODU*. Druhýkrát tie isté faktúry exportovať nejde.
+11. Faktúru označte ako **uhradenú** alebo ju **stornujte** s dôvodom. Všetko sa objaví v **Histórii zmien**.
 
 ## Import do POHODY
 
@@ -133,6 +138,12 @@ Dôležité:
 | Dvojitá fakturácia | K jednému prenájmu môže existovať iba jedna platná faktúra. Novú je možné vystaviť len po storne. |
 | DPH | 23 % zo základu, zaokrúhlené na centy (dá sa zmeniť v nastaveniach). |
 | Splatnosť | 14 dní od vystavenia (dá sa zmeniť v nastaveniach). *(predpoklad)* |
+| Zmluvy: obsadenosť auta | Auto je na zmluve od – do vrátane. Nemôže byť naraz na dvoch zmluvách ani krátkodobo prenajaté. |
+| Zmluvy: spôsob fakturácie | Podľa zmluvy **vopred** (začiatkom mesiaca za aktuálny mesiac) alebo **pozadu** (za uplynulý mesiac). |
+| Zmluvy: výpočet | Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = počet dní × (mesačná cena / 30), denná cena zaokrúhlená na centy, najviac mesačná cena. *(predpoklad, zaokrúhľovanie doladíme)* |
+| Zmluvy: dodatky | Termín, autá a ceny sa menia iba dodatkom. Pri výmene sa pôvodné auto počíta do dňa pred výmenou, nové od dňa výmeny. *(predpoklad)* |
+| Zmluvy: dávka | Pre každé auto a mesiac sa porovná nárok s tým, čo už bolo vyfakturované (faktúry mínus dobropisy, bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = dobropis. Ten istý mesiac sa nedá vyfakturovať dvakrát. |
+| Zmluvy: dátumy | Dátum dodania = posledný deň fakturovaného obdobia (§ 19 ods. 3 zákona o DPH), faktúru vopred možno vystaviť skôr. Neskôr ako 15 dní po dodaní sa položka nevystaví a dávka na ňu upozorní. Dobropis má dátum dodania dnešný. *(predpoklad pri dobropise)* |
 | Číslovanie | Oficiálne číslo a variabilný symbol pridelí POHODA pri importe. Aplikácia používa interné číslo `RRRRNNNN` (napr. 20260001). |
 | Export do POHODY | Každá faktúra sa dá exportovať iba raz. Stornovanú faktúru exportovať nejde. Každý export sa uloží a dá sa stiahnuť znova. |
 | Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba uhradiť alebo stornovať s dôvodom. Číslo stornovanej faktúry zostáva obsadené. |
@@ -172,5 +183,7 @@ Zápis do Peppol Directory nie je povinný. Ak tam firma nie je, aplikácia uká
   Skript sa dá spustiť opakovane.
 - `src/registre.js`: vyhľadávanie v registroch (RPO, RegisterUZ, VIES, Peppol Directory).
 - `src/pohoda.js`: tvorba XML pre POHODU (dataPack version 2.0). Schémy POHODY sú v priečinku `schemas/`, kontrola cez `validovat-xml.bat` (využíva .NET vo Windows, nič netreba inštalovať).
+- Zmluvy: tabuľky `zmluvy`, `zmluvy_vozidla` (auto na zmluve od – do za mesačnú cenu), `dodatky`, `fakturacne_davky`. Funkcie `vytvor_zmluvu`, `pridaj_dodatok`,
+  `navrh_fakturacie` (nárok vs. vyfakturované po autách a mesiacoch), `polozky_navrhu` a `vystav_davku`. Dobropis ide do POHODY ako `issuedCreditNotice` so záporným množstvom.
 - `supabase/02_demo_data.sql`: funkcia `naplnit_demo_data()` (zmaže dáta a vloží ukážkové). Pri prvom spustení dáta vloží, ak je databáza prázdna.
 - Webová verzia neskôr: tá istá databáza, pridá sa prihlasovanie (Supabase Auth) a hosting.

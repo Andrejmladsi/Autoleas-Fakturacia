@@ -1,5 +1,5 @@
 -- =====================================================================
--- AUTOLEAS FAKTURÁCIA – skúšobné (fiktívne) dáta (verzia 2)
+-- AUTOLEAS FAKTURÁCIA – skúšobné (fiktívne) dáta (verzia 4)
 -- Funkcia naplnit_demo_data() zmaže VŠETKY dáta a vloží ukážkové.
 -- Dátumy sa počítajú od dnešného dňa, takže demo vyzerá vždy aktuálne.
 -- Všetky firmy, osoby, IČO a EČV sú vymyslené.
@@ -15,11 +15,15 @@ declare
   v_fid bigint;
   u1 bigint := (select id from public.pouzivatelia order by id limit 1);
   u2 bigint := (select id from public.pouzivatelia order by id offset 1 limit 1);
+  u3 bigint := (select id from public.pouzivatelia order by id offset 2 limit 1);
+  m date := date_trunc('month', current_date::timestamp)::date;   -- prvý deň tohto mesiaca
+  z1 bigint; z2 bigint; z3 bigint; z4 bigint; z5 bigint; z6 bigint; z7 bigint; z8 bigint;
 begin
   -- počas prípravy dát sa jednotlivé kroky nezapisujú do histórie
   perform set_config('app.bez_historie', '1', true);
 
-  truncate public.historia, public.polozky_faktury, public.faktury, public.pohoda_exporty, public.prenajmy, public.auta, public.odberatelia
+  truncate public.historia, public.polozky_faktury, public.faktury, public.pohoda_exporty, public.fakturacne_davky,
+           public.zmluvy_vozidla, public.dodatky, public.zmluvy, public.prenajmy, public.auta, public.odberatelia
     restart identity cascade;
 
   insert into public.odberatelia (typ, nazov, meno, priezvisko, ico, dic, ic_dph, ulica, mesto, psc, email, telefon, register, peppol_id, efaktura, efaktura_overene, zdroj_udajov) values
@@ -51,7 +55,26 @@ begin
     ('VF1FL000X6N000111', 'BL111AA', 'Renault',    'Trafic',         2022, 'diesel', 66.00, 'aktivne'),
     ('WBA8E1105P0000112', 'BL112AA', 'BMW',        '320d Touring',   2023, 'diesel', 89.00, 'aktivne'),
     ('VF3MCYHZRN0000113', 'BL113AA', 'Peugeot',    '3008',           2022, 'diesel', 55.00, 'servis'),
-    ('UU1HSDAG5M0000114', null,      'Dacia',      'Duster',         2021, 'benzín', 35.00, 'vyradene');
+    ('UU1HSDAG5M0000114', null,      'Dacia',      'Duster',         2021, 'benzín', 35.00, 'vyradene'),
+    -- autá na dlhodobý nájom (zmluvy)
+    ('WF0XXXTTGXR000115', 'BL115BB', 'Ford',       'Transit',        2024, 'diesel', 75.00, 'aktivne'),
+    ('WF0XXXTTGXR000116', 'BL116BB', 'Ford',       'Transit',        2024, 'diesel', 75.00, 'aktivne'),
+    ('TMBJJ7NX0S0000117', 'BL117BB', 'Škoda',      'Octavia Combi',  2025, 'diesel', 48.00, 'aktivne'),
+    ('TMBLJ9NS0S0000118', 'BL118BB', 'Škoda',      'Kodiaq',         2025, 'diesel', 79.00, 'aktivne'),
+    ('TMBJR9NP0S0000119', 'BL119BB', 'Škoda',      'Superb Combi',   2025, 'diesel', 69.00, 'aktivne'),
+    ('WBA8E1105S0000120', 'BL120BB', 'BMW',        '520d Touring',   2025, 'diesel', 99.00, 'aktivne'),
+    ('WVWZZZCDZS0000121', 'BL121BB', 'Volkswagen', 'Golf Variant',   2025, 'benzín', 44.00, 'aktivne'),
+    ('TMAJ381AAS0000122', 'BL122BB', 'Hyundai',    'Tucson',         2025, 'hybrid', 60.00, 'aktivne'),
+    ('U5YH5819AS0000123', 'BL123BB', 'Kia',        'Ceed SW',        2025, 'benzín', 40.00, 'aktivne'),
+    ('SB1ZS3JE0S0000124', 'BL124BB', 'Toyota',     'RAV4',           2025, 'hybrid', 72.00, 'aktivne');
+
+  -- ZMLUVY (dlhodobý nájom). Mesiace sa počítajú od dnešného dňa.
+  z1 := public._vytvor_zmluvu('ZML-2026-001', 3,  (m - interval '3 months')::date, null, 'vopred', 'Dve dodávky na rozvoz', '[{"auto_id":15,"mesacna_cena":690},{"auto_id":16,"mesacna_cena":690}]', u1);
+  z2 := public._vytvor_zmluvu('ZML-2026-002', 4,  (m - interval '2 months')::date + 14, null, 'vopred', null, '[{"auto_id":17,"mesacna_cena":520}]', u1);
+  z3 := public._vytvor_zmluvu('ZML-2026-003', 1,  (m - interval '3 months')::date, null, 'vopred', 'Autá pre stavbyvedúcich', '[{"auto_id":18,"mesacna_cena":780},{"auto_id":19,"mesacna_cena":650}]', u3);
+  z4 := public._vytvor_zmluvu('ZML-2026-004', 7,  (m - interval '2 months')::date, null, 'pozadu', 'Fakturácia za uplynulý mesiac', '[{"auto_id":21,"mesacna_cena":450}]', u3);
+  z6 := public._vytvor_zmluvu('ZML-2026-005', 2,  (m - interval '1 month')::date, m + 19, 'vopred', 'Sezónna zmluva, koniec dohodnutý vopred', '[{"auto_id":23,"mesacna_cena":420}]', u1);
+  update public.zmluvy set vytvorene = (datum_od - 6) + time '10:15' where id in (z1, z2, z3, z4, z6);
 
   -- prenájmy: (auto, odberateľ, začiatok = dnes + posun, počet dní, poznámka, zrušený?)
   insert into public.prenajmy (auto_id, odberatel_id, datum_od, datum_do, denna_sadzba, poznamka, stav, vytvoril_id)
@@ -105,12 +128,20 @@ begin
 
   -- Faktúry k ukončeným prenájmom, vystavené v deň vrátenia auta.
   -- Niekoľko nedávno ukončených prenájmov necháme nevyfakturovaných (jeden s končiacou lehotou).
+  -- Spolu s nimi mesačné dávky zo zmlúv, vystavené vždy 1. dňa v mesiaci (posledné 4 mesiace),
+  -- v poradí podľa dátumu, aby interné čísla išli za sebou.
   for r in
-    select id, datum_do, auto_id from public.prenajmy
+    select datum_do as dt, 1 as druh, id, auto_id from public.prenajmy
      where stav = 'ukonceny' and (datum_do < d - 13 or (datum_do = d - 7 and auto_id = 2))
-     order by datum_do, id
+    union all
+    select g::date, 0, null, null from generate_series((m - interval '3 months'), m, interval '1 month') g
+     order by 1, 2, 3
   loop
-    v_fid := public._vystav_fakturu(r.id, r.datum_do, case when r.id % 3 = 0 then u2 else u1 end);
+    if r.druh = 1 then
+      v_fid := public._vystav_fakturu(r.id, r.dt, case when r.id % 3 = 0 then u2 else u1 end);
+    else
+      perform public._vystav_davku(r.dt, r.dt, u2, array[z1, z2, z3, z4, z6]);
+    end if;
   end loop;
 
   -- úhrady: väčšina starších faktúr je zaplatená (niekoľko dní po vystavení)
@@ -124,7 +155,7 @@ begin
   end loop;
 
   -- ukážka storna: posledná faktúra sa stornuje (chybná sadzba) a vystaví sa nová s dnešným dátumom
-  select id, prenajom_id, cislo into r from public.faktury where stav = 'vystavena' order by id desc limit 1;
+  select id, prenajom_id, cislo into r from public.faktury where stav = 'vystavena' and prenajom_id is not null order by id desc limit 1;
   if found then
     update public.faktury set stav = 'stornovana' where id = r.id;
     insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
@@ -134,23 +165,46 @@ begin
     perform public._vystav_fakturu(r.prenajom_id, d, u2);
   end if;
 
+  -- Zmluvy uzavreté po poslednej dávke (zatiaľ nefakturované)
+  z5 := public._vytvor_zmluvu('ZML-2026-006', 12, (m - interval '1 month')::date + 4, null, 'pozadu', 'Podpísaná neskôr, ešte nefakturovaná', '[{"auto_id":22,"mesacna_cena":560}]', u3);
+  z7 := public._vytvor_zmluvu('ZML-2026-007', 6,  m + 2, m + 16, 'vopred', 'Krátka zmluva, vráti sa 17.', '[{"auto_id":24,"mesacna_cena":610}]', u1);
+  z8 := public._vytvor_zmluvu('ZML-2026-008', 11, (m + interval '1 month')::date, null, 'vopred', 'Začína budúci mesiac', '[{"auto_id":24,"mesacna_cena":640}]', u1);
+  update public.zmluvy set vytvorene = now() - interval '4 days' where id in (z5, z7, z8);
+
+  -- Dodatky po poslednej dávke: z nich vzniknú dobropisy a doúčtovania v aktuálnej dávke
+  perform public._pridaj_dodatok(z2, 'skorsie_vratenie', m + 16, null, null, null, 'Zákazník ukončil projekt skôr', u3, now() - interval '3 days');
+  perform public._pridaj_dodatok(z3, 'vymena_vozidla', m + 9,
+    (select id from public.zmluvy_vozidla where zmluva_id = z3 and auto_id = 19), 20, 890, 'Zákazník chcel väčšie auto', u1, now() - interval '2 days');
+  perform public._pridaj_dodatok(z6, 'predlzenie', (m + interval '3 months - 1 day')::date, null, null, null, 'Predĺženie o 2 mesiace', u1, now() - interval '1 day');
+
   -- história: kto a kedy vystavil a označil úhradu (ukážka)
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   select f.vystavene_kedy, f.vystavil_id, pu.meno, 'faktury', f.id, 'vystavenie',
-         format('Vystavená faktúra %s na %s € (prenájom #%s, %s)', f.cislo, replace(f.spolu::text, '.', ','), f.prenajom_id, f.odberatel_udaje ->> 'nazov')
+         format('Vystavená faktúra %s na %s € (%s, %s)', f.cislo, replace(f.spolu::text, '.', ','),
+                coalesce('prenájom #' || f.prenajom_id, 'zmluva ' || (select cislo from public.zmluvy where id = f.zmluva_id) || ', mesačná dávka'),
+                f.odberatel_udaje ->> 'nazov')
     from public.faktury f left join public.pouzivatelia pu on pu.id = f.vystavil_id;
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   select f.uhradena_dna + time '09:30', u2, (select meno from public.pouzivatelia where id = u2), 'faktury', f.id, 'úhrada',
          format('Faktúra %s označená ako uhradená', f.cislo)
     from public.faktury f where f.stav = 'uhradena';
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
+  select z.vytvorene, z.vytvoril_id, pu.meno, 'zmluvy', z.id, 'nová zmluva',
+         format('Zmluva %s, %s, fakturácia %s', z.cislo, to_char(z.datum_od, 'DD.MM.YYYY') || ' – ' || coalesce(to_char(z.datum_do, 'DD.MM.YYYY'), 'na dobu neurčitú'),
+                case z.fakturacia when 'vopred' then 'vopred' else 'za uplynulý mesiac' end)
+    from public.zmluvy z left join public.pouzivatelia pu on pu.id = z.vytvoril_id;
+  insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
+  select dd.vytvorene, dd.vytvoril_id, pu.meno, 'zmluvy', dd.zmluva_id, 'dodatok',
+         format('Zmluva %s, dodatok č. %s: %s', z.cislo, dd.poradie, dd.popis)
+    from public.dodatky dd join public.zmluvy z on z.id = dd.zmluva_id left join public.pouzivatelia pu on pu.id = dd.vytvoril_id;
+  insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   values (now(), null, 'systém', 'system', null, 'ukážkové dáta', 'Databáza bola naplnená ukážkovými dátami.');
 
   perform set_config('app.bez_historie', '0', true);
 
-  return format('Ukážkové dáta pripravené: %s odberateľov, %s áut, %s prenájmov, %s faktúr.',
+  return format('Ukážkové dáta pripravené: %s odberateľov, %s áut, %s prenájmov, %s zmlúv, %s faktúr.',
     (select count(*) from public.odberatelia), (select count(*) from public.auta),
-    (select count(*) from public.prenajmy), (select count(*) from public.faktury));
+    (select count(*) from public.prenajmy), (select count(*) from public.zmluvy), (select count(*) from public.faktury));
 end $$;
 
 do $$

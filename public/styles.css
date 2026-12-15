@@ -157,3 +157,16 @@ code { background: #f3f4f6; padding: 1px 6px; border-radius: 5px; font-size: 13p
 .pohoda-chyby { color: var(--cervena); font-size: 12px; }
 .pohoda-upoz { color: var(--oranzova); font-size: 12px; }
 @media (max-width: 1100px) { .nv-layout { grid-template-columns: 1fr; } .nv-list { position: static; max-height: none; } }
+
+/* ---------- Zmluvy a fakturačná dávka (verzia 4) ---------- */
+.zm-riadok { display: grid; grid-template-columns: 1fr 200px 36px; gap: 8px; margin-bottom: 6px; }
+.zm-hlavicka { display: grid; grid-template-columns: repeat(5, auto); gap: 12px 28px; justify-content: start; margin-bottom: 10px; }
+.zm-akcie { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--modra-svetla); border-radius: 8px; margin: 8px 0 4px; }
+.okno h3 { font-size: 15px; margin: 18px 0 8px; }
+.zm-dodatky { margin: 0; padding-left: 20px; }
+.zm-dodatky li { margin-bottom: 8px; }
+.dv-doklad { border: 1px solid #e2e8f0; border-left: 4px solid var(--modra, #2563eb); border-radius: 8px; padding: 10px 12px; margin-top: 12px; }
+.dv-doklad.dobropis { border-left-color: var(--cervena, #dc2626); }
+.dv-hlava { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; flex-wrap: wrap; }
+.dv-doklad table { font-size: 13px; }
+.dv-preco { max-width: 380px; color: #475569; }

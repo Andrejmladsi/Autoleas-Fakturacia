@@ -23,7 +23,10 @@ function skontroluj(f, polozky, n) {
   const o = f.odberatel_udaje || {};
   if (f.stav === 'stornovana') chyby.push('Faktúra je stornovaná.');
   if (f.pohoda_export_id) chyby.push(`Faktúra už bola exportovaná (dávka ${f.pohoda_davka}).`);
-  if (!(Number(f.zaklad) > 0)) chyby.push('Základ dane musí byť väčší ako 0.');
+  if (f.typ === 'dobropis') {
+    if (!(Number(f.zaklad) < 0)) chyby.push('Dobropis musí mať záporný základ dane.');
+    upozornenia.push(`Dobropis: v POHODE ho spárujte s pôvodnou faktúrou${f.povodna_cislo ? ` (interné č. ${f.povodna_cislo})` : ''}.`);
+  } else if (!(Number(f.zaklad) > 0)) chyby.push('Základ dane musí byť väčší ako 0.');
   if (String(f.datum_vystavenia) < '2025-01-01') chyby.push('Faktúry vystavené pred 1. 1. 2025 sa neexportujú (iné sadzby DPH).');
   if (!(Number(f.dph_sadzba) in SADZBY)) chyby.push(`Sadzbu DPH ${f.dph_sadzba} % POHODA nepozná.`);
   if (!polozky.length) chyby.push('Faktúra nemá položky.');
@@ -36,6 +39,18 @@ function skontroluj(f, polozky, n) {
 
 // Krátky text položky (max. 90 znakov) a poznámka s VIN
 function textPolozky(f, p) {
+  // položka zo zmluvy: "[Dobropis – ]Nájom vozidla X, EČV Y, VIN Z, za ..."
+  const z = String(p.popis).match(/^(.*?)([Nn])ájom vozidla (.+?), EČV (\S+), VIN (\S+), (.+)$/);
+  if (z) {
+    // obdobie ide do textu, podrobnosti (dni × cena/30, opravený nárok, dodatok) do poznámky spolu s VIN
+    const i = z[6].search(/ \(|, dodatok/);
+    const obdobie = i >= 0 ? z[6].slice(0, i) : z[6];
+    const detail = i >= 0 ? z[6].slice(i).replace(/^ \((.*?)\)/, '$1').replace(/^, /, '') : '';
+    return {
+      text: skrat(`${z[1]}${z[2]}ájom ${z[3]}, ${z[4]}, ${obdobie}`, LIMITY.textPolozky),
+      poznamka: skrat(`VIN ${z[5]}${detail ? '; ' + detail : ''}`, LIMITY.poznamkaPolozky),
+    };
+  }
   const m = String(p.popis).match(/^Prenájom vozidla (.+?), VIN (\S+), EČV (\S+), obdobie (.+)$/);
   if (!m) return { text: skrat(p.popis, LIMITY.textPolozky), poznamka: '' };
   return {
@@ -61,11 +76,17 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
     const o = f.odberatel_udaje || {};
     const polozky = polozkyPodla[f.id] || [];
     const kvdph = o.ic_dph ? n.pohoda_kvdph_platca : n.pohoda_kvdph_neplatca;
-    const textHlavicky = skrat(polozky.length === 1 ? polozky[0].popis : `Prenájom vozidiel podľa faktúry ${f.cislo}`, LIMITY.textHlavicky);
+    const dobropis = f.typ === 'dobropis';
+    const obdobie = f.obdobie ? ` za ${sk(f.obdobie).slice(3)}`.replace('.', '/') : '';
+    const textHlavicky = skrat(
+      dobropis ? `Dobropis k faktúre (interné č. ${f.povodna_cislo || '—'}), zmluva ${f.zmluva_cislo}${obdobie}`
+        : f.zmluva_id ? `Nájom vozidiel podľa zmluvy ${f.zmluva_cislo}${obdobie}`
+        : polozky.length === 1 ? polozky[0].popis : `Prenájom vozidiel podľa faktúry ${f.cislo}`, LIMITY.textHlavicky);
     L.push(`  <dat:dataPackItem version="2.0" id="${esc(davka)}-${String(i + 1).padStart(3, '0')}">`);
     L.push('    <inv:invoice version="2.0">');
     L.push('      <inv:invoiceHeader>');
-    L.push('        <inv:invoiceType>issuedInvoice</inv:invoiceType>');
+    // Dobropis = issuedCreditNotice, položky so záporným množstvom (ako pri ručnom zadaní v POHODE).
+    L.push(`        <inv:invoiceType>${dobropis ? 'issuedCreditNotice' : 'issuedInvoice'}</inv:invoiceType>`);
     // Číslo faktúry ani číselný rad sa neposielajú: číslo a variabilný symbol pridelí POHODA
     // z predvoleného číselného radu účtovnej jednotky. Interné číslo z aplikácie je v internej poznámke.
     L.push(`        <inv:date>${f.datum_vystavenia}</inv:date>`);
@@ -94,7 +115,8 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
     L.push('        </inv:partnerIdentity>');
     L.push('        <inv:paymentType><typ:paymentType>draft</typ:paymentType></inv:paymentType>');
     if (n.pohoda_konst_symbol) L.push(`        <inv:symConst>${esc(n.pohoda_konst_symbol)}</inv:symConst>`);
-    L.push(`        <inv:intNote>${esc(`Autoleas Fakturácia, interné číslo ${f.cislo}, dávka ${davka}, prenájom #${f.prenajom_id}, vystavil ${f.vystavil || '—'}`)}</inv:intNote>`);
+    const zdroj = f.zmluva_id ? `zmluva ${f.zmluva_cislo}${dobropis ? `, k faktúre ${f.povodna_cislo || '—'}` : ''}` : `prenájom #${f.prenajom_id}`;
+    L.push(`        <inv:intNote>${esc(`Autoleas Fakturácia, interné číslo ${f.cislo}, dávka ${davka}, ${zdroj}, vystavil ${f.vystavil || '—'}`)}</inv:intNote>`);
     L.push('      </inv:invoiceHeader>');
     L.push('      <inv:invoiceDetail>');
     for (const p of polozky) {
