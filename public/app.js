@@ -175,7 +175,7 @@ stranky.prehlad = async () => {
       <div class="karta"><div style="display:flex;align-items:center;gap:12px;margin-bottom:14px"><h2 style="margin:0">Čaká na export do POHODY</h2><span class="spacer"></span>
           ${naExport.length ? '<a class="tlacidlo hlavne" href="#pohoda">Export do POHODY →</a>' : ''}</div>
         ${zoznam(naExport.slice(0, 6), 'Všetky vystavené doklady sú už v POHODE.', '<th>Interné č.</th><th>Odberateľ</th><th>Vystavená</th><th class="cislo">Spolu</th>',
-          (f) => `<tr><td><a href="/faktura.html?id=${f.id}" target="_blank">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ` ${stitok(['Dobropis', 's-cerveny'])}` : ''}</td><td>${esc(f.odberatel)}</td>
+          (f) => `<tr><td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ` ${stitok(['Dobropis', 's-cerveny'])}` : ''}</td><td>${esc(f.odberatel)}</td>
             <td>${datum(f.datum_vystavenia)}</td><td class="cislo">${eur(f.spolu)}</td></tr>`)}
         ${naExport.length > 6 ? `<div class="tlmene" style="margin-top:8px">a ďalších ${naExport.length - 6}</div>` : ''}
       </div>
@@ -222,7 +222,7 @@ stranky.prenajmy = async () => {
         <td class="nowrap">${datum(r.datum_od)}<div class="tlmene">do ${datum(r.datum_do)} · ${dniText(r.dni)}</div></td>
         <td class="cislo"><b>${eur(r.suma_bez_dph)}</b><div class="tlmene">${eur(r.denna_sadzba)}/deň</div></td>
         <td>${stitok(STAV_PRENAJMU[r.stav])}</td>
-        <td>${r.faktura_id ? `<a href="/faktura.html?id=${r.faktura_id}" target="_blank">${esc(r.faktura_cislo)}</a>` : r.stav === 'ukonceny' ? lehotaFakturacie(r) : ''}</td>
+        <td>${r.faktura_id ? `<a href="#nahlad" data-otvor-fakturu="${r.faktura_id}" title="Zobraziť náhľad">${esc(r.faktura_cislo)}</a>` : r.stav === 'ukonceny' ? lehotaFakturacie(r) : ''}</td>
         <td class="akcie">${akciePrenajmu(r)}</td></tr>`).join('') : '<tr><td colspan="7" class="prazdne">Žiadne prenájmy.</td></tr>'}</tbody>
     </table></div>`;
 
@@ -394,7 +394,7 @@ stranky.faktury = async () => {
     <div class="karta tabulka-obal"><table>
       <thead><tr><th>Interné č.</th><th>Odberateľ</th><th>Zdroj / auto</th><th>Vystavená</th><th class="cislo">Spolu s DPH</th><th>Stav</th><th></th></tr></thead>
       <tbody>${riadky.length ? riadky.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
-        <td><a href="/faktura.html?id=${f.id}" target="_blank"><b>${esc(f.cislo)}</b></a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}</div>` : ''}${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
+        <td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad"><b>${esc(f.cislo)}</b></a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}</div>` : ''}${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
         <td>${esc(f.odberatel)}</td><td>${f.zmluva_cislo ? `<span class="nowrap">${esc(f.zmluva_cislo)}</span><div class="tlmene">Zmluva${f.obdobie ? ' · ' + f.obdobie.slice(5, 7) + '/' + f.obdobie.slice(0, 4) : ''}</div><div class="tlmene orez" title="${esc(f.ecv || '')}">${esc(f.ecv || '')}</div>` : `Prenájom<div class="tlmene nowrap">${esc(f.ecv || '')}</div>`}</td>
         <td class="nowrap">${datum(f.datum_vystavenia)}<div class="tlmene orez" title="Vystavil: ${esc(f.vystavil || '')}">${esc(f.vystavil || '')}</div></td>
         <td class="cislo"><b>${eur(f.spolu)}</b><div class="tlmene">základ ${eur(f.zaklad)}</div></td>
@@ -605,6 +605,14 @@ stranky.efaktura = async () => {
 
 // ---------- Náhľad faktúr ----------
 let nahladId = null, nahladFilter = 'naexport';
+// Číslo faktúry kdekoľvek v aplikácii otvorí jej náhľad (tlačí sa až z POHODY)
+document.addEventListener('click', (e) => {
+  const odkaz = e.target.closest('[data-otvor-fakturu]');
+  if (!odkaz) return;
+  nahladId = odkaz.dataset.otvorFakturu; nahladFilter = 'vsetky';
+  document.querySelectorAll('.prekrytie').forEach((p) => p.remove());
+  if (location.hash === '#nahlad') { e.preventDefault(); zobraz(); }
+});
 stranky.nahlad = async () => {
   const vsetky = await api('/faktury');
   const filtre = {
@@ -626,7 +634,6 @@ stranky.nahlad = async () => {
         <span class="tlmene">${i + 1} / ${zoznam.length}</span>
         <button id="nv-dalsia" ${i >= zoznam.length - 1 ? 'disabled' : ''}>Ďalšia →</button>
         <span class="spacer"></span>
-        <a class="tlacidlo" href="/faktura.html?id=${nahladId}" target="_blank">Tlačiť / PDF</a>
       </div>
       <div class="inv-paper" id="nv-harok"><div class="nacitavam">Načítavam…</div></div></div>
     </div>` : '<div class="karta prazdne">Žiadne faktúry na zobrazenie.</div>'}`;
@@ -656,6 +663,13 @@ stranky.pohoda = async () => {
   if (!vybraneNaExport) vybraneNaExport = new Set(ok.map((f) => String(f.id)));
   const vybrane = d.faktury.filter((f) => vybraneNaExport.has(String(f.id)) && !f.kontrola.chyby.length);
   const suma = vybrane.reduce((s, f) => s + Number(f.spolu), 0);
+  const dobropisy = vybrane.filter((f) => f.typ === 'dobropis');
+  const pripomienkaDobropisy = (zoznamText) => `<b>Pripomienka k dobropisom:</b> ${zoznamText}
+    Po importe ich v POHODE treba vyriešiť ručne pri každom dobropise:
+    <ul style="margin:6px 0 0;padding-left:20px">
+      <li>ak klient <b>pôvodnú faktúru ešte nezaplatil</b>, dobropis s ňou v POHODE <b>započítajte</b> (klient zaplatí iba rozdiel),</li>
+      <li>ak klient <b>pôvodnú faktúru už zaplatil</b>, dobropis nechajte <b>na úhradu</b> (peniaze mu vrátite).</li>
+    </ul>`;
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Export do POHODY</h1><div class="podnadpis">Vybrané faktúry sa uložia do jedného XML súboru, ktorý sa do POHODY naimportuje jedným krokom.</div></div></div>
     ${d.stornoPoExporte.length ? `<div class="chyba-box">Tieto faktúry boli stornované až po exporte do POHODY. V POHODE ich treba stornovať ručne: ${d.stornoPoExporte.map((f) => esc(f.cislo) + ' (' + esc(f.odberatel) + ')').join(', ')}.</div>` : ''}
@@ -667,12 +681,13 @@ stranky.pohoda = async () => {
           <thead><tr><th></th><th>Interné č.</th><th>Odberateľ</th><th>Vystavená</th><th class="cislo">Spolu</th></tr></thead>
           <tbody>${d.faktury.map((f) => `<tr>
             <td><input type="checkbox" data-id="${f.id}" ${vybraneNaExport.has(String(f.id)) && !f.kontrola.chyby.length ? 'checked' : ''} ${f.kontrola.chyby.length ? 'disabled' : ''} style="width:auto"></td>
-            <td><a href="#nahlad" data-nahlad="${f.id}">${esc(f.cislo)}</a></td>
+            <td><a href="#nahlad" data-nahlad="${f.id}">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}</div>` : ''}</td>
             <td>${esc(f.odberatel)}${f.kontrola.chyby.map((c) => `<div class="pohoda-chyby">✖ ${esc(c)}</div>`).join('')}${f.kontrola.upozornenia.map((c) => `<div class="pohoda-upoz">⚠ ${esc(c)}</div>`).join('')}</td>
             <td>${datum(f.datum_vystavenia)}</td><td class="cislo">${eur(f.spolu)}</td></tr>`).join('')}</tbody></table></div>`
           : '<div class="prazdne">Všetky vystavené faktúry sú už exportované.</div>'}
+        ${dobropisy.length ? `<div class="upozornenie-box" style="margin-top:12px">${pripomienkaDobropisy(`v exporte ${dobropisy.length === 1 ? 'je 1 dobropis' : `sú ${dobropisy.length} dobropisy`} (${dobropisy.map((f) => `${esc(f.cislo)}${f.povodna_cislo ? ` k faktúre ${esc(f.povodna_cislo)}` : ''}`).join(', ')}).`)}</div>` : ''}
         <div class="suhrn" style="margin-top:12px; display:flex; align-items:center; gap:12px; flex-wrap:wrap">
-          <div>Vybrané: <b>${vybrane.length}</b> faktúr, spolu <b>${eur(suma)}</b></div><span class="spacer"></span>
+          <div>Vybrané: <b>${vybrane.length}</b> dokladov${dobropisy.length ? `, z toho ${dobropisy.length} ${dobropisy.length === 1 ? 'dobropis' : 'dobropisy'}` : ''}, spolu <b>${eur(suma)}</b></div><span class="spacer"></span>
           <button class="hlavne" id="export" ${vybrane.length ? '' : 'disabled'}>⇩ Stiahnuť XML pre POHODU</button>
         </div>
         <p class="tlmene">Každá faktúra sa dá exportovať iba raz. Ak treba súbor stiahnuť znova, použite históriu exportov vpravo, súbor bude rovnaký.</p>
@@ -684,6 +699,7 @@ stranky.pohoda = async () => {
             <li>V POHODE otvorte účtovnú jednotku Autoleas a zvoľte <b>Súbor › Dátová komunikácia › XML import…</b></li>
             <li>Vyberte stiahnutý súbor a potvrďte. Faktúry sa objavia vo <b>Vydaných faktúrach</b>.</li>
             <li>Číslo faktúry a variabilný symbol pridelí POHODA z predvoleného číselného radu, predkontáciu podľa svojich nastavení.</li>
+            <li><b>Dobropisy</b> v POHODE spárujte s pôvodnou faktúrou: ak ešte nebola zaplatená, započítajte ich; ak už bola zaplatená, nechajte dobropis na úhradu.</li>
           </ol>
           <p class="tlmene">Pred prvým ostrým importom odporúčame skúsiť import na kópii účtovnej jednotky. Súbor sa dá overiť aj proti schémam POHODY: pretiahnite ho na <code>validovat-xml.bat</code>.</p>
         </div>
@@ -703,12 +719,12 @@ stranky.pohoda = async () => {
   const z = $('#ziadne'); if (z) z.onclick = () => { vybraneNaExport = new Set(); stranky.pohoda(); };
   $('#export').onclick = async () => {
     if (!localStorage.getItem('pouzivatel')) return hlasenie('Najprv vyberte vľavo dole, kto pracuje.', 'chyba');
-    const ok2 = await potvrd('Stiahnuť XML pre POHODU', `Do súboru sa uloží <b>${vybrane.length}</b> faktúr v sume <b>${eur(suma)}</b>. Faktúry sa označia ako exportované a druhýkrát sa už exportovať nedajú.`, 'Stiahnuť XML');
+    const ok2 = await potvrd('Stiahnuť XML pre POHODU', `Do súboru sa uloží <b>${vybrane.length}</b> dokladov v sume <b>${eur(suma)}</b>. Označia sa ako exportované a druhýkrát sa už exportovať nedajú.${dobropisy.length ? `<div class="upozornenie-box" style="margin:12px 0 0">${pripomienkaDobropisy(`${dobropisy.length === 1 ? 'je tu 1 dobropis' : `sú tu ${dobropisy.length} dobropisy`}.`)}</div>` : ''}`, 'Stiahnuť XML');
     if (!ok2) return;
     try {
       const r = await api('/pohoda/export', { method: 'POST', body: { faktury: vybrane.map((f) => f.id) } });
       stiahniSubor(r.nazov_suboru, r.xml);
-      hlasenie(`Stiahnutý súbor ${r.nazov_suboru} (${r.pocet} faktúr). Teraz ho naimportujte do POHODY.`, 'ok');
+      hlasenie(`Stiahnutý súbor ${r.nazov_suboru} (${r.pocet} dokladov). Teraz ho naimportujte do POHODY.${dobropisy.length ? ' Nezabudnite v POHODE vyriešiť dobropisy (započítať alebo nechať na úhradu).' : ''}`, 'ok');
       vybraneNaExport = null;
       zobraz();
     } catch (e) { hlasenie(e.message, 'chyba'); }

@@ -320,7 +320,7 @@ async function detailZmluvy(id) {
     ${d.faktury.length ? `<div class="tabulka-obal"><table>
       <thead><tr><th>Interné č.</th><th>Druh</th><th>Obdobie</th><th>Vystavená</th><th class="cislo">Spolu</th><th>Stav</th></tr></thead>
       <tbody>${d.faktury.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
-        <td><a href="/faktura.html?id=${f.id}" target="_blank"><b>${esc(f.cislo)}</b></a></td>
+        <td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad"><b>${esc(f.cislo)}</b></a></td>
         <td>${f.typ === 'dobropis' ? stitok(['Dobropis', 's-cerveny']) + (f.povodna_cislo ? `<div class="tlmene">k ${esc(f.povodna_cislo)}</div>` : '') : 'Faktúra'}</td>
         <td>${mesiacKratko(f.obdobie)}</td><td>${datum(f.datum_vystavenia)}</td><td class="cislo">${eur(f.spolu)}</td><td>${stavFaktury(f)}</td></tr>`).join('')}</tbody>
     </table></div>` : '<div class="prazdne">Zatiaľ žiadne faktúry.</div>'}`;
