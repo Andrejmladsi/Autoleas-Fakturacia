@@ -23,14 +23,17 @@ function konfiguraciaPripojenia() {
   const url = (process.env.SUPABASE_DB_URL || '').trim();
   const heslo = process.env.SUPABASE_DB_PASSWORD || '';
   if (!url) return null;
+  // Supabase dáva do adresy zástupný text, napr. [YOUR-PASSWORD] alebo [YOUR-DATABASE-PASSWORD]
+  const zastupny = /\[[^\]@\/]*\]/;
+  const maZastupny = zastupny.test(url);
   let u;
   try {
-    u = new URL(url.replace('[YOUR-PASSWORD]', 'heslo'));
+    u = new URL(url.replace(zastupny, 'heslo'));
   } catch {
     throw new Error('SUPABASE_DB_URL v súbore .env nemá správny tvar. Skopírujte ho znova zo Supabase (Connect › Session pooler).');
   }
   const lokalne = ['localhost', '127.0.0.1', '::1'].includes(u.hostname) || u.hostname.startsWith('/');
-  const hesloZUrl = url.includes('[YOUR-PASSWORD]') ? '' : decodeURIComponent(u.password || '');
+  const hesloZUrl = maZastupny ? '' : decodeURIComponent(u.password || '');
   if (!heslo && !hesloZUrl) throw new Error('V súbore .env chýba SUPABASE_DB_PASSWORD (heslo k databáze).');
   return {
     host: u.hostname,
@@ -123,4 +126,4 @@ async function aktualizujDatabazu({ log = console.log } = {}) {
   }
 }
 
-module.exports = { aktualizujDatabazu };
+module.exports = { aktualizujDatabazu, konfiguraciaPripojenia };

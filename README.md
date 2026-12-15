@@ -102,7 +102,7 @@ Pre pokročilých: v priečinku aplikácie stačí v termináli spustiť `npm st
 Raz si nastavte prístup k databáze, aby sa zmeny v databáze robili samé:
 
 1. V Supabase otvorte projekt a hore kliknite na **Connect**.
-2. Vyberte záložku/riadok **Session pooler** a skopírujte adresu (začína `postgresql://postgres.`). Text `[YOUR-PASSWORD]` v nej nechajte tak.
+2. Vyberte záložku/riadok **Session pooler** a skopírujte adresu (začína `postgresql://postgres.`). Text v hranatých zátvorkách (napr. `[YOUR-PASSWORD]` alebo `[YOUR-DATABASE-PASSWORD]`) v nej nechajte tak.
 3. Heslo k databáze ste zadali pri zakladaní projektu. Ak ho nepoznáte: **Project Settings › Database › Reset database password**.
 4. Otvorte `.env` v Poznámkovom bloku a doplňte:
    ```
