@@ -192,6 +192,8 @@ create table if not exists public.auta (
   denna_sadzba  numeric(10,2) not null check (denna_sadzba >= 0),
   stav          text not null default 'aktivne' check (stav in ('aktivne','servis','vyradene'))
 );
+-- Denná sadzba je potrebná iba pre krátkodobý prenájom (auto len na zmluvu ju mať nemusí).
+alter table public.auta alter column denna_sadzba drop not null;
 -- Jedno EČV môže byť v danej chvíli iba na jednom aute v prevádzke.
 create unique index if not exists auta_ecv_aktualne on public.auta(ecv) where ecv is not null and stav <> 'vyradene';
 
@@ -199,7 +201,16 @@ create or replace function public.priprav_auto() returns trigger
 language plpgsql set search_path = public as $$
 begin
   new.vin := upper(replace(new.vin, ' ', ''));
-  if new.ecv is not null then new.ecv := nullif(upper(replace(new.ecv, ' ', '')), ''); end if;
+  -- EČV v tvare AA 111AA (7 znakov, za okresom medzera)
+  if new.ecv is not null then
+    new.ecv := nullif(upper(regexp_replace(new.ecv, '[\s-]', '', 'g')), '');
+    if new.ecv ~ '^[A-Z]{2}[0-9]{3}[A-Z]{2}$' then new.ecv := substr(new.ecv, 1, 2) || ' ' || substr(new.ecv, 3); end if;
+  end if;
+  if new.stav <> 'vyradene'
+     and (tg_op = 'INSERT' or new.ecv is distinct from old.ecv or new.stav is distinct from old.stav)
+     and (new.ecv is null or new.ecv !~ '^[A-Z]{2} [0-9]{3}[A-Z]{2}$') then
+    raise exception 'EČV je povinné a musí mať tvar AA 111AA (napr. BL 123AB).';
+  end if;
   if tg_op = 'UPDATE' and new.vin is distinct from old.vin
      and (exists (select 1 from public.prenajmy where auto_id = old.id)
           or exists (select 1 from public.zmluvy_vozidla where auto_id = old.id)) then
@@ -210,6 +221,10 @@ end $$;
 drop trigger if exists trg_priprav_auto on public.auta;
 create trigger trg_priprav_auto before insert or update on public.auta
   for each row execute function public.priprav_auto();
+-- Staršie záznamy (BL123AB) prepíšeme na jednotný tvar BL 123AB, bez zápisu do histórie.
+select set_config('app.bez_historie', '1', true);
+update public.auta set ecv = substr(ecv, 1, 2) || ' ' || substr(ecv, 3) where ecv ~ '^[A-Z]{2}[0-9]{3}[A-Z]{2}$';
+select set_config('app.bez_historie', '', true);
 
 -- ---------- Prenájmy --------------------------------------------------
 -- Počet fakturovaných dní = vrátenie − prevzatie (v deň vrátenia môže auto
@@ -1008,7 +1023,9 @@ begin
   for v_doc in
     select x.zmluva_id, x.zmluva_cislo, x.odberatel_id, (x.rozdiel < 0) as dobropis,
            max(x.datum_dodania) as dodanie, max(x.mesiac) as obdobie,
-           sum(x.rozdiel) as zaklad, sum(round(x.rozdiel * v_sadzba / 100, 2)) as dph
+           sum(x.rozdiel) as zaklad,
+           -- DPH zo súčtu základov v sadzbe (ako POHODA „Zaokrúhliť súčet DPH v každej sadzbe“ a EN 16931)
+           round(sum(x.rozdiel) * v_sadzba / 100, 2) as dph
       from _navrh x
      group by x.zmluva_id, x.zmluva_cislo, x.odberatel_id, (x.rozdiel < 0)
      order by x.zmluva_cislo, (x.rozdiel < 0)

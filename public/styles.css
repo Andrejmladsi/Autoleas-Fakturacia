@@ -159,7 +159,14 @@ code { background: #f3f4f6; padding: 1px 6px; border-radius: 5px; font-size: 13p
 @media (max-width: 1100px) { .nv-layout { grid-template-columns: 1fr; } .nv-list { position: static; max-height: none; } }
 
 /* ---------- Zmluvy a fakturačná dávka (verzia 4) ---------- */
-.zm-riadok { display: grid; grid-template-columns: 1fr 200px 36px; gap: 8px; margin-bottom: 6px; }
+.zm-riadok { display: grid; grid-template-columns: 1fr 260px 36px; gap: 8px; margin-bottom: 6px; align-items: start; }
+.zm-cena .zm-prepocet { font-size: 12px; margin-top: 2px; min-height: 14px; }
+.zm-koniec { display: flex; gap: 8px; }
+.zm-koniec input:disabled { opacity: .45; }
+.zm-koniec button { white-space: nowrap; }
+.zm-ceny-prepinac { display: flex; gap: 16px; align-items: center; margin: 2px 0 8px; font-size: 13px; }
+.zm-ceny-prepinac label { display: inline-flex; gap: 4px; align-items: center; margin: 0; font-weight: 500; cursor: pointer; }
+.zm-ceny-prepinac input { width: auto; }
 .zm-hlavicka { display: grid; grid-template-columns: repeat(5, auto); gap: 12px 28px; justify-content: start; margin-bottom: 10px; }
 .zm-akcie { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--modra-svetla); border-radius: 8px; margin: 8px 0 4px; }
 .okno h3 { font-size: 15px; margin: 18px 0 8px; }

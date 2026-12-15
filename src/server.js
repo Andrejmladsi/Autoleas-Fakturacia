@@ -70,7 +70,8 @@ function pripravOdberatela(b) {
 function pripravAuto(b) {
   const a = vyber(b, POLIA_AUTO);
   if (a.vin) a.vin = a.vin.toUpperCase().replace(/\s+/g, '');
-  if (a.ecv) a.ecv = a.ecv.toUpperCase().replace(/\s+/g, '');
+  if (typeof a.ecv === 'string') a.ecv = a.ecv.trim().toUpperCase() || null; // tvar AA 111AA zjednotí databáza
+  if (a.denna_sadzba === '') a.denna_sadzba = null;
   if (a.rok === '') a.rok = null;
   return a;
 }
@@ -262,7 +263,13 @@ trasa('POST', '/api/zmluvy/:id/dodatok', async (p, b) => {
 });
 
 // Fakturačná dávka: návrh (čo sa vystaví) a vystavenie
-const r2 = (n) => Math.round(Number(n) * 100) / 100;
+// Zaokrúhlenie na centy ako v databáze (polovica od nuly, aj pre záporné sumy dobropisov)
+const r2 = (n) => { const x = Number(n); return Math.sign(x) * Math.round(Math.abs(x) * 100 + 1e-9) / 100; };
+// DPH zo súčtu základov v jednej sadzbe, počítané v celých centoch (bez chýb desatinných čísel)
+const dphZo = (zaklad, sadzba) => {
+  const c = Math.round(Math.abs(Number(zaklad)) * 100) * Number(sadzba); // centy × sadzba
+  return Math.sign(Number(zaklad)) * Math.round(c / 100 + 1e-9) / 100;
+};
 async function navrhDavky(mesiac) {
   const [polozky, n] = await Promise.all([
     db.funkcia('polozky_navrhu', { p_mesiac: mesiac }),
@@ -285,7 +292,7 @@ async function navrhDavky(mesiac) {
       });
     }
     const doc = doklady.get(kluc);
-    const zaklad = r2(x.rozdiel), dph = r2(zaklad * sadzba / 100);
+    const zaklad = r2(x.rozdiel), dph = dphZo(zaklad, sadzba);
     const pol = { ...x, zaklad, dph, spolu: r2(zaklad + dph) };
     (x.po_lehote ? doc.blokovane : doc.polozky).push(pol);
   }
@@ -296,7 +303,8 @@ async function navrhDavky(mesiac) {
     const faktura = {
       cislo: null, typ: doc.typ, zmluva_cislo: doc.zmluva_cislo, datum_vystavenia: d,
       datum_dodania: dodania.length ? dodania[dodania.length - 1] : null, datum_splatnosti: splatnost,
-      zaklad: sucet('zaklad'), dph_sadzba: sadzba, dph: sucet('dph'), spolu: sucet('spolu'), stav: 'navrh',
+      zaklad: sucet('zaklad'), dph_sadzba: sadzba, dph: dphZo(sucet('zaklad'), sadzba),
+      spolu: r2(sucet('zaklad') + dphZo(sucet('zaklad'), sadzba)), stav: 'navrh',
       efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
     };
     return { ...doc, faktura, nahlad: { navrh: true, faktura, polozky: doc.polozky, odberatel: o, dodavatel,
@@ -354,6 +362,7 @@ trasa('POST', '/api/prenajmy', async (_, b) => {
     const auto = await db.jeden('auta', `id=eq.${cislo(p.auto_id)}`);
     if (!auto) throw new ChybaDb('Vybrané auto neexistuje.');
     p.denna_sadzba = auto.denna_sadzba;
+    if (p.denna_sadzba === null) throw new ChybaDb('Toto auto nemá dennú sadzbu. Zadajte ju do prenájmu (alebo ju doplňte v karte auta).');
   }
   p.stav = p.datum_od <= dnes() ? 'aktivny' : 'rezervacia';
   return db.vloz('prenajmy', p);
@@ -433,7 +442,7 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
   const dni = r.dni;
   const zaklad = Math.round(dni * Number(r.denna_sadzba) * 100) / 100;
   const sadzba = Number(n.dph_sadzba);
-  const dph = Math.round(zaklad * sadzba) / 100;
+  const dph = dphZo(zaklad, sadzba);
   const upozornenia = [];
   if (r.faktura_id) upozornenia.push(`K prenájmu už existuje faktúra ${r.faktura_cislo}.`);
   if (r.datum_do > d) upozornenia.push('Prenájom ešte neskončil – faktúru zatiaľ nie je možné vystaviť.');

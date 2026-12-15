@@ -134,6 +134,13 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
       L.push('        </inv:invoiceItem>');
     }
     L.push('      </inv:invoiceDetail>');
+    // Zaokrúhlenie nastavíme výslovne, aby nezáviselo od Globálneho nastavenia POHODY:
+    // doklad sa nezaokrúhľuje, DPH = súčet základov v sadzbe × sadzba, zaokrúhlené na centy
+    // (rovnako počíta aplikácia aj e-faktúra podľa EN 16931).
+    L.push('      <inv:invoiceSummary>');
+    L.push('        <inv:roundingDocument>none</inv:roundingDocument>');
+    L.push('        <inv:roundingVAT>noneEveryRate</inv:roundingVAT>');
+    L.push('      </inv:invoiceSummary>');
     L.push('    </inv:invoice>');
     L.push('  </dat:dataPackItem>');
   });

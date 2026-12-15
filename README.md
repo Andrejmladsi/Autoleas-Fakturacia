@@ -167,6 +167,9 @@ Dôležité:
 |---|---|
 | Prekrývanie prenájmov | To isté auto nemôže mať dva prenájmy v rovnakom čase. V deň vrátenia ho môže prevziať ďalší zákazník. *(predpoklad)* |
 | Identifikácia auta | Kľúčom je **VIN** (17 znakov). EČV sa dá zmeniť, zmena sa zapíše do histórie a na faktúre ostane EČV z času prenájmu. Jedno EČV môže byť naraz iba na jednom aute v prevádzke. |
+| EČV | Povinné (okrem vyradených áut), vždy v tvare **AA 111AA**. Aplikácia ho sama upraví (napr. `ba123cd` → `BA 123CD`). |
+| Výpočet DPH | DPH sa počíta zo **súčtu základov** v sadzbe a zaokrúhľuje matematicky na centy, doklad sa nezaokrúhľuje. XML pre POHODU to posiela výslovne (`roundingVAT = noneEveryRate`, `roundingDocument = none`), takže výsledok nezávisí od Globálneho nastavenia POHODY. Rovnako počíta aj e-faktúra (EN 16931). |
+| Cena s DPH | Pri zmluve a dodatku sa dá zadať cena s DPH. Uloží sa základ v celých centoch, z ktorého po pripočítaní DPH vyjde presne zadaná suma (ak taký existuje, inak aplikácia ukáže rozdiel 1 cent). |
 | Autá mimo prevádzky | Auto v servise alebo vyradené sa nedá prenajať. |
 | Počet dní | dátum vrátenia − dátum prevzatia (napr. 10. → 13. = 3 dni). *(predpoklad)* |
 | Dátum vystavenia | Vždy **dnešný deň**, nedá sa zmeniť (e-faktúra sa odosiela v deň vystavenia). |

@@ -87,44 +87,77 @@ stranky.zmluvy = async () => {
 };
 
 // ---------- Nová zmluva ----------
+// Pole na cenu: zadáva sa bez DPH alebo s DPH, druhá suma sa dopočíta.
+// Do databázy ide vždy základ bez DPH (z neho počíta DPH aj POHODA).
+function cenaZRiadku(input, sDph, sadzba) {
+  const v = input.value.trim().replace(',', '.');
+  if (v === '' || !(Number(v) >= 0)) return null;
+  if (!sDph) { const z = centy(v) / 100; return { zaklad: z, sDph: Math.round(centy(z) + centy(dphZoZakladu(z, sadzba))) / 100, presne: true }; }
+  const r = zakladZoSumySDph(v, sadzba);
+  return { zaklad: r.zaklad, sDph: Math.round(centy(r.zaklad) + centy(dphZoZakladu(r.zaklad, sadzba))) / 100, zadane: centy(v) / 100, presne: r.presne };
+}
+
 async function novaZmluva() {
   if (!pracuje()) return;
-  let odberatelia;
-  try { odberatelia = await api('/odberatelia'); } catch (e) { return hlasenie(e.message, 'chyba'); }
+  let odberatelia, nastavenia;
+  try { [odberatelia, nastavenia] = await Promise.all([api('/odberatelia'), api('/nastavenia')]); } catch (e) { return hlasenie(e.message, 'chyba'); }
+  const sadzba = Number(nastavenia.dph_sadzba || 23);
+  const odbMoznosti = (zvoleny = '') => `<option value="">— vyberte odberateľa —</option>
+    <option value="__osoba">➕ Nový odberateľ – fyzická osoba (vyplním ručne)</option>
+    <option value="__firma">➕ Nový odberateľ – firma / živnostník (podľa IČO)</option>
+    <optgroup label="Existujúci odberatelia">${odberatelia.map((o) => `<option value="${o.id}" ${String(o.id) === String(zvoleny) ? 'selected' : ''}>${esc(o.nazov)}${o.ico ? ` · IČO ${esc(o.ico)}` : ''}</option>`).join('')}</optgroup>`;
   const telo = `
     <div class="riadok">
-      <div class="pole"><label>Odberateľ *</label><select name="odberatel_id"><option value="">— vyberte —</option>
-        ${odberatelia.map((o) => `<option value="${o.id}">${esc(o.nazov)}</option>`).join('')}</select></div>
+      <div class="pole"><label>Odberateľ *</label><select name="odberatel_id">${odbMoznosti()}</select></div>
       <div class="pole"><label>Číslo zmluvy</label><input name="cislo" placeholder="pridelí sa automaticky (ZML-rok-poradie)"></div>
     </div>
     <div class="riadok3">
       <div class="pole"><label>Začiatok zmluvy *</label><input type="date" name="datum_od" value="${dnes()}"></div>
-      <div class="pole"><label>Koniec zmluvy <span class="tlmene">(prázdne = neurčito)</span></label><input type="date" name="datum_do"></div>
+      <div class="pole"><label>Koniec zmluvy *</label>
+        <div class="zm-koniec"><input type="date" name="datum_do"><button type="button" class="male" id="zm-neurcito" aria-pressed="false">Na neurčito</button></div>
+        <div class="tlmene" id="zm-koniec-info">Zadajte dátum konca alebo kliknite na „Na neurčito“.</div></div>
       <div class="pole"><label>Fakturácia *</label><select name="fakturacia">
         <option value="vopred">Vopred – začiatkom mesiaca za aktuálny mesiac</option>
         <option value="pozadu">Pozadu – za uplynulý mesiac</option></select></div>
     </div>
     <div class="pole"><label>Autá na zmluve * <span class="tlmene" id="zm-volne"></span></label>
+      <div class="zm-ceny-prepinac">Mesačné ceny zadávam:
+        <label><input type="radio" name="zm-cena-typ" value="bez" checked> bez DPH</label>
+        <label><input type="radio" name="zm-cena-typ" value="s"> s DPH (${sadzba} %)</label></div>
       <div id="zm-auta"></div>
-      <button type="button" class="male" id="zm-pridat" style="margin-top:6px">+ Pridať ďalšie auto</button></div>
+      <button type="button" class="male" id="zm-pridat" style="margin-top:6px">+ Ďalšie auto na zmluvu</button></div>
     <div class="pole"><label>Poznámka</label><input name="poznamka"></div>
     <div class="riadok">
       <div class="pole"><label>Zmluva v PDF <span class="tlmene">(dá sa priložiť aj neskôr)</span></label><input type="file" id="zm-pdf" accept="application/pdf,.pdf"></div>
       <div class="pole"><label>&nbsp;</label><label class="zaskrtnutie"><input type="checkbox" id="zm-podpisana"> Zmluva je kompletne podpísaná (oboma stranami)</label></div>
     </div>
     <div class="suhrn" id="zm-suhrn"></div>
-    <p class="tlmene">Celý kalendárny mesiac sa fakturuje mesačnou cenou. Neúplný mesiac (začiatok, koniec, výmena auta) sa počíta pomerne: počet dní × mesačná cena / 30.</p>`;
+    <p class="tlmene">Celý kalendárny mesiac sa fakturuje mesačnou cenou. Neúplný mesiac (začiatok, koniec, výmena auta) sa počíta pomerne: počet dní × mesačná cena / 30.
+      DPH sa na faktúre počíta zo súčtu základov a zaokrúhľuje na centy rovnako ako v POHODE.</p>`;
+  let neurcito = false;
+  const sDph = () => $('[name=zm-cena-typ]:checked', el).value === 's';
   const promise = okno({
     nadpis: 'Nová zmluva', telo,
     tlacidla: [{ text: 'Zrušiť' }, {
       text: 'Uložiť zmluvu', trieda: 'hlavne',
       akcia: async (ctx) => {
         const d = formData(ctx.el);
-        const vozidla = [...ctx.el.querySelectorAll('.zm-riadok')].map((r) => ({
-          auto_id: $('select', r).value, mesacna_cena: $('input', r).value,
-        })).filter((v) => v.auto_id || v.mesacna_cena);
-        if (!d.odberatel_id) throw new Error('Vyberte odberateľa.');
+        delete d['zm-cena-typ'];
+        if (!d.odberatel_id || d.odberatel_id.startsWith('__')) throw new Error('Vyberte odberateľa (alebo založte nového).');
+        if (!neurcito && !d.datum_do) throw new Error('Zadajte dátum konca zmluvy, alebo kliknite na „Na neurčito“.');
+        if (neurcito) d.datum_do = '';
+        if (d.datum_do && d.datum_do < d.datum_od) throw new Error('Koniec zmluvy nemôže byť pred jej začiatkom.');
+        const riadky = [...ctx.el.querySelectorAll('.zm-riadok')];
+        const vozidla = [];
+        for (const r of riadky) {
+          const auto = $('select', r).value, cena = cenaZRiadku($('input', r), sDph(), sadzba);
+          if (!auto && !cena) continue;
+          if (!auto) throw new Error('V niektorom riadku chýba auto (vyberte ho alebo pridajte nové).');
+          if (!cena) throw new Error('Pri každom aute zadajte mesačnú cenu.');
+          vozidla.push({ auto_id: auto, mesacna_cena: cena.zaklad });
+        }
         if (!vozidla.length) throw new Error('Pridajte na zmluvu aspoň jedno auto.');
+        if (new Set(vozidla.map((v) => v.auto_id)).size !== vozidla.length) throw new Error('To isté auto je na zmluve dvakrát.');
         const pdf = $('#zm-pdf', ctx.el).files[0];
         const podpisana = $('#zm-podpisana', ctx.el).checked;
         if (podpisana && !pdf) throw new Error('Ak je zmluva podpísaná, priložte jej PDF.');
@@ -144,29 +177,84 @@ async function novaZmluva() {
   const el = posledneOkno();
   el.querySelector('.okno').classList.add('siroke');
   const od = $('[name=datum_od]', el), doo = $('[name=datum_do]', el), zoznam = $('#zm-auta', el);
+  const odbSel = $('[name=odberatel_id]', el);
   let volne = [];
-  const suhrn = () => {
-    const ceny = [...el.querySelectorAll('.zm-riadok input')].map((i) => Number(i.value || 0));
-    const spolu = ceny.reduce((a, b) => a + b, 0);
-    $('#zm-suhrn', el).innerHTML = `Mesačne spolu <b>${eur(spolu)}</b> bez DPH · denná sadzba pre neúplný mesiac = mesačná cena / 30`;
+  // po oprave údajov skryť staré chybové hlásenie
+  el.addEventListener('change', () => { $('.okno-telo > .chyba-box', el).hidden = true; });
+
+  // Nový odberateľ priamo z formulára zmluvy
+  odbSel.onchange = async () => {
+    const v = odbSel.value;
+    if (!v.startsWith('__')) return;
+    odbSel.value = '';
+    const novy = await formOdberatel({ typ: v === '__osoba' ? 'osoba' : 'firma' }, { vnorene: true });
+    if (novy && novy.id) {
+      try { odberatelia = await api('/odberatelia'); } catch { odberatelia.push(novy); }
+      odbSel.innerHTML = odbMoznosti(novy.id);
+    }
   };
-  const moznosti = (zvolene) => '<option value="">— vyberte auto —</option>' + volne.map((a) =>
+
+  // Koniec zmluvy: dátum alebo výslovne „na neurčito“
+  const nb = $('#zm-neurcito', el), info = $('#zm-koniec-info', el);
+  const nastavNeurcito = (stav) => {
+    neurcito = stav;
+    nb.setAttribute('aria-pressed', String(stav));
+    nb.classList.toggle('hlavne', stav);
+    nb.textContent = stav ? '✓ Na neurčito' : 'Na neurčito';
+    doo.disabled = stav;
+    if (stav) doo.value = '';
+    info.textContent = stav ? 'Zmluva je na dobu neurčitú. Ukončí sa neskôr dodatkom (skoršie vrátenie).'
+      : 'Zadajte dátum konca alebo kliknite na „Na neurčito“.';
+    nacitaj();
+  };
+  nb.onclick = () => nastavNeurcito(!neurcito);
+
+  const suhrn = () => {
+    const s = sDph();
+    let zaklad = 0, nepresne = 0;
+    el.querySelectorAll('.zm-riadok').forEach((r) => {
+      const c = cenaZRiadku($('input', r), s, sadzba);
+      const pozn = $('.zm-prepocet', r);
+      if (!c) { pozn.textContent = ''; return; }
+      zaklad += centy(c.zaklad);
+      if (!s) pozn.textContent = `= ${eur(c.sDph)} s DPH`;
+      else {
+        pozn.textContent = `= základ ${eur(c.zaklad)} bez DPH${c.presne ? '' : ` (s DPH vyjde ${eur(c.sDph)})`}`;
+        if (!c.presne) nepresne++;
+      }
+    });
+    const z = zaklad / 100, dph = dphZoZakladu(z, sadzba);
+    $('#zm-suhrn', el).innerHTML = `Mesačne spolu: základ <b>${eur(z)}</b> + DPH ${sadzba} % <b>${eur(dph)}</b> = <b>${eur((zaklad + centy(dph)) / 100)}</b> s DPH
+      ${nepresne ? '<div style="color:var(--cervena);margin-top:4px">Pri niektorej cene s DPH neexistuje základ v celých centoch, z ktorého by vyšla presne táto suma. Použije sa najbližší základ, suma s DPH sa preto líši o 1 cent.</div>' : ''}`;
+  };
+  const moznosti = (zvolene) => '<option value="">— vyberte auto —</option><option value="__nove">➕ Pridať nové auto (značka, model, VIN, EČV)</option>' + volne.map((a) =>
     `<option value="${a.id}" ${String(a.id) === String(zvolene) ? 'selected' : ''}>${esc(a.znacka)} ${esc(a.model)} · ${esc(a.ecv || 'bez EČV')} · VIN …${esc(a.vin.slice(-6))}</option>`).join('');
   const pridajRiadok = () => {
     const r = document.createElement('div');
     r.className = 'zm-riadok';
-    r.innerHTML = `<select>${moznosti('')}</select><input type="number" step="0.01" min="0" placeholder="mesačná cena bez DPH (€)"><button type="button" class="male nebezpecne" title="Odobrať">×</button>`;
-    $('select', r).onchange = suhrn;
+    r.innerHTML = `<select>${moznosti('')}</select>
+      <div class="zm-cena"><input type="text" inputmode="decimal" placeholder="mesačná cena (€)"><div class="zm-prepocet tlmene"></div></div>
+      <button type="button" class="male nebezpecne" title="Odobrať">×</button>`;
+    const sel = $('select', r);
+    sel.onchange = async () => {
+      if (sel.value === '__nove') {
+        sel.value = '';
+        const auto = await formAuto({}, { vnorene: true });
+        if (auto && auto.id) { await nacitaj(); sel.innerHTML = moznosti(auto.id); }
+      }
+      suhrn();
+    };
     $('input', r).oninput = suhrn;
     $('button', r).onclick = () => { r.remove(); suhrn(); };
     zoznam.appendChild(r);
   };
-  const nacitaj = async () => {
-    try { volne = await api(`/volne-auta?typ=zmluva&od=${od.value}${doo.value ? `&do=${doo.value}` : ''}`); } catch { volne = []; }
+  async function nacitaj() {
+    try { volne = await api(`/volne-auta?typ=zmluva&od=${od.value}${doo.value && !neurcito ? `&do=${doo.value}` : ''}`); } catch { volne = []; }
     $('#zm-volne', el).textContent = `– v tomto termíne je voľných ${volne.length} áut`;
     el.querySelectorAll('.zm-riadok select').forEach((s) => { const v = s.value; s.innerHTML = moznosti(v); });
-  };
+  }
   od.onchange = nacitaj; doo.onchange = nacitaj;
+  el.querySelectorAll('[name=zm-cena-typ]').forEach((r) => { r.onchange = suhrn; });
   $('#zm-pridat', el).onclick = pridajRiadok;
   await nacitaj();
   pridajRiadok();
@@ -296,6 +384,11 @@ async function formDodatok(d, typ, otvorene) {
   if (!pracuje()) return;
   const z = d.zmluva;
   const dnesD = dnes();
+  let sadzba = 23;
+  try { sadzba = Number((await api('/nastavenia')).dph_sadzba || 23); } catch { /* predvolená sadzba */ }
+  const cenaPole = (povinne) => `<div class="pole"><label>Nová mesačná cena (€)${povinne ? ' *' : ''}</label>
+    <div class="zm-cena"><input type="text" inputmode="decimal" name="cena"><div class="zm-prepocet tlmene"></div></div>
+    <div class="zm-ceny-prepinac"><label><input type="radio" name="cena_typ" value="bez" checked> bez DPH</label><label><input type="radio" name="cena_typ" value="s"> s DPH (${sadzba} %)</label></div></div>`;
   const aktualne = d.auta.filter((u) => !u.datum_do || u.datum_do >= dnesD);
   const zoznamAut = (aktualne.length ? aktualne : d.auta);
   const autoMoznost = (u) => `<option value="${u.id}" data-cena="${u.mesacna_cena}" data-do="${u.datum_do || ''}">${esc(u.znacka)} ${esc(u.model)} · ${esc(u.ecv_v_case || u.ecv_teraz || 'bez EČV')} · ${eur(u.mesacna_cena)}/mes.</option>`;
@@ -311,7 +404,7 @@ async function formDodatok(d, typ, otvorene) {
     telo = `<div class="pole"><label>Pôvodné auto *</label><select name="usek_id">${zoznamAut.map(autoMoznost).join('')}</select></div>
       <div class="riadok">
         <div class="pole"><label>Nové auto od (prvý deň) *</label><input type="date" name="datum" value="${dnesD}"></div>
-        <div class="pole"><label>Nová mesačná cena (€ bez DPH)</label><input type="number" step="0.01" min="0" name="cena"></div>
+        ${cenaPole(false)}
       </div>
       <div class="pole"><label>Nové auto * <span class="tlmene" id="dd-volne"></span></label><select name="auto_id"></select></div>
       <p class="tlmene">Pôvodné auto sa vyúčtuje do dňa pred výmenou, nové od dňa výmeny (pomerne, cena / 30). Ak bol mesiac vyfakturovaný vopred, rozdiel sa vyrovná dobropisom a faktúrou v najbližšej dávke.</p>`;
@@ -319,7 +412,7 @@ async function formDodatok(d, typ, otvorene) {
     telo = `<div class="pole"><label>Auto *</label><select name="usek_id">${zoznamAut.map(autoMoznost).join('')}</select></div>
       <div class="riadok">
         <div class="pole"><label>Nová cena platí od *</label><input type="date" name="datum" value="${posunMesiac(dnesD, 1)}"></div>
-        <div class="pole"><label>Nová mesačná cena (€ bez DPH) *</label><input type="number" step="0.01" min="0" name="cena"></div>
+        ${cenaPole(true)}
       </div>`;
   }
   telo += `<div class="pole"><label>Poznámka (dôvod)</label><input name="poznamka"></div>`;
@@ -330,6 +423,13 @@ async function formDodatok(d, typ, otvorene) {
       text: 'Uložiť dodatok', trieda: 'hlavne',
       akcia: async (ctx) => {
         const body = { typ, ...formData(ctx.el) };
+        delete body.cena_typ;
+        const cenaI = $('[name=cena]', ctx.el);
+        if (cenaI) {
+          const c = cenaZRiadku(cenaI, $('[name=cena_typ]:checked', ctx.el).value === 's', sadzba);
+          if (cenaI.value.trim() && !c) throw new Error('Cena musí byť kladné číslo.');
+          body.cena = c ? c.zaklad : '';
+        }
         await api(`/zmluvy/${z.id}/dodatok`, { method: 'POST', body });
         document.querySelectorAll('.prekrytie').forEach((p) => p.remove());
         hlasenie('Dodatok bol uložený. Rozdiel vo fakturácii sa vystaví v najbližšej fakturačnej dávke.', 'ok');
@@ -341,8 +441,17 @@ async function formDodatok(d, typ, otvorene) {
   const el = posledneOkno();
   if (typ === 'vymena_vozidla' || typ === 'zmena_ceny') {
     const usek = $('[name=usek_id]', el), cena = $('[name=cena]', el);
-    const nastavCenu = () => { if (typ === 'vymena_vozidla') cena.value = usek.selectedOptions[0] ? usek.selectedOptions[0].dataset.cena : ''; };
+    const prepocet = () => {
+      const s = $('[name=cena_typ]:checked', el).value === 's', c = cenaZRiadku(cena, s, sadzba);
+      $('.zm-prepocet', el).textContent = !c ? '' : s ? `= základ ${eur(c.zaklad)} bez DPH${c.presne ? '' : ` (s DPH vyjde ${eur(c.sDph)})`}` : `= ${eur(c.sDph)} s DPH`;
+    };
+    const nastavCenu = () => {
+      if (typ === 'vymena_vozidla') { cena.value = usek.selectedOptions[0] ? usek.selectedOptions[0].dataset.cena : ''; $('[name=cena_typ][value=bez]', el).checked = true; }
+      prepocet();
+    };
     usek.addEventListener('change', nastavCenu);
+    cena.addEventListener('input', prepocet);
+    el.querySelectorAll('[name=cena_typ]').forEach((r) => { r.onchange = prepocet; });
     nastavCenu();
   }
   if (typ === 'vymena_vozidla') {
@@ -352,9 +461,15 @@ async function formDodatok(d, typ, otvorene) {
       let volne = [];
       try { volne = await api(`/volne-auta?typ=zmluva&od=${datumI.value}${koniec ? `&do=${koniec}` : ''}`); } catch { volne = []; }
       $('#dd-volne', el).textContent = `– voľných ${volne.length} áut`;
-      sel.innerHTML = '<option value="">— vyberte nové auto —</option>' + volne.map((a) =>
+      sel.innerHTML = '<option value="">— vyberte nové auto —</option><option value="__nove">➕ Pridať nové auto (značka, model, VIN, EČV)</option>' + volne.map((a) =>
         `<option value="${a.id}">${esc(a.znacka)} ${esc(a.model)} · ${esc(a.ecv || 'bez EČV')} · VIN …${esc(a.vin.slice(-6))}</option>`).join('');
     };
+    sel.addEventListener('change', async () => {
+      if (sel.value !== '__nove') return;
+      sel.value = '';
+      const auto = await formAuto({}, { vnorene: true });
+      if (auto && auto.id) { await nacitaj(); sel.value = String(auto.id); }
+    });
     usek.addEventListener('change', nacitaj);
     datumI.onchange = nacitaj;
     nacitaj();

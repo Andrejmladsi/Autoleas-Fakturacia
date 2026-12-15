@@ -14,6 +14,24 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const dnes = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const pridajDni = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const rozdielDni = (od, doo) => Math.round((new Date(doo + 'T12:00:00') - new Date(od + 'T12:00:00')) / 86400000);
+// EČV vo firemnom tvare AA 111AA
+const formatEcv = (s) => {
+  const v = String(s || '').toUpperCase().replace(/[\s-]/g, '');
+  return /^[A-Z]{2}[0-9]{3}[A-Z]{2}$/.test(v) ? `${v.slice(0, 2)} ${v.slice(2)}` : v;
+};
+const jeEcv = (s) => /^[A-Z]{2} [0-9]{3}[A-Z]{2}$/.test(s || '');
+// Ceny a DPH v celých centoch (rovnako ako databáza a POHODA: DPH zo základu, zaokrúhlené na centy)
+const centy = (n) => Math.round(Number(n) * 100);
+const dphZoZakladu = (zaklad, sadzba) => Math.round(centy(zaklad) * Number(sadzba) / 100) / 100;
+// Z ceny s DPH nájde základ, z ktorého po pripočítaní DPH vyjde presne zadaná suma (ak taký existuje)
+function zakladZoSumySDph(sDph, sadzba) {
+  const cel = centy(sDph);
+  const odhad = Math.round(cel / (1 + Number(sadzba) / 100));
+  for (const z of [odhad, odhad - 1, odhad + 1, odhad - 2, odhad + 2]) {
+    if (z + Math.round(z * Number(sadzba) / 100) === cel) return { zaklad: z / 100, presne: true };
+  }
+  return { zaklad: odhad / 100, presne: false };
+}
 const dniText = (n) => `${n} ${n === 1 ? 'deň' : n >= 2 && n <= 4 ? 'dni' : 'dní'}`;
 
 const STAV_PRENAJMU = {
@@ -72,7 +90,7 @@ function okno({ nadpis, telo, tlacidla = [] }) {
       <div class="okno-pata"></div></div>`;
     const pata = $('.okno-pata', p);
     const zavri = (v) => { p.remove(); document.removeEventListener('keydown', klaves); resolve(v); };
-    const klaves = (e) => { if (e.key === 'Escape') zavri(null); };
+    const klaves = (e) => { if (e.key === 'Escape' && [...document.querySelectorAll('.prekrytie')].pop() === p) zavri(null); };
     document.addEventListener('keydown', klaves);
     $('.zavriet', p).onclick = () => zavri(null);
     p.addEventListener('mousedown', (e) => { if (e.target === p) zavri(null); });
@@ -468,7 +486,7 @@ function vysledokRegistra(r) {
   </div>`;
 }
 
-function formOdberatel(o = {}) {
+function formOdberatel(o = {}, { vnorene = false } = {}) {
   const typ = o.typ || 'firma';
   let overenie = null; // výsledok z registra
   const pole = (n, l, typInput = 'text', extra = '') => `<div class="pole"><label>${l}</label><input type="${typInput}" name="${n}" value="${esc(o[n] || '')}" ${extra}></div>`;
@@ -503,8 +521,8 @@ function formOdberatel(o = {}) {
         if (!d.ulica.trim() || !d.mesto.trim() || !d.psc.trim()) throw new Error('Vyplňte adresu (ulica, mesto, PSČ).');
         if (overenie && overenie.efaktura) d.efaktura = overenie.efaktura.stav;
         d.zdroj_udajov = overenie ? (overenie.zdroje || []).join(', ') : (o.zdroj_udajov || 'ručne');
-        await api(o.id ? `/odberatelia/${o.id}` : '/odberatelia', { method: o.id ? 'PUT' : 'POST', body: d });
-        ctx.zavri(true); hlasenie('Odberateľ bol uložený.', 'ok'); zobraz();
+        const ulozeny = await api(o.id ? `/odberatelia/${o.id}` : '/odberatelia', { method: o.id ? 'PUT' : 'POST', body: d });
+        ctx.zavri(ulozeny || true); hlasenie('Odberateľ bol uložený.', 'ok'); if (!vnorene) zobraz();
       },
     }],
   });
@@ -779,16 +797,16 @@ stranky.auta = async () => {
   });
 };
 
-function formAuto(a = {}) {
+function formAuto(a = {}, { vnorene = false } = {}) {
   const pole = (n, l, typ = 'text', extra = '') => `<div class="pole"><label>${l}</label><input type="${typ}" name="${n}" value="${esc(a[n] ?? '')}" ${extra}></div>`;
-  return okno({
+  const promise = okno({
     nadpis: a.id ? 'Upraviť auto' : 'Nové auto',
     telo: `${pole('vin', 'VIN (17 znakov) *', 'text', `maxlength="17" style="font-family:monospace;text-transform:uppercase" ${a.id ? 'readonly title="VIN sa po založení auta nemení"' : ''}`)}
-      <div class="riadok">${pole('ecv', 'EČV (môže sa meniť)')}${pole('rok', 'Rok výroby', 'number', 'min="1990" max="2100"')}</div>
+      <div class="riadok">${pole('ecv', 'EČV * <span class="tlmene">(tvar AA 111AA, môže sa meniť)</span>', 'text', 'maxlength="9" placeholder="BL 123AB" style="text-transform:uppercase"')}${pole('rok', 'Rok výroby', 'number', 'min="1990" max="2100"')}</div>
       <div class="riadok">${pole('znacka', 'Značka *')}${pole('model', 'Model *')}</div>
       <div class="riadok3">
         <div class="pole"><label>Palivo</label><select name="palivo">${['diesel', 'benzín', 'hybrid', 'elektro', 'LPG'].map((p) => `<option ${a.palivo === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
-        ${pole('denna_sadzba', 'Sadzba/deň bez DPH *', 'number', 'step="0.01" min="0"')}
+        ${pole('denna_sadzba', 'Sadzba/deň bez DPH <span class="tlmene">(krátkodobý prenájom)</span>', 'number', 'step="0.01" min="0"')}
         <div class="pole"><label>Stav</label><select name="stav">${Object.entries(STAV_AUTA).map(([k, [n]]) => `<option value="${k}" ${a.stav === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
       </div>`,
     tlacidla: [{ text: 'Zrušiť' }, {
@@ -797,13 +815,25 @@ function formAuto(a = {}) {
         const d = formData(ctx.el);
         d.vin = d.vin.replace(/\s/g, '').toUpperCase();
         if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(d.vin)) throw new Error('VIN musí mať presne 17 znakov (písmená a číslice, bez I, O a Q).');
-        if (!d.znacka.trim() || !d.model.trim() || d.denna_sadzba === '') throw new Error('Vyplňte značku, model a dennú sadzbu.');
+        if (!d.znacka.trim() || !d.model.trim()) throw new Error('Vyplňte značku a model.');
+        d.ecv = formatEcv(d.ecv);
+        if (d.stav !== 'vyradene' && !jeEcv(d.ecv)) throw new Error('EČV je povinné a musí mať tvar AA 111AA (2 písmená okresu, medzera, 3 číslice a 2 písmená, napr. BL 123AB).');
         if (d.rok === '') d.rok = null;
-        await api(a.id ? `/auta/${a.id}` : '/auta', { method: a.id ? 'PUT' : 'POST', body: d });
-        ctx.zavri(true); hlasenie('Auto bolo uložené.', 'ok'); zobraz();
+        if (d.denna_sadzba === '') d.denna_sadzba = null;
+        const ulozene = await api(a.id ? `/auta/${a.id}` : '/auta', { method: a.id ? 'PUT' : 'POST', body: d });
+        ctx.zavri(ulozene || true); hlasenie('Auto bolo uložené.', 'ok'); if (!vnorene) zobraz();
       },
     }],
   });
+  const el = [...document.querySelectorAll('.prekrytie')].pop();
+  const ecv = $('[name=ecv]', el), vin = $('[name=vin]', el);
+  ecv.addEventListener('blur', () => { ecv.value = formatEcv(ecv.value); });
+  const vinInfo = document.createElement('div');
+  vinInfo.className = 'tlmene';
+  vin.after(vinInfo);
+  const vinPocet = () => { const v = vin.value.replace(/\s/g, ''); vinInfo.textContent = v ? `${v.length} / 17 znakov` : ''; vinInfo.style.color = v && v.length !== 17 ? 'var(--cervena)' : ''; };
+  vin.addEventListener('input', vinPocet); vinPocet();
+  return promise;
 }
 
 // ---------- Nastavenia a pravidlá ----------
@@ -840,7 +870,8 @@ stranky.nastavenia = async () => {
             <li><b>Dátum vystavenia</b> faktúry je vždy dnešný deň a nedá sa zmeniť (e-faktúra sa odosiela v deň vystavenia).</li>
             <li><b>Dátum dodania</b> je deň vrátenia auta. Faktúru nejde vystaviť pred dodaním ani neskôr ako ${esc(n.lehota_fakturacie_dni || 15)} dní po dodaní (§ 73 zákona o DPH).</li>
             <li><b>Ochrana pred dvojitou fakturáciou:</b> k jednému prenájmu môže existovať iba jedna platná faktúra.</li>
-            <li>DPH ${esc(n.dph_sadzba)} % sa počíta zo základu a zaokrúhľuje na centy. Splatnosť ${esc(n.splatnost_dni)} dní. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>DPH ${esc(n.dph_sadzba)} % sa počíta zo <b>súčtu základov</b> na faktúre a zaokrúhľuje na centy (matematicky). Rovnako to robí POHODA pri nastavení „Zaokrúhliť súčet DPH v každej sadzbe“, ktoré aplikácia posiela v XML, a aj e-faktúra (EN 16931). Celková suma dokladu sa nezaokrúhľuje. Splatnosť ${esc(n.splatnost_dni)} dní. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li><b>EČV</b> sa zapisuje v tvare <b>AA 111AA</b> a je povinné (okrem vyradených áut). <b>VIN</b> musí mať 17 znakov.</li>
             <li>Aplikácia dáva faktúram interné čísla za sebou (napr. 20260001). <b>Číslo faktúry a variabilný symbol pridelí POHODA</b> pri importe z číselného radu Autoleas.</li>
             <li>Každá faktúra sa do POHODY exportuje iba raz. Stiahnutú dávku je možné stiahnuť znova v rovnakom znení.</li>
             <li>Vystavenú faktúru nie je možné upraviť ani zmazať, iba stornovať s uvedením dôvodu. Číslo stornovanej faktúry zostáva obsadené.</li>
