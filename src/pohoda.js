@@ -29,6 +29,7 @@ function skontroluj(f, polozky, n) {
   const o = f.odberatel_udaje || {};
   if (f.stav === 'stornovana') chyby.push('Faktúra je stornovaná.');
   if (f.pohoda_export_id) chyby.push(`Faktúra už bola exportovaná (dávka ${f.pohoda_davka}).`);
+  else if (f.stav !== 'stornovana' && !f.skontrolovana_kedy) chyby.push('Ešte nie je skontrolovaná v náhľade.');
   if (f.typ === 'dobropis') {
     if (!(Number(f.zaklad) < 0)) chyby.push('Dobropis musí mať záporný základ dane.');
     upozornenia.push(`Dobropis: v POHODE ho spárujte s pôvodnou faktúrou${f.povodna_cislo ? ` (interné č. ${f.povodna_cislo})` : ''}.`);
@@ -55,7 +56,7 @@ function skontroluj(f, polozky, n) {
 // Krátky text položky (max. 90 znakov) a poznámka s VIN
 function textPolozky(f, p) {
   // položka zo zmluvy: "[Dobropis – ]Nájom vozidla X, EČV Y, VIN Z, za ..."
-  const z = String(p.popis).match(/^(.*?)([Nn])ájom vozidla (.+?), EČV (\S+), VIN (\S+), (.+)$/);
+  const z = String(p.popis).match(/^(.*?)([Nn])ájom vozidla (.+?), EČV (.+?), VIN (\S+), (.+)$/);
   if (z) {
     // obdobie ide do textu, podrobnosti (dni × cena/30, opravený nárok, dodatok) do poznámky spolu s VIN
     const i = z[6].search(/ \(|, dodatok/);
@@ -66,7 +67,7 @@ function textPolozky(f, p) {
       poznamka: skrat(`VIN ${z[5]}${detail ? '; ' + detail : ''}`, LIMITY.poznamkaPolozky),
     };
   }
-  const m = String(p.popis).match(/^Prenájom vozidla (.+?), VIN (\S+), EČV (\S+), obdobie (.+)$/);
+  const m = String(p.popis).match(/^Prenájom vozidla (.+?), VIN (\S+), EČV (.+?), obdobie (.+)$/);
   if (!m) return { text: skrat(p.popis, LIMITY.textPolozky), poznamka: '' };
   return {
     text: skrat(`Prenájom ${m[1]}, ${m[3]}, ${m[4]}`, LIMITY.textPolozky),

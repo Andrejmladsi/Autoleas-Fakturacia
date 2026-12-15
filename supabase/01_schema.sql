@@ -424,6 +424,15 @@ alter table public.prenajmy add constraint prenajmy_rezim_dph_check check (rezim
 -- IČ DPH zahraničnej firmy overené vo VIES (kedy)
 alter table public.odberatelia add column if not exists ic_dph_overene timestamptz;
 alter table public.faktury  add column if not exists rezim_dph text not null default 'standard';
+-- Krátkodobý prenájom: cena za deň (den) alebo celková dohodnutá suma (spolu), vždy bez DPH (verzia 11).
+-- Pri celkovej sume sa denná sadzba dopočíta len pre informáciu (suma / dni).
+-- Kontrola faktúry v náhľade pred exportom do POHODY (verzia 11): kto a kedy
+alter table public.faktury add column if not exists skontrolovana_kedy timestamptz;
+alter table public.faktury add column if not exists skontroloval_id bigint references public.pouzivatelia(id);
+alter table public.prenajmy add column if not exists cena_typ text not null default 'den';
+alter table public.prenajmy add column if not exists suma_spolu numeric(12,2);
+alter table public.prenajmy drop constraint if exists prenajmy_cena_typ_check;
+alter table public.prenajmy add constraint prenajmy_cena_typ_check check (cena_typ in ('den','spolu') and (cena_typ = 'den' or suma_spolu > 0));
 -- Zahraničná firma nemá slovenské IČO ani DIČ.
 alter table public.odberatelia drop constraint if exists odberatel_firma;
 alter table public.odberatelia add constraint odberatel_firma check (typ <> 'firma' or ico is not null or krajina <> 'SK');
@@ -532,6 +541,15 @@ begin
     raise exception 'Dátum vrátenia musí byť neskôr ako dátum prevzatia.';
   end if;
 
+  -- Dohodnutá celková suma: denná sadzba sa dopočíta iba informatívne.
+  if new.cena_typ = 'spolu' then
+    if new.suma_spolu is null or new.suma_spolu <= 0 then raise exception 'Zadajte dohodnutú celkovú sumu prenájmu.'; end if;
+    new.denna_sadzba := round(new.suma_spolu / (new.datum_do - new.datum_od), 2);
+  else
+    new.suma_spolu := null;
+    if new.denna_sadzba is null or new.denna_sadzba <= 0 then raise exception 'Zadajte dennú sadzbu prenájmu.'; end if;
+  end if;
+
   if tg_op = 'INSERT' then
     new.vytvoril_id := coalesce(new.vytvoril_id, public.aktualny_pouzivatel_id());
   end if;
@@ -578,8 +596,8 @@ begin
   -- PRAVIDLO: vyfakturovaný prenájom sa už nedá meniť (iba po stornovaní faktúry).
   if tg_op = 'UPDATE' and exists (
        select 1 from public.faktury f where f.prenajom_id = new.id and f.stav <> 'stornovana')
-     and (new.datum_od, new.datum_do, new.denna_sadzba, new.auto_id, new.odberatel_id, new.stav = 'zruseny', new.rezim_dph)
-         is distinct from (old.datum_od, old.datum_do, old.denna_sadzba, old.auto_id, old.odberatel_id, old.stav = 'zruseny', old.rezim_dph) then
+     and (new.datum_od, new.datum_do, new.denna_sadzba, new.auto_id, new.odberatel_id, new.stav = 'zruseny', new.rezim_dph, new.cena_typ, new.suma_spolu)
+         is distinct from (old.datum_od, old.datum_do, old.denna_sadzba, old.auto_id, old.odberatel_id, old.stav = 'zruseny', old.rezim_dph, old.cena_typ, old.suma_spolu) then
     raise exception 'Prenájom je už vyfakturovaný. Najprv stornujte faktúru.';
   end if;
 
@@ -606,7 +624,8 @@ begin
   if tg_op = 'DELETE' then
     raise exception 'Faktúru nie je možné zmazať. Použite storno.';
   end if;
-  if (to_jsonb(new) - 'stav' - 'pohoda_export_id') is distinct from (to_jsonb(old) - 'stav' - 'pohoda_export_id') then
+  if (to_jsonb(new) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id')
+     is distinct from (to_jsonb(old) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id') then
     raise exception 'Vystavenú faktúru nie je možné upravovať.';
   end if;
   if old.pohoda_export_id is not null and new.pohoda_export_id is distinct from old.pohoda_export_id then
@@ -848,7 +867,7 @@ begin
   end if;
 
   v_dni    := v_p.datum_do - v_p.datum_od;
-  v_zaklad := round(v_dni * v_p.denna_sadzba, 2);
+  v_zaklad := case when v_p.cena_typ = 'spolu' then v_p.suma_spolu else round(v_dni * v_p.denna_sadzba, 2) end;
   v_dph    := round(v_zaklad * v_dph_sadzba / 100, 2);
 
   insert into public.faktury (cislo, rok, poradie, prenajom_id, odberatel_id, datum_vystavenia,
@@ -867,8 +886,12 @@ begin
   values (v_id,
           format('Prenájom vozidla %s %s, VIN %s, EČV %s, obdobie %s – %s',
                  v_auto.znacka, v_auto.model, v_auto.vin, coalesce(v_p.ecv_v_case, v_auto.ecv, '—'),
-                 to_char(v_p.datum_od, 'DD.MM.YYYY'), to_char(v_p.datum_do, 'DD.MM.YYYY')),
-          v_dni, 'deň', v_p.denna_sadzba, v_zaklad, v_dph, v_zaklad + v_dph);
+                 to_char(v_p.datum_od, 'DD.MM.YYYY'), to_char(v_p.datum_do, 'DD.MM.YYYY'))
+            || case when v_p.cena_typ = 'spolu' then format(' (%s, dohodnutá suma)', public._dni_text(v_dni)) else '' end,
+          case when v_p.cena_typ = 'spolu' then 1 else v_dni end,
+          case when v_p.cena_typ = 'spolu' then 'ks' else 'deň' end,
+          case when v_p.cena_typ = 'spolu' then v_p.suma_spolu else v_p.denna_sadzba end,
+          v_zaklad, v_dph, v_zaklad + v_dph);
 
   if v_p.stav <> 'ukonceny' then
     update public.prenajmy set stav = 'ukonceny' where id = v_p.id;
@@ -904,18 +927,23 @@ create or replace function public._dni_text(n integer) returns text language sql
   select n || case when n = 1 then ' deň' when n between 2 and 4 then ' dni' else ' dní' end
 $$;
 
-create or replace function public._nadvazujuci_prenajom(v_p public.prenajmy, p_do date, p_stav text, p_uid bigint, p_dovod text)
+drop function if exists public._nadvazujuci_prenajom(public.prenajmy, date, text, bigint, text);
+-- p_suma = cena za dni navyše pri prenájme za dohodnutú sumu (inak rovnaká denná sadzba)
+create or replace function public._nadvazujuci_prenajom(v_p public.prenajmy, p_do date, p_stav text, p_uid bigint, p_dovod text, p_suma numeric default null)
 returns bigint language plpgsql set search_path = public as $$
 declare v_id bigint;
 begin
-  insert into public.prenajmy (auto_id, odberatel_id, datum_od, datum_do, denna_sadzba, poznamka, stav, vytvoril_id, predlzenie_z)
+  insert into public.prenajmy (auto_id, odberatel_id, datum_od, datum_do, denna_sadzba, cena_typ, suma_spolu, rezim_dph, poznamka, stav, vytvoril_id, predlzenie_z)
   values (v_p.auto_id, v_p.odberatel_id, v_p.datum_do, p_do, v_p.denna_sadzba,
+          case when p_suma is not null then 'spolu' else 'den' end, p_suma, v_p.rezim_dph,
           format('Predĺženie prenájmu #%s (%s)', v_p.id, p_dovod), p_stav, p_uid, v_p.id)
   returning id into v_id;
   return v_id;
 end $$;
 
-create or replace function public.vrat_auto(p_prenajom_id bigint, p_datum date)
+drop function if exists public.vrat_auto(bigint, date);
+-- p_cena_navyse: pri prenájme za dohodnutú sumu cena za dni po plánovanom vrátení (povinná pri neskoršom vrátení)
+create or replace function public.vrat_auto(p_prenajom_id bigint, p_datum date, p_cena_navyse numeric default null)
 returns bigint language plpgsql security definer set search_path = public as $$
 declare
   v_uid bigint := public.aktualny_pouzivatel_id();
@@ -935,19 +963,30 @@ begin
     raise exception 'Deň vrátenia musí byť neskôr ako deň prevzatia (%).', to_char(v_p.datum_od, fd);
   end if;
   if p_datum > current_date then raise exception 'Deň vrátenia nemôže byť v budúcnosti. Ak si zákazník auto nechá dlhšie, použite „Predĺžiť“.'; end if;
+  if v_p.cena_typ = 'spolu' and p_datum > v_p.datum_do and (p_cena_navyse is null or p_cena_navyse < 0) then
+    raise exception 'Prenájom je za dohodnutú sumu. Zadajte cenu za % navyše (bez DPH).', public._dni_text(p_datum - v_p.datum_do);
+  end if;
   select cislo into v_fa from public.faktury where prenajom_id = v_p.id and stav <> 'stornovana';
 
   v_popis := format('Auto vrátené %s (plánovaný návrat %s)', to_char(p_datum, fd), to_char(v_p.datum_do, fd))
           || case when p_datum > v_p.datum_do then ', o ' || public._dni_text(p_datum - v_p.datum_do) || ' neskôr'
                   when p_datum < v_p.datum_do then ', o ' || public._dni_text(v_p.datum_do - p_datum) || ' skôr' else '' end;
   perform set_config('app.bez_historie', '1', true);
+  if v_p.cena_typ = 'spolu' and p_datum > v_p.datum_do then
+    v_popis := v_popis || format(', za dni navyše %s € bez DPH', replace(p_cena_navyse::text, '.', ','));
+  elsif v_p.cena_typ = 'spolu' and p_datum < v_p.datum_do then
+    v_popis := v_popis || ', dohodnutá suma sa nemení';
+  end if;
   if v_fa is null then
-    update public.prenajmy set datum_do = p_datum, stav = 'ukonceny' where id = v_p.id;
+    update public.prenajmy set datum_do = p_datum, stav = 'ukonceny',
+           suma_spolu = case when cena_typ = 'spolu' and p_datum > v_p.datum_do then suma_spolu + p_cena_navyse else suma_spolu end
+     where id = v_p.id;
   elsif p_datum = v_p.datum_do then
     update public.prenajmy set stav = 'ukonceny' where id = v_p.id;
   elsif p_datum > v_p.datum_do then
     update public.prenajmy set stav = 'ukonceny' where id = v_p.id;
-    v_novy := public._nadvazujuci_prenajom(v_p, p_datum, 'ukonceny', v_uid, 'auto vrátené neskôr');
+    v_novy := public._nadvazujuci_prenajom(v_p, p_datum, 'ukonceny', v_uid, 'auto vrátené neskôr',
+                case when v_p.cena_typ = 'spolu' then p_cena_navyse end);
     v_popis := v_popis || format('. Prenájom bol už vyfakturovaný (%s), dni navyše sú v novom prenájme #%s.', v_fa, v_novy);
   else
     perform set_config('app.bez_historie', '', true);
@@ -958,7 +997,8 @@ begin
   return coalesce(v_novy, v_p.id);
 end $$;
 
-create or replace function public.predlz_prenajom(p_prenajom_id bigint, p_datum date, p_poznamka text default null)
+drop function if exists public.predlz_prenajom(bigint, date, text);
+create or replace function public.predlz_prenajom(p_prenajom_id bigint, p_datum date, p_poznamka text default null, p_cena_navyse numeric default null)
 returns bigint language plpgsql security definer set search_path = public as $$
 declare
   v_uid bigint := public.aktualny_pouzivatel_id();
@@ -979,15 +1019,22 @@ begin
   if p_datum is null or p_datum <= v_p.datum_do then
     raise exception 'Nový deň vrátenia musí byť neskôr ako doterajší (%).', to_char(v_p.datum_do, fd);
   end if;
+  if v_p.cena_typ = 'spolu' and (p_cena_navyse is null or p_cena_navyse < 0) then
+    raise exception 'Prenájom je za dohodnutú sumu. Zadajte cenu za % navyše (bez DPH).', public._dni_text(p_datum - v_p.datum_do);
+  end if;
   select cislo into v_fa from public.faktury where prenajom_id = v_p.id and stav <> 'stornovana';
   v_popis := format('Predĺženie prenájmu do %s (pôvodne do %s, +%s)', to_char(p_datum, fd), to_char(v_p.datum_do, fd), public._dni_text(p_datum - v_p.datum_do))
+          || case when v_p.cena_typ = 'spolu' then format(', za dni navyše %s € bez DPH', replace(p_cena_navyse::text, '.', ',')) else '' end
           || coalesce('. ' || nullif(trim(p_poznamka), ''), '');
   perform set_config('app.bez_historie', '1', true);
   if v_fa is null then
     -- kontrola prenájmu (trigger) overí, či auto v novom termíne nie je rezervované alebo na zmluve
-    update public.prenajmy set datum_do = p_datum where id = v_p.id;
+    update public.prenajmy set datum_do = p_datum,
+           suma_spolu = case when cena_typ = 'spolu' then suma_spolu + p_cena_navyse else suma_spolu end
+     where id = v_p.id;
   else
-    v_novy := public._nadvazujuci_prenajom(v_p, p_datum, v_p.stav, v_uid, 'predĺženie');
+    v_novy := public._nadvazujuci_prenajom(v_p, p_datum, v_p.stav, v_uid, 'predĺženie',
+                case when v_p.cena_typ = 'spolu' then p_cena_navyse end);
     v_popis := v_popis || format('. Pôvodný prenájom je už vyfakturovaný (%s), predĺženie je nový prenájom #%s.', v_fa, v_novy);
   end if;
   perform set_config('app.bez_historie', '', true);
@@ -1009,6 +1056,31 @@ end $$;
 
 drop function if exists public.stornuj_fakturu(bigint);
 
+-- PRAVIDLO: pred exportom do POHODY musí účtovník faktúru skontrolovať v náhľade a označiť (zapíše sa kto a kedy).
+create or replace function public.oznac_kontrolu(p_faktura_id bigint, p_skontrolovana boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_uid bigint := public.aktualny_pouzivatel_id();
+  v_f public.faktury;
+begin
+  if v_uid is null or not exists (select 1 from public.pouzivatelia where id = v_uid and aktivny) then
+    raise exception 'Vyberte, kto pracuje (vľavo dole „Pracuje“).';
+  end if;
+  select * into v_f from public.faktury where id = p_faktura_id for update;
+  if not found then raise exception 'Faktúra neexistuje.'; end if;
+  if v_f.stav = 'stornovana' then raise exception 'Faktúra je stornovaná.'; end if;
+  if v_f.pohoda_export_id is not null then raise exception 'Faktúra % už bola exportovaná do POHODY.', v_f.cislo; end if;
+  if p_skontrolovana and v_f.skontrolovana_kedy is not null then return; end if;
+  if not p_skontrolovana and v_f.skontrolovana_kedy is null then return; end if;
+  update public.faktury
+     set skontrolovana_kedy = case when p_skontrolovana then now() end,
+         skontroloval_id    = case when p_skontrolovana then v_uid end
+   where id = p_faktura_id;
+  perform public.zapis_historiu('faktury', p_faktura_id, 'kontrola',
+    format('%s %s %s', case when v_f.typ = 'dobropis' then 'Dobropis' else 'Faktúra' end, v_f.cislo,
+           case when p_skontrolovana then 'skontrolovaná v náhľade, pripravená na export do POHODY' else '– kontrola zrušená' end));
+end $$;
+
 -- Zaznamená stiahnutie dávky XML pre POHODU a označí faktúry ako exportované.
 create or replace function public.zaznamenaj_pohoda_export(p_davka text, p_nazov text, p_xml text, p_faktury bigint[])
 returns bigint language plpgsql
@@ -1027,6 +1099,10 @@ begin
   end if;
   if (select count(*) from public.faktury where id = any(p_faktury)) <> array_length(p_faktury, 1) then
     raise exception 'Niektorá z vybraných faktúr neexistuje.';
+  end if;
+  select string_agg(cislo, ', ') into v_zle from public.faktury where id = any(p_faktury) and skontrolovana_kedy is null;
+  if v_zle is not null then
+    raise exception 'Faktúry % ešte nie sú skontrolované. Najprv ich skontrolujte v Náhľade faktúr a označte ako skontrolované.', v_zle;
   end if;
   insert into public.pohoda_exporty (davka, nazov_suboru, pouzivatel_id, pocet, suma, xml)
   values (p_davka, p_nazov, v_uid, array_length(p_faktury, 1),
@@ -1601,7 +1677,7 @@ select p.*,
        a.vin, a.ecv, a.znacka, a.model,
        o.nazov as odberatel, o.typ as odberatel_typ,
        (p.datum_do - p.datum_od) as dni,
-       round((p.datum_do - p.datum_od) * p.denna_sadzba, 2) as suma_bez_dph,
+       case when p.cena_typ = 'spolu' then p.suma_spolu else round((p.datum_do - p.datum_od) * p.denna_sadzba, 2) end as suma_bez_dph,
        f.id as faktura_id, f.cislo as faktura_cislo, f.stav as faktura_stav,
        (p.datum_do + coalesce((select hodnota::int from public.nastavenia where kluc = 'lehota_fakturacie_dni'), 15)) as fakturovat_do,
        pu.meno as vytvoril,
@@ -1623,8 +1699,10 @@ select f.*,
        z.cislo as zmluva_cislo,
        pov.cislo as povodna_cislo,
        pu.meno as vystavil,
-       pe.davka as pohoda_davka, pe.kedy as pohoda_export_kedy
+       pe.davka as pohoda_davka, pe.kedy as pohoda_export_kedy,
+       pk.meno as skontroloval
   from public.faktury f
+  left join public.pouzivatelia pk on pk.id = f.skontroloval_id
   left join public.prenajmy p on p.id = f.prenajom_id
   left join public.auta a on a.id = p.auto_id
   left join public.zmluvy z on z.id = f.zmluva_id
@@ -1738,7 +1816,7 @@ begin
     execute 'grant execute on all functions in schema public to service_role';
     -- vnútornú funkciu (vystavenie so starším dátumom) aplikácia volať nesmie
     execute 'revoke execute on function public._vystav_fakturu(bigint, date, bigint) from service_role';
-    execute 'revoke execute on function public._nadvazujuci_prenajom(public.prenajmy, date, text, bigint, text) from service_role';
+    execute 'revoke execute on function public._nadvazujuci_prenajom(public.prenajmy, date, text, bigint, text, numeric) from service_role';
     execute 'revoke execute on function public._vystav_davku(date, date, bigint, bigint[]) from service_role';
     execute 'revoke execute on function public._vytvor_zmluvu(text, bigint, date, date, text, text, jsonb, bigint) from service_role';
     execute 'revoke execute on function public._pridaj_dodatok(bigint, text, date, bigint, bigint, numeric, text, bigint, timestamptz) from service_role';

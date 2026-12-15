@@ -152,7 +152,7 @@ begin
       ( 3,  2,  -4, 10, null, false),
       ( 5,  7,  -3,  7, null, false),
       (10,  3,  -2, 30, 'Mesačný prenájom', false),
-      ( 1, 11,  -1,  5, null, false),
+      ( 1, 11,  -1,  5, 'Dohodnutá suma 250 € (obchodník)', false),
       ( 8,  6,  -5,  3, 'Klient sa zatiaľ neozval', false),
       -- budúce rezervácie
       ( 2,  6,   3,  4, null, false),
@@ -163,6 +163,8 @@ begin
     ) as x(auto_id, odb_id, posun, dni, pozn, zruseny)
     join public.auta a on a.id = x.auto_id
    order by x.posun, x.auto_id;
+  -- prenájom za dohodnutú celkovú sumu (denná sadzba sa dopočíta)
+  update public.prenajmy set cena_typ = 'spolu', suma_spolu = 250 where auto_id = 1 and datum_od = d - 1;
   -- jedno auto po termíne: malo sa vrátiť predvčerom, vrátenie ešte nie je zapísané
   update public.prenajmy set stav = 'aktivny' where auto_id = 8 and datum_od = d - 5;
 
@@ -240,6 +242,14 @@ begin
     from public.dodatky dd join public.zmluvy z on z.id = dd.zmluva_id left join public.pouzivatelia pu on pu.id = dd.vytvoril_id;
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   values (now(), null, 'systém', 'system', null, 'ukážkové dáta', 'Databáza bola naplnená ukážkovými dátami.');
+
+  -- staršie faktúry (pred týmto mesiacom) už účtovník skontroloval v náhľade, novšie čakajú na kontrolu
+  update public.faktury set skontrolovana_kedy = date_trunc('month', current_date) + time '09:00', skontroloval_id = u3
+   where stav <> 'stornovana' and datum_vystavenia < date_trunc('month', current_date);
+  insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
+  select f.skontrolovana_kedy, f.skontroloval_id, pu.meno, 'faktury', f.id, 'kontrola',
+         format('Faktúra %s skontrolovaná v náhľade, pripravená na export do POHODY', f.cislo)
+    from public.faktury f join public.pouzivatelia pu on pu.id = f.skontroloval_id;
 
   perform set_config('app.bez_historie', '0', true);
 

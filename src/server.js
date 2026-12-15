@@ -25,7 +25,19 @@ const POLIA_ODBERATEL = ['typ', 'nazov', 'meno', 'priezvisko', 'ico', 'dic', 'ic
 const REZIMY_DPH = ['standard', 'prenesenie_eu', 'mimo_eu'];
 // Rok výroby, palivo, stav ani sadzba sa pri aute nezadávajú (cena patrí k prenájmu alebo zmluve).
 const POLIA_AUTO = ['vin', 'ecv', 'znacka', 'model'];
-const POLIA_PRENAJOM = ['auto_id', 'odberatel_id', 'datum_od', 'datum_do', 'denna_sadzba', 'poznamka', 'rezim_dph'];
+const POLIA_PRENAJOM = ['auto_id', 'odberatel_id', 'datum_od', 'datum_do', 'denna_sadzba', 'cena_typ', 'suma_spolu', 'poznamka', 'rezim_dph'];
+// Cena krátkodobého prenájmu: denná sadzba alebo dohodnutá celková suma (obe bez DPH)
+function overCenuPrenajmu(p) {
+  if (p.cena_typ === 'spolu') {
+    if (!(Number(p.suma_spolu) > 0)) throw new ChybaDb('Zadajte dohodnutú celkovú sumu prenájmu bez DPH.');
+    delete p.denna_sadzba; // dopočíta databáza (suma / dni)
+  } else if (p.cena_typ !== undefined || p.denna_sadzba !== undefined) {
+    p.cena_typ = 'den'; p.suma_spolu = null;
+    if (!(Number(p.denna_sadzba) > 0)) throw new ChybaDb('Zadajte dennú sadzbu bez DPH dohodnutú pre tento prenájom.');
+  }
+  return p;
+}
+const cenaNavyse = (b) => (b.cena_navyse === '' || b.cena_navyse == null ? null : Number(b.cena_navyse));
 
 function vyber(data, polia) {
   const v = {};
@@ -238,6 +250,11 @@ trasa('POST', '/api/zmluvy/:id/rezim-dph', async (p, b) => {
   await db.uprav('zmluvy', `id=eq.${cislo(p.id)}`, { rezim_dph: b.rezim_dph });
   return db.jeden('v_zmluvy', `id=eq.${cislo(p.id)}`);
 });
+// Účtovník označí faktúru ako skontrolovanú v náhľade (podmienka exportu do POHODY)
+trasa('POST', '/api/faktury/:id/kontrola', async (p, b) => {
+  await db.funkcia('oznac_kontrolu', { p_faktura_id: cislo(p.id), p_skontrolovana: b.skontrolovana !== false });
+  return db.jeden('v_faktury', `id=eq.${cislo(p.id)}&select=id,cislo,skontrolovana_kedy,skontroloval`);
+});
 // Overenie IČ DPH zahraničnej firmy v systéme VIES (Európska komisia)
 trasa('GET', '/api/vies', async (_, __, q) => {
   return registre.overIcDph(String(q.get('ic_dph') || ''));
@@ -382,15 +399,13 @@ trasa('POST', '/api/prenajmy', async (_, b) => {
   const p = vyber(b, POLIA_PRENAJOM);
   if (!p.auto_id || !p.odberatel_id) throw new ChybaDb('Vyberte auto aj odberateľa.');
   if (!jeDatum(p.datum_od) || !jeDatum(p.datum_do)) throw new ChybaDb('Zadajte dátum prevzatia aj vrátenia.');
-  if (p.denna_sadzba === null || p.denna_sadzba === undefined || p.denna_sadzba === '' || !(Number(p.denna_sadzba) > 0)) {
-    throw new ChybaDb('Zadajte dennú sadzbu bez DPH dohodnutú pre tento prenájom.');
-  }
+  if (p.cena_typ === undefined) p.cena_typ = 'den';
+  overCenuPrenajmu(p);
   p.stav = p.datum_od <= dnes() ? 'aktivny' : 'rezervacia';
   return db.vloz('prenajmy', p);
 });
 trasa('PUT', '/api/prenajmy/:id', (p, b) => {
-  if ('denna_sadzba' in b && !(Number(b.denna_sadzba) > 0)) throw new ChybaDb('Zadajte dennú sadzbu bez DPH dohodnutú pre tento prenájom.');
-  return db.uprav('prenajmy', `id=eq.${cislo(p.id)}`, vyber(b, POLIA_PRENAJOM));
+  return db.uprav('prenajmy', `id=eq.${cislo(p.id)}`, overCenuPrenajmu(vyber(b, POLIA_PRENAJOM)));
 });
 trasa('POST', '/api/prenajmy/:id/stav', (p, b) => {
   const povolene = ['rezervacia', 'aktivny', 'zruseny'];
@@ -401,11 +416,11 @@ trasa('POST', '/api/prenajmy/:id/stav', (p, b) => {
 // Vrátenie auta so skutočným dňom a predĺženie prenájmu (všetky pravidlá stráži databáza)
 trasa('POST', '/api/prenajmy/:id/vratenie', async (p, b) => {
   if (!jeDatum(b.datum)) throw new ChybaDb('Zadajte deň vrátenia auta.');
-  return { id: await db.funkcia('vrat_auto', { p_prenajom_id: cislo(p.id), p_datum: b.datum }) };
+  return { id: await db.funkcia('vrat_auto', { p_prenajom_id: cislo(p.id), p_datum: b.datum, p_cena_navyse: cenaNavyse(b) }) };
 });
 trasa('POST', '/api/prenajmy/:id/predlzenie', async (p, b) => {
   if (!jeDatum(b.datum)) throw new ChybaDb('Zadajte nový deň vrátenia.');
-  return { id: await db.funkcia('predlz_prenajom', { p_prenajom_id: cislo(p.id), p_datum: b.datum, p_poznamka: b.poznamka || null }) };
+  return { id: await db.funkcia('predlz_prenajom', { p_prenajom_id: cislo(p.id), p_datum: b.datum, p_poznamka: b.poznamka || null, p_cena_navyse: cenaNavyse(b) }) };
 });
 // Dátum vystavenia určuje databáza (vždy dnešný deň), aplikácia ho neposiela.
 trasa('POST', '/api/prenajmy/:id/faktura', async (p) => {
@@ -470,7 +485,8 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
   const d = dnes();
   const posun = (iso, dni) => { const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + dni); return x.toISOString().slice(0, 10); };
   const dni = r.dni;
-  const zaklad = Math.round(dni * Number(r.denna_sadzba) * 100) / 100;
+  const spolu = r.cena_typ === 'spolu';
+  const zaklad = spolu ? Number(r.suma_spolu) : Math.round(dni * Number(r.denna_sadzba) * 100) / 100;
   const sadzba = r.rezim_dph && r.rezim_dph !== 'standard' ? 0 : Number(n.dph_sadzba);
   const dph = dphZo(zaklad, sadzba);
   const upozornenia = [];
@@ -488,8 +504,8 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
       vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
     },
     polozky: [{
-      popis: `Prenájom vozidla ${a.znacka} ${a.model}, VIN ${a.vin}, EČV ${ecv}, obdobie ${fmt(r.datum_od)} – ${fmt(r.datum_do)}`,
-      mnozstvo: dni, jednotka: 'deň', cena_jednotkova: Number(r.denna_sadzba), zaklad, dph, spolu: Math.round((zaklad + dph) * 100) / 100,
+      popis: `Prenájom vozidla ${a.znacka} ${a.model}, VIN ${a.vin}, EČV ${ecv}, obdobie ${fmt(r.datum_od)} – ${fmt(r.datum_do)}${spolu ? ` (${dni} ${dni === 1 ? 'deň' : dni <= 4 ? 'dni' : 'dní'}, dohodnutá suma)` : ''}`,
+      mnozstvo: spolu ? 1 : dni, jednotka: spolu ? 'ks' : 'deň', cena_jednotkova: spolu ? zaklad : Number(r.denna_sadzba), zaklad, dph, spolu: Math.round((zaklad + dph) * 100) / 100,
     }],
     odberatel: o,
     dodavatel: Object.fromEntries(Object.entries(n).filter(([k]) => k.startsWith('dodavatel_'))),

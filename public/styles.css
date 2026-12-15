@@ -250,3 +250,7 @@ code { background: #f1f5f9; border: 1px solid #e2e8f0; padding: 0 6px; border-ra
 .stitky { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 /* faktúra (náhľad) má vlastné rozloženie tabuliek */
 .inv-paper td, .inv-paper th { white-space: normal; }
+/* Logo Autoleas (biele písmo na tmavom podklade, zo screenshotu – nahradiť originálom PNG/SVG) */
+.logo { flex-direction: column; align-items: flex-start; gap: 6px; }
+.logo-obr { display: block; width: 168px; height: auto; border-radius: 10px; }
+.logo small { padding-left: 2px; }

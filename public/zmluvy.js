@@ -576,8 +576,7 @@ stranky.davka = async () => {
         : `<div class="prazdne">Za ${mesiacText(d.mesiac)} nie je čo fakturovať. Všetky zmluvy sú vyfakturované.</div>`}
       <div class="suhrn" style="margin-top:12px; display:flex; align-items:center; gap:12px; flex-wrap:wrap">
         <div>Vybrané: <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov, spolu <b>${eur(suma(vybrane))}</b></div><span class="spacer"></span>
-        <button id="dv-vystavit" ${vybrane.length ? '' : 'disabled'}>Vystaviť dávku</button>
-        <button class="hlavne" id="dv-vystavit-xml" ${vybrane.length ? '' : 'disabled'} title="Vystaví doklady a hneď ich uloží do XML pre POHODU">Vystaviť a stiahnuť XML</button>
+        <button class="hlavne" id="dv-vystavit" ${vybrane.length ? '' : 'disabled'}>Vystaviť dávku</button>
       </div>
       <p class="tlmene">Vystavené doklady sa objavia vo Faktúrach a v Exporte do POHODY. Rovnaký mesiac sa nedá vyfakturovať dvakrát: systém vždy fakturuje iba rozdiel oproti tomu, čo už bolo vyfakturované.</p>
     </div>
@@ -621,10 +620,9 @@ stranky.davka = async () => {
       const vystavene = `Vystavené: ${r.faktury.map((f) => `${f.typ === 'dobropis' ? 'dobropis' : 'faktúra'} ${f.cislo}`).join(', ')}.`;
       davkaVyber = null;
       if (sXml) return exportujAStiahni(r.faktury.map((f) => f.id), vystavene);
-      hlasenie(`${vystavene} Nájdete ich v Exporte do POHODY.`, 'ok');
+      hlasenie(`${vystavene} Pred exportom do POHODY ich skontrolujte v Náhľade faktúr.`, 'ok');
       zobraz();
     } catch (e) { hlasenie(e.message, 'chyba'); }
   };
   $('#dv-vystavit').onclick = () => vystavDavku(false);
-  $('#dv-vystavit-xml').onclick = () => vystavDavku(true);
 };
