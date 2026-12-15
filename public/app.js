@@ -40,6 +40,41 @@ const STAV_PRENAJMU = {
   ukonceny: ['Ukončený', 's-zeleny'],
   zruseny: ['Zrušený', 's-sivy'],
 };
+// Režim DPH zmluvy / krátkodobého prenájmu
+const REZIM_DPH = {
+  standard: ['S DPH 23 % (slovenská DPH)', 's-sivy'],
+  prenesenie_eu: ['Bez DPH – prenesenie daňovej povinnosti (firma z EÚ)', 's-modry'],
+  mimo_eu: ['Bez DPH – firma mimo EÚ', 's-modry'],
+};
+const REZIM_KRATKO = { standard: 'S DPH', prenesenie_eu: 'Bez DPH (prenesenie)', mimo_eu: 'Bez DPH (mimo EÚ)' };
+const KRAJINY_EU = ['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'GR', 'ES', 'FI', 'FR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK'];
+// Ktoré režimy DPH pripadajú do úvahy pre odberateľa (konečnú kontrolu robí databáza)
+function rezimyPre(o) {
+  if (!o || o.typ !== 'firma' || !o.krajina || o.krajina === 'SK') return ['standard'];
+  return KRAJINY_EU.includes(o.krajina) ? ['standard', 'prenesenie_eu'] : ['standard', 'mimo_eu'];
+}
+// Pole „DPH“ do formulára zmluvy a krátkodobého prenájmu
+function poleRezimuDph(zvoleny = 'standard') {
+  return `<div class="pole"><label>DPH</label><select name="rezim_dph">${Object.entries(REZIM_DPH).map(([k, [n]]) => `<option value="${k}" ${k === zvoleny ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <div class="tlmene" id="rezim-info"></div></div>`;
+}
+// Po zmene odberateľa alebo termínu ponúkne iba možné režimy a vysvetlí ich (dni = dĺžka nájmu, null = neurčito)
+function obnovRezimDph(el, o, dni) {
+  const sel = $('[name=rezim_dph]', el); if (!sel) return;
+  const povolene = rezimyPre(o);
+  [...sel.options].forEach((op) => { op.hidden = op.disabled = !povolene.includes(op.value); });
+  if (!povolene.includes(sel.value)) sel.value = 'standard';
+  sel.disabled = povolene.length === 1;
+  const info = $('#rezim-info', el);
+  info.innerHTML = povolene.length === 1
+    ? (o && o.krajina && o.krajina !== 'SK' ? 'Zahraničnej fyzickej osobe sa fakturuje so slovenskou DPH (dlhodobý nájom konzultujte s účtovníčkou).' : 'Slovenskému odberateľovi vždy so slovenskou DPH.')
+    : sel.value !== 'standard' && dni !== null && dni !== undefined && dni <= 30
+      ? '<span style="color:var(--cervena)">Nájom do 30 dní sa zdaňuje na Slovensku. Bez DPH sa dá fakturovať až nájom dlhší ako 30 dní.</span>'
+      : sel.value === 'prenesenie_eu' ? `Na faktúre bude text „Prenesenie daňovej povinnosti“. ${o.ic_dph_overene ? `IČ DPH ${esc(o.ic_dph)} je overené vo VIES.` : '<span style="color:var(--cervena)">IČ DPH odberateľa nie je overené vo VIES (overte ho v karte odberateľa).</span>'}`
+      : sel.value === 'mimo_eu' ? 'Na faktúre bude text, že služba nepodlieha DPH v SR (miesto dodania mimo SR).'
+      : 'Zahraničná firma: bez DPH sa dá fakturovať iba nájom dlhší ako 30 dní.';
+}
+
 const STAV_AUTA = { aktivne: ['V prevádzke', 's-zeleny'], servis: ['V servise', 's-oranzovy'], vyradene: ['Vyradené', 's-sivy'] };
 const stitok = ([text, trieda]) => `<span class="stitok ${trieda}">${esc(text)}</span>`;
 const EFAKTURA = { prijima: ['Prijíma e-faktúry', 's-zeleny'], neprijima: ['Neprijíma (nie je v Peppol)', 's-oranzovy'], neovereny: ['Neoverené', 's-sivy'] };
@@ -153,7 +188,7 @@ stranky.prehlad = async () => {
 
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Prehľad</h1><div class="podnadpis">Stav k ${datum(dnes())}</div></div>
-      <button class="hlavne" id="novy">+ Nový prenájom</button></div>
+      <div><button id="nova-zmluva">+ Nová zmluva</button> <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div></div>
     ${poTermine.length ? `<div class="chyba-box"><b>Po termíne vrátenia (${poTermine.length}):</b> ${poTermine.map((r) => `${esc(r.znacka)} ${esc(r.model)} ${esc(r.ecv || '')} – ${esc(r.odberatel)}, malo sa vrátiť ${datum(r.datum_do)}`).join('; ')}.
       Ak auto už prišlo, zapíšte <b>Vrátenie auta</b> so skutočným dňom. Ak si ho klient nechá dlhšie, prenájom <b>Predĺžte</b>. <a href="#prenajmy">Prejsť na prenájmy →</a></div>` : ''}
     <div class="mriezka kpi">
@@ -191,6 +226,7 @@ stranky.prehlad = async () => {
       </div>
     </div>`;
   $('#novy').onclick = () => novyPrenajom();
+  $('#nova-zmluva').onclick = () => novaZmluva();
   obsah.querySelectorAll('[data-fakturovat]').forEach((b) => { b.onclick = () => vystavFakturu(b.dataset.fakturovat); });
 };
 
@@ -211,8 +247,8 @@ stranky.prenajmy = async () => {
     !hladat || `${r.odberatel} ${r.ecv} ${r.znacka} ${r.model}`.toLowerCase().includes(hladat.toLowerCase()));
 
   obsah.innerHTML = `
-    <div class="hlavicka"><div><h1>Prenájmy</h1><div class="podnadpis">Evidencia prenájmov áut a ich fakturácia</div></div>
-      <button class="hlavne" id="novy">+ Nový prenájom</button></div>
+    <div class="hlavicka"><div><h1>Krátkodobé prenájmy</h1><div class="podnadpis">Prenájom auta na pár dní alebo týždňov, fakturuje sa naraz po vrátení auta. Dlhodobý nájom s mesačnou fakturáciou patrí do Zmlúv.</div></div>
+      <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div>
     <div class="filtre">
       ${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterPrenajmov ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}
       <input id="hladat-p" class="hladat" placeholder="Hľadať odberateľa alebo auto…" value="${esc(hladat)}">
@@ -427,6 +463,7 @@ async function novyPrenajom(existujuci) {
       <div class="pole"><label>Denná sadzba bez DPH (€) *</label><input type="number" step="0.01" min="0" name="denna_sadzba" value="${e.denna_sadzba ?? ''}"></div>
       <div class="pole"><label>Poznámka</label><input name="poznamka" value="${esc(e.poznamka || '')}"></div>
     </div>
+    ${poleRezimuDph(e.rezim_dph || 'standard')}
     <div class="suhrn" id="suhrn"></div>`;
 
   const ulozit = async (ctx) => {
@@ -434,26 +471,27 @@ async function novyPrenajom(existujuci) {
     if (existujuci) await api(`/prenajmy/${existujuci.id}`, { method: 'PUT', body: d });
     else await api('/prenajmy', { method: 'POST', body: d });
     ctx.zavri(true);
-    hlasenie(existujuci ? 'Prenájom bol upravený.' : 'Prenájom bol uložený.', 'ok');
+    hlasenie(existujuci ? 'Krátkodobý prenájom bol upravený.' : 'Krátkodobý prenájom bol uložený.', 'ok');
     zobraz();
   };
   const promise = okno({
-    nadpis: existujuci ? 'Upraviť prenájom' : 'Nový prenájom', telo,
+    nadpis: existujuci ? 'Upraviť krátkodobý prenájom' : 'Nový krátkodobý prenájom', telo,
     tlacidla: [{ text: 'Zrušiť', hodnota: null }, { text: 'Uložiť prenájom', trieda: 'hlavne', akcia: ulozit }],
   });
   const el = [...document.querySelectorAll('.prekrytie')].pop();
   const sel = $('[name=auto_id]', el), od = $('[name=datum_od]', el), doo = $('[name=datum_do]', el), sadzba = $('[name=denna_sadzba]', el);
   let volne = [];
 
+  const odbSel = $('[name=odberatel_id]', el);
   const prepocitaj = () => {
     const dni = od.value && doo.value ? rozdielDni(od.value, doo.value) : 0;
+    obnovRezimDph(el, odberatelia.find((o) => String(o.id) === odbSel.value), dni);
     const s = Number(sadzba.value || 0);
     $('#suhrn', el).innerHTML = dni <= 0 ? '<span style="color:var(--cervena)">Dátum vrátenia musí byť neskôr ako dátum prevzatia.</span>'
       : !sadzba.value ? `<b>${dniText(dni)}</b>. Zadajte dennú sadzbu dohodnutú pre tento prenájom.`
       : `<b>${dniText(dni)}</b> × ${eur(s)} = <b>${eur(dni * s)}</b> bez DPH <span class="tlmene">(cena sa vypočíta pri vystavení faktúry)</span>`
       ;
   };
-  sadzba.oninput = prepocitaj;
   const nacitajVolne = async () => {
     const povodne = sel.value || (existujuci ? String(existujuci.auto_id) : '');
     if (!od.value || !doo.value || doo.value <= od.value) { sel.innerHTML = '<option value="">— najprv zadajte termín —</option>'; prepocitaj(); return; }
@@ -472,6 +510,8 @@ async function novyPrenajom(existujuci) {
   od.onchange = () => { if (doo.value <= od.value) doo.value = pridajDni(od.value, 1); nacitajVolne(); };
   doo.onchange = nacitajVolne;
   sadzba.oninput = prepocitaj;
+  odbSel.addEventListener('change', prepocitaj);
+  $('[name=rezim_dph]', el).addEventListener('change', prepocitaj);
   nacitajVolne();
   return promise;
 }
@@ -540,19 +580,20 @@ stranky.odberatelia = async () => {
   const zoznam = await api('/odberatelia');
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Odberatelia</h1><div class="podnadpis">Firmy, živnostníci a fyzické osoby, ktorým prenajímame autá</div></div>
-      <div><button id="nova-osoba">+ Fyzická osoba</button> <button class="hlavne" id="novy">+ Firma podľa IČO</button></div></div>
+      <div><button id="nova-osoba">+ Fyzická osoba</button> <button id="nova-zahr">+ Zahraničná firma</button> <button class="hlavne" id="novy">+ Firma podľa IČO</button></div></div>
     <div class="karta tabulka-obal"><table>
       <thead><tr><th>Názov / meno</th><th>IČO / DIČ</th><th>IČ DPH</th><th>Adresa</th><th>E-faktúra</th><th></th></tr></thead>
       <tbody>${zoznam.map((o) => `<tr>
-        <td><b>${esc(o.nazov)}</b><div class="tlmene">${o.typ === 'osoba' ? 'Fyzická osoba' : 'Firma / živnostník'}${o.email ? ' · ' + esc(o.email) : ''}</div></td>
-        <td>${o.ico ? esc(o.ico) : '—'}<div class="tlmene">${esc(o.dic || '')}</div></td><td>${esc(o.ic_dph || '—')}</td>
+        <td><b>${esc(o.nazov)}</b><div class="tlmene">${o.typ === 'osoba' ? 'Fyzická osoba' : o.krajina !== 'SK' ? `Zahraničná firma (${esc(o.krajina)})` : 'Firma / živnostník'}${o.email ? ' · ' + esc(o.email) : ''}</div></td>
+        <td>${o.ico ? esc(o.ico) : '—'}<div class="tlmene">${esc(o.dic || '')}</div></td><td>${esc(o.ic_dph || '—')}${o.ic_dph_overene ? `<div class="tlmene">VIES ${datum(o.ic_dph_overene)}</div>` : ''}</td>
         <td class="nowrap">${esc(o.ulica || '')}<div class="tlmene">${esc(o.psc || '')} ${esc(o.mesto || '')}${o.krajina && o.krajina !== 'SK' ? ', ' + esc(o.krajina) : ''}</div></td>
-        <td>${o.typ === 'osoba' ? '<span class="tlmene">netreba (PDF)</span>' : `${stitok(EFAKTURA[o.efaktura])}${o.peppol_id ? `<div class="tlmene">${esc(o.peppol_id)}</div>` : ''}${o.efaktura_overene ? `<div class="tlmene">overené ${datum(o.efaktura_overene)}</div>` : ''}`}</td>
-        <td class="akcie">${o.typ === 'firma' ? `<button class="male" data-overit="${o.id}" title="Overiť, či prijíma e-faktúry (Peppol)">Overiť</button> ` : ''}<button class="male" data-upravit="${o.id}">Upraviť</button> <button class="male" data-historia="${o.id}">História</button> <button class="male nebezpecne" data-zmazat="${o.id}">Zmazať</button></td>
+        <td>${o.typ === 'osoba' ? '<span class="tlmene">netreba (PDF)</span>' : o.krajina !== 'SK' ? '<span class="tlmene">mimo SR</span>' : `${stitok(EFAKTURA[o.efaktura])}${o.peppol_id ? `<div class="tlmene">${esc(o.peppol_id)}</div>` : ''}${o.efaktura_overene ? `<div class="tlmene">overené ${datum(o.efaktura_overene)}</div>` : ''}`}</td>
+        <td class="akcie">${o.typ === 'firma' && o.krajina === 'SK' ? `<button class="male" data-overit="${o.id}" title="Overiť, či prijíma e-faktúry (Peppol)">Overiť</button> ` : ''}<button class="male" data-upravit="${o.id}">Upraviť</button> <button class="male" data-historia="${o.id}">História</button> <button class="male nebezpecne" data-zmazat="${o.id}">Zmazať</button></td>
       </tr>`).join('') || '<tr><td colspan="6" class="prazdne">Zatiaľ žiadni odberatelia.</td></tr>'}</tbody>
     </table></div>`;
   $('#novy').onclick = () => formOdberatel({ typ: 'firma' });
   $('#nova-osoba').onclick = () => formOdberatel({ typ: 'osoba' });
+  $('#nova-zahr').onclick = () => formOdberatel({ typ: 'firma', krajina: '' });
   obsah.querySelectorAll('[data-upravit]').forEach((b) => { b.onclick = () => formOdberatel(zoznam.find((o) => String(o.id) === b.dataset.upravit)); });
   obsah.querySelectorAll('[data-historia]').forEach((b) => { b.onclick = () => oknoHistorie('odberatelia', b.dataset.historia); });
   obsah.querySelectorAll('[data-overit]').forEach((b) => {
@@ -588,7 +629,10 @@ function vysledokRegistra(r) {
 
 function formOdberatel(o = {}, { vnorene = false } = {}) {
   const typ = o.typ || 'firma';
+  // zahraničná firma: krajina iná ako SK (nová zahraničná firma má krajina = '')
+  const zahr = typ === 'firma' && o.krajina !== undefined && o.krajina !== null && o.krajina !== 'SK';
   let overenie = null; // výsledok z registra
+  let vies = null; // overenie IČ DPH zahraničnej firmy
   const pole = (n, l, typInput = 'text', extra = '') => `<div class="pole"><label>${l}</label><input type="${typInput}" name="${n}" value="${esc(o[n] || '')}" ${extra}></div>`;
   const firma = `
     <div class="pole"><label>IČO * <span class="tlmene">– údaje sa doplnia z verejných registrov</span></label>
@@ -598,18 +642,26 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
     ${pole('nazov', 'Obchodné meno *')}
     <div class="riadok3">${pole('dic', 'DIČ')}${pole('ic_dph', 'IČ DPH')}${pole('peppol_id', 'Peppol ID', 'text', 'placeholder="0245:DIČ"')}</div>
     ${pole('register', 'Zápis v registri')}`;
+  const zahranicna = `
+    <div class="riadok"><div class="pole"><label>Krajina * <span class="tlmene">(2 písmená, napr. CZ, AT, DE, HU, UA)</span></label><input name="krajina" value="${esc(o.krajina || '')}" maxlength="2" style="text-transform:uppercase"></div>
+      <div class="pole"><label>IČ DPH <span class="tlmene">(pri firme z EÚ, napr. CZ12345678)</span></label>
+        <div style="display:flex;gap:8px"><input name="ic_dph" value="${esc(o.ic_dph || '')}" style="text-transform:uppercase"><button type="button" id="overit-vies" style="white-space:nowrap">Overiť vo VIES</button></div></div></div>
+    <div id="vysledok-vies">${o.ic_dph_overene ? `<div class="tlmene">IČ DPH overené vo VIES ${datum(o.ic_dph_overene)}.</div>` : ''}</div>
+    ${pole('nazov', 'Obchodné meno *')}
+    ${pole('register', 'Registračné číslo firmy v jej krajine (nepovinné)')}`;
   const osoba = `
     <div class="riadok">${pole('meno', 'Meno *')}${pole('priezvisko', 'Priezvisko *')}</div>`;
   const telo = `
     <input type="hidden" name="typ" value="${typ}">
-    ${typ === 'osoba' ? osoba : firma}
+    ${typ === 'osoba' ? osoba : zahr ? zahranicna : firma}
     ${pole('ulica', 'Ulica a číslo *')}
-    <div class="riadok3">${pole('mesto', 'Mesto / obec *')}${pole('psc', 'PSČ *')}${pole('krajina', 'Krajina', 'text', 'maxlength="2" placeholder="SK"')}</div>
+    <div class="riadok3">${pole('mesto', 'Mesto / obec *')}${pole('psc', 'PSČ *')}${zahr ? '' : pole('krajina', 'Krajina', 'text', 'maxlength="2" placeholder="SK"')}</div>
+    ${zahr ? '<p class="tlmene">Zahraničnej firme sa krátkodobý nájom (do 30 dní) fakturuje so slovenskou DPH. Bez DPH (prenesenie daňovej povinnosti) sa dá fakturovať až nájom dlhší ako 30 dní a pri firme z EÚ iba s platným IČ DPH overeným vo VIES.</p>' : ''}
     <div class="riadok">${pole('email', 'E-mail', 'email')}${pole('telefon', 'Telefón')}</div>
     ${typ === 'osoba' ? '<p class="tlmene">Fyzickej osobe (nepodnikateľovi) sa e-faktúra neposiela, faktúra sa jej dáva ako PDF alebo na papieri. Ukladáme iba údaje potrebné na faktúru.</p>' : ''}`;
 
   const promise = okno({
-    nadpis: o.id ? 'Upraviť odberateľa' : typ === 'osoba' ? 'Nová fyzická osoba' : 'Nová firma / živnostník',
+    nadpis: o.id ? 'Upraviť odberateľa' : typ === 'osoba' ? 'Nová fyzická osoba' : zahr ? 'Nová zahraničná firma' : 'Nová firma / živnostník',
     telo,
     tlacidla: [{ text: 'Zrušiť' }, {
       text: 'Uložiť', trieda: 'hlavne',
@@ -617,7 +669,13 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
         const d = formData(ctx.el);
         if (!d.krajina) d.krajina = 'SK';
         if (typ === 'osoba' && (!d.meno.trim() || !d.priezvisko.trim())) throw new Error('Vyplňte meno aj priezvisko.');
-        if (typ === 'firma' && (!d.ico.trim() || !d.nazov.trim())) throw new Error('Vyplňte IČO a obchodné meno (najjednoduchšie cez Vyhľadať v registri).');
+        if (zahr) {
+          d.krajina = (d.krajina || '').trim().toUpperCase();
+          if (!/^[A-Z]{2}$/.test(d.krajina) || d.krajina === 'SK') throw new Error('Zadajte krajinu firmy ako 2 písmená (napr. CZ, AT, DE). Slovenskú firmu založte cez „Firma podľa IČO“.');
+          if (!d.nazov.trim()) throw new Error('Vyplňte obchodné meno.');
+          d.ic_dph = (d.ic_dph || '').replace(/[\s.-]/g, '').toUpperCase();
+          d.ic_dph_overene = vies && vies.platne && vies.ic_dph === d.ic_dph ? vies.overene : (d.ic_dph && d.ic_dph === (o.ic_dph || '') ? o.ic_dph_overene || null : null);
+        } else if (typ === 'firma' && (!d.ico.trim() || !d.nazov.trim())) throw new Error('Vyplňte IČO a obchodné meno (najjednoduchšie cez Vyhľadať v registri).');
         if (!d.ulica.trim() || !d.mesto.trim() || !d.psc.trim()) throw new Error('Vyplňte adresu (ulica, mesto, PSČ).');
         if (overenie && overenie.efaktura) d.efaktura = overenie.efaktura.stav;
         d.zdroj_udajov = overenie ? (overenie.zdroje || []).join(', ') : (o.zdroj_udajov || 'ručne');
@@ -627,6 +685,23 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
     }],
   });
   const el = [...document.querySelectorAll('.prekrytie')].pop();
+  const btnVies = $('#overit-vies', el);
+  if (btnVies) {
+    btnVies.onclick = async () => {
+      const ic = $('[name=ic_dph]', el).value.replace(/[\s.-]/g, '').toUpperCase();
+      btnVies.disabled = true; btnVies.textContent = 'Overujem…';
+      try {
+        vies = await api(`/vies?ic_dph=${encodeURIComponent(ic)}`);
+        const box = $('#vysledok-vies', el);
+        if (vies.platne) {
+          box.innerHTML = `<div class="vysledok-ok" style="margin-bottom:8px">${stitok(['Platné IČ DPH (VIES)', 's-zeleny'])} ${esc(vies.nazov || '')}${vies.adresa ? `<div class="tlmene">${esc(vies.adresa)}</div>` : ''}</div>`;
+          const n = $('[name=nazov]', el); if (n && !n.value && vies.nazov) n.value = vies.nazov;
+          const k = $('[name=krajina]', el); if (k && !k.value && vies.krajina) k.value = vies.krajina;
+        } else box.innerHTML = `<div class="chyba-box">${esc(vies.chyba || 'IČ DPH nie je platné (VIES). Bez DPH sa takejto firme fakturovať nedá.')}</div>`;
+      } catch (e) { $('#vysledok-vies', el).innerHTML = `<div class="chyba-box">${esc(e.message)}</div>`; }
+      finally { btnVies.disabled = false; btnVies.textContent = 'Overiť vo VIES'; }
+    };
+  }
   const btn = $('#hladat-ico', el);
   if (btn) {
     const nastav = (k, v) => { const i = $(`[name=${k}]`, el); if (i && v) i.value = v; };
@@ -874,7 +949,7 @@ async function oknoHistorie(tabulka, id) {
 let filterHistorie = '';
 stranky.historia = async () => {
   const riadky = await api(`/historia?limit=300${filterHistorie ? '&tabulka=' + filterHistorie : ''}`);
-  const filtre = { '': 'Všetko', faktury: 'Faktúry', zmluvy: 'Zmluvy', prenajmy: 'Prenájmy', odberatelia: 'Odberatelia', auta: 'Autá' };
+  const filtre = { '': 'Všetko', faktury: 'Faktúry', zmluvy: 'Zmluvy', prenajmy: 'Krátkodobé prenájmy', odberatelia: 'Odberatelia', auta: 'Autá' };
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>História zmien</h1><div class="podnadpis">Kto, kedy a čo zmenil alebo vyfakturoval. Záznamy sa nedajú upraviť ani zmazať.</div></div></div>
     <div class="filtre">${Object.entries(filtre).map(([k, n]) => `<button data-filter="${k}" class="${k === filterHistorie ? 'zvoleny' : ''}">${n}</button>`).join('')}</div>
@@ -886,17 +961,30 @@ stranky.historia = async () => {
 stranky.auta = async () => {
   const [zoznam, prenajmy, useky] = await Promise.all([api('/auta'), api('/prenajmy'), api('/zmluvy-auta')]);
   const d = dnes();
-  const teraz = (a) => prenajmy.find((r) => r.auto_id === a.id && (r.stav === 'aktivny' || (r.stav !== 'zruseny' && r.datum_od <= d && r.datum_do > d)))
-    || useky.filter((u) => u.auto_id === a.id && u.datum_od <= d && (!u.datum_do || u.datum_do >= d))
-      .map((u) => ({ odberatel: u.odberatel, zmluva: u.zmluva_cislo, datum_do: u.datum_do }))[0];
+  // Cena nie je vlastnosťou auta: ukazujeme cenu z aktuálnej zmluvy (mesačne) alebo krátkodobého prenájmu (za deň).
+  const zPrenajmu = (r) => ({ odberatel: r.odberatel, datum_od: r.datum_od, datum_do: r.datum_do, po_termine: r.po_termine, cena: r.denna_sadzba, za: 'deň', krat: true });
+  const zUseku = (u) => ({ odberatel: u.odberatel, zmluva: u.zmluva_cislo, zmluva_id: u.zmluva_id, datum_od: u.datum_od, datum_do: u.datum_do, cena: u.mesacna_cena, za: 'mesiac' });
+  const teraz = (a) => {
+    const r = prenajmy.find((x) => x.auto_id === a.id && (x.stav === 'aktivny' || (x.stav !== 'zruseny' && x.datum_od <= d && x.datum_do > d)));
+    if (r) return zPrenajmu(r);
+    const u = useky.find((x) => x.auto_id === a.id && x.datum_od <= d && (!x.datum_do || x.datum_do >= d));
+    return u ? zUseku(u) : null;
+  };
+  const dalsie = (a) => [
+    ...prenajmy.filter((x) => x.auto_id === a.id && x.stav === 'rezervacia' && x.datum_od > d).map(zPrenajmu),
+    ...useky.filter((x) => x.auto_id === a.id && x.datum_od > d).map(zUseku),
+  ].sort((x, y) => (x.datum_od < y.datum_od ? -1 : 1))[0];
+  const cenaText = (t) => `<b>${eur(t.cena)}</b> <span class="tlmene">/ ${t.za}</span>`;
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Autá</h1><div class="podnadpis">Vozový park na prenájom. Auto je určené číslom VIN, EČV sa môže meniť.</div></div>
       <button class="hlavne" id="novy">+ Nové auto</button></div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>EČV</th><th>Auto</th><th>VIN</th><th>Dnes</th><th></th></tr></thead>
-      <tbody>${zoznam.map((a) => { const t = teraz(a); return `<tr>
-        <td class="nowrap"><b>${esc(a.ecv || '—')}</b></td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}</td><td><code>${esc(a.vin)}</code></td>
-        <td>${t ? `${stitok([t.zmluva ? 'Na zmluve' : 'Prenajaté', 's-oranzovy'])}<div class="tlmene orez" style="max-width:220px" title="${esc(t.odberatel)}">${esc(t.odberatel)}</div><div class="tlmene">${t.zmluva ? esc(t.zmluva) + ' · ' : ''}${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</div>${t.po_termine ? stitok(['Po termíne vrátenia', 's-cerveny']) : ''}` : a.stav === 'aktivne' ? stitok(['Voľné', 's-zeleny']) : stitok(STAV_AUTA[a.stav])}</td>
+      <thead><tr><th>EČV</th><th>Auto / VIN</th><th>Dnes</th><th class="cislo">Aktuálna cena bez DPH</th><th></th></tr></thead>
+      <tbody>${zoznam.map((a) => { const t = teraz(a), n = dalsie(a); return `<tr>
+        <td class="nowrap"><b>${esc(a.ecv || '—')}</b></td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}<div class="tlmene"><code>${esc(a.vin)}</code></div></td>
+        <td>${t ? `${stitok([t.zmluva ? 'Na zmluve' : 'Krátkodobý prenájom', 's-oranzovy'])}<div class="tlmene orez" style="max-width:220px" title="${esc(t.odberatel)}">${esc(t.odberatel)}</div><div class="tlmene">${t.zmluva ? esc(t.zmluva) + ' · ' : ''}${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</div>${t.po_termine ? stitok(['Po termíne vrátenia', 's-cerveny']) : ''}` : a.stav === 'aktivne' ? stitok(['Voľné', 's-zeleny']) : stitok(STAV_AUTA[a.stav])}</td>
+        <td class="cislo nowrap">${t ? `${cenaText(t)}<div class="tlmene">${t.zmluva ? 'mesačná cena zo zmluvy' : 'denná sadzba prenájmu'}</div>` : '<span class="tlmene">—</span>'}
+          ${n ? `<div class="tlmene" title="${esc(n.odberatel)}">ďalej od ${datum(n.datum_od)}: ${eur(n.cena)} / ${n.za}${n.zmluva ? ` (${esc(n.zmluva)})` : ''}</div>` : ''}</td>
         <td class="akcie"><button class="male" data-upravit="${a.id}">Upraviť</button> <button class="male" data-historia="${a.id}">História</button> <button class="male nebezpecne" data-zmazat="${a.id}">Zmazať</button></td>
       </tr>`; }).join('') || '<tr><td colspan="5" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}</tbody>
     </table></div>`;
@@ -964,6 +1052,8 @@ stranky.nastavenia = async () => {
         <h2 style="margin-top:8px">Export do POHODY</h2>
         <p class="tlmene">Číselný rad ani predkontácia sa zatiaľ neposielajú – číslo faktúry a predkontáciu určí POHODA podľa nastavení účtovnej jednotky Autoleas. Skratky nižšie musia existovať v číselníkoch vašej POHODY.</p>
         <div class="riadok3">${pole('pohoda_clenenie_dph', 'Členenie DPH')}${pole('pohoda_kvdph_platca', 'KV DPH – platiteľ')}${pole('pohoda_kvdph_neplatca', 'KV DPH – neplatiteľ')}</div>
+        <div class="riadok">${pole('pohoda_clenenie_prenesenie', 'Členenie DPH – prenesenie (EÚ)')}${pole('pohoda_clenenie_mimo_eu', 'Členenie DPH – firma mimo EÚ')}</div>
+        <p class="tlmene">Skratky členenia pre faktúry bez DPH sú <span class="predpoklad">PREDPOKLAD</span>, potvrďte ich s účtovníčkou podľa číselníka POHODY. KV DPH sa pri faktúrach bez DPH neposiela.</p>
         <div class="riadok">${pole('pohoda_konst_symbol', 'Konštantný symbol (nepovinné)')}
           <div class="pole"><label>Prepojiť s adresárom POHODY podľa IČO</label><select name="pohoda_prepojit_adresar"><option value="nie">nie</option><option value="ano" ${n.pohoda_prepojit_adresar === 'ano' ? 'selected' : ''}>áno</option></select></div></div>
         <button class="hlavne" id="ulozit">Uložiť nastavenia</button>
@@ -984,6 +1074,7 @@ stranky.nastavenia = async () => {
             <li><b>Vystaviť a stiahnuť XML</b> vystaví doklad rovnako ako bežne (všetky kontroly, história) a hneď ho uloží do XML pre POHODU. Doklad sa potom už neexportuje znova.</li>
             <li>Aplikácia <b>nesleduje úhrady ani splatnosti</b>. Platby, výpisy z banky a upomienky ostávajú v POHODE. Splatnosť (${esc(n.splatnost_dni)} dní) sa iba zapíše do XML.</li>
             <li>DPH ${esc(n.dph_sadzba)} % sa počíta zo <b>súčtu základov</b> na faktúre a zaokrúhľuje na centy (matematicky). Rovnako to robí POHODA pri nastavení „Zaokrúhliť súčet DPH v každej sadzbe“, ktoré aplikácia posiela v XML, a aj e-faktúra (EN 16931). Celková suma dokladu sa nezaokrúhľuje. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li><b>Bez DPH</b> sa dá fakturovať iba zahraničnej firme a iba nájom dlhší ako 30 dní: firme z EÚ s platným IČ DPH ako <b>prenesenie daňovej povinnosti</b> (§ 15 ods. 1 a § 74 ods. 1 písm. m zákona o DPH, súhrnný výkaz), firme mimo EÚ ako službu mimo SR. Krátkodobý nájom do 30 dní sa zdaňuje tam, kde sa auto odovzdá, teda na Slovensku s DPH, aj pri zahraničnom klientovi (§ 16 ods. 2). Režim DPH sa nastaví pri zmluve alebo krátkodobom prenájme; po vyfakturovaní sa už nedá zmeniť. <span class="predpoklad">PREDPOKLAD</span> (auto sa vždy odovzdáva na Slovensku)</li>
             <li><b>EČV</b> sa zapisuje v tvare <b>AA 111AA</b> a je povinné (okrem vyradených áut). <b>VIN</b> musí mať 17 znakov.</li>
             <li>Aplikácia dáva faktúram interné čísla za sebou (napr. 20260001). <b>Číslo faktúry a variabilný symbol pridelí POHODA</b> pri importe z číselného radu Autoleas.</li>
             <li>Každá faktúra sa do POHODY exportuje iba raz. Stiahnutú dávku je možné stiahnuť znova v rovnakom znení.</li>

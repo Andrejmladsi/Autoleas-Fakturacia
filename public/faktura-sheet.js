@@ -8,6 +8,11 @@
   const datum = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('.') : '');
   const dash = '—';
 
+  // Text na faktúre bez slovenskej DPH (rovnaký ide do XML pre POHODU)
+  const TEXT_REZIMU = {
+    prenesenie_eu: 'Prenesenie daňovej povinnosti. Miesto dodania služby podľa § 15 ods. 1 zákona č. 222/2004 Z. z. o DPH (čl. 44 a 196 smernice 2006/112/ES), daň odvedie príjemca služby.',
+    mimo_eu: 'Služba nepodlieha DPH v SR, miesto dodania je mimo SR podľa § 15 ods. 1 zákona č. 222/2004 Z. z. o DPH.',
+  };
   window.vykresliFakturu = function (data, moznosti = {}) {
     const f = data.faktura, o = data.odberatel || {}, d = data.dodavatel || {}, n = data.nastavenia || {};
     const navrh = moznosti.navrh || !f.cislo;
@@ -63,6 +68,7 @@
           <tbody>${polozky.map((p) => `<tr><td class="itext">${esc(p.popis)}</td><td class="n">${num(p.mnozstvo)}</td><td>${esc(p.jednotka)}</td>
             <td class="n">${money(p.cena_jednotkova)}</td><td class="n">${num(sadzba)}%</td><td class="n">${money(p.dph)}</td><td class="n">${money(p.spolu)}</td></tr>`).join('')}</tbody>
         </table></div>
+        ${TEXT_REZIMU[f.rezim_dph] ? `<div class="inv-rezim">${esc(TEXT_REZIMU[f.rezim_dph])}</div>` : ''}
         <div class="inv-sum"><table>
           <tr><td>Súčet</td><td class="n">${money(f.zaklad)}</td><td></td><td class="n">${money(f.dph)}</td><td class="n">${money(f.spolu)}</td></tr>
           <tr class="due"><td>${dobropis ? 'SPOLU NA VRÁTENIE' : 'SPOLU NA ÚHRADU'}</td><td></td><td></td><td></td><td class="n">${money(f.spolu)} €</td></tr></table></div>

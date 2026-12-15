@@ -17,6 +17,12 @@ const skrat = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim();
 const suma = (n) => Number(n).toFixed(2);
 const sk = (iso) => String(iso).slice(0, 10).split('-').reverse().join('.');
 
+// Text, ktorý musí byť na faktúre bez slovenskej DPH
+const TEXT_REZIMU = {
+  prenesenie_eu: 'Prenesenie daňovej povinnosti. Miesto dodania služby podľa § 15 ods. 1 zákona č. 222/2004 Z. z. o DPH (čl. 44 a 196 smernice 2006/112/ES), daň odvedie príjemca služby.',
+  mimo_eu: 'Služba nepodlieha DPH v SR, miesto dodania je mimo SR podľa § 15 ods. 1 zákona č. 222/2004 Z. z. o DPH.',
+};
+
 // Kontroly pred exportom. Vráti { chyby: [...], upozornenia: [...] } pre jednu faktúru.
 function skontroluj(f, polozky, n) {
   const chyby = [], upozornenia = [];
@@ -30,9 +36,18 @@ function skontroluj(f, polozky, n) {
   if (String(f.datum_vystavenia) < '2025-01-01') chyby.push('Faktúry vystavené pred 1. 1. 2025 sa neexportujú (iné sadzby DPH).');
   if (!(Number(f.dph_sadzba) in SADZBY)) chyby.push(`Sadzbu DPH ${f.dph_sadzba} % POHODA nepozná.`);
   if (!polozky.length) chyby.push('Faktúra nemá položky.');
-  if (o.typ === 'firma' && !/^\d{8}$/.test(o.ico || '')) chyby.push('Odberateľ (firma) nemá platné IČO.');
+  const zahranicny = o.krajina && o.krajina !== 'SK';
+  if (o.typ === 'firma' && !zahranicny && !/^\d{8}$/.test(o.ico || '')) chyby.push('Odberateľ (firma) nemá platné IČO.');
+  const rezim = f.rezim_dph || 'standard';
+  if (rezim !== 'standard') {
+    if (Number(f.dph) !== 0 || Number(f.dph_sadzba) !== 0) chyby.push('Faktúra bez DPH má nenulovú DPH.');
+    if (rezim === 'prenesenie_eu' && !o.ic_dph) chyby.push('Prenesenie daňovej povinnosti: odberateľovi chýba IČ DPH.');
+    if (rezim === 'prenesenie_eu' && !o.ic_dph_overene) upozornenia.push('IČ DPH odberateľa nebolo overené vo VIES. Overte ho v karte odberateľa.');
+    if (rezim === 'prenesenie_eu') upozornenia.push('Bez DPH – prenesenie daňovej povinnosti: patrí do súhrnného výkazu (nie do KV DPH).');
+    if (rezim === 'mimo_eu') upozornenia.push('Bez DPH – odberateľ mimo EÚ: nepatrí do súhrnného výkazu ani KV DPH.');
+  }
   if (!o.ulica || !o.mesto || !o.psc) chyby.push('Odberateľovi chýba adresa.');
-  if (o.krajina && o.krajina !== 'SK') upozornenia.push('Zahraničný odberateľ: skontrolujte v POHODE členenie DPH.');
+  if (zahranicny && rezim === 'standard') upozornenia.push('Zahraničný odberateľ so slovenskou DPH (krátkodobý nájom alebo fyzická osoba).');
   if (!/^\d{8}$/.test((f.dodavatel_udaje || {}).dodavatel_ico || '')) chyby.push('V nastaveniach chýba platné IČO vašej firmy (dodávateľa).');
   return { chyby, upozornenia };
 }
@@ -75,7 +90,10 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
   faktury.forEach((f, i) => {
     const o = f.odberatel_udaje || {};
     const polozky = polozkyPodla[f.id] || [];
-    const kvdph = o.ic_dph ? n.pohoda_kvdph_platca : n.pohoda_kvdph_neplatca;
+    const rezim = f.rezim_dph || 'standard';
+    // Faktúra bez slovenskej DPH nepatrí do kontrolného výkazu, KV DPH sa neposiela.
+    const kvdph = rezim !== 'standard' ? null : o.ic_dph ? n.pohoda_kvdph_platca : n.pohoda_kvdph_neplatca;
+    const clenenie = rezim === 'prenesenie_eu' ? n.pohoda_clenenie_prenesenie : rezim === 'mimo_eu' ? n.pohoda_clenenie_mimo_eu : n.pohoda_clenenie_dph;
     const dobropis = f.typ === 'dobropis';
     const obdobie = f.obdobie ? ` za ${sk(f.obdobie).slice(3)}`.replace('.', '/') : '';
     const textHlavicky = skrat(
@@ -94,7 +112,7 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
     L.push(`        <inv:dateAccounting>${f.datum_dodania}</inv:dateAccounting>`);
     L.push(`        <inv:dateDue>${f.datum_splatnosti}</inv:dateDue>`);
     // Predkontácia sa neposiela – POHODA použije predvolenú.
-    ref('inv:classificationVAT', n.pohoda_clenenie_dph, '        ');
+    ref('inv:classificationVAT', clenenie, '        ');
     ref('inv:classificationKVDPH', kvdph, '        ');
     L.push(`        <inv:text>${esc(textHlavicky)}</inv:text>`);
     L.push('        <inv:partnerIdentity>');
@@ -116,6 +134,7 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
     L.push('        <inv:paymentType><typ:paymentType>draft</typ:paymentType></inv:paymentType>');
     if (n.pohoda_konst_symbol) L.push(`        <inv:symConst>${esc(n.pohoda_konst_symbol)}</inv:symConst>`);
     const zdroj = f.zmluva_id ? `zmluva ${f.zmluva_cislo}${dobropis ? `, k faktúre ${f.povodna_cislo || '—'}` : ''}` : `prenájom #${f.prenajom_id}`;
+    if (TEXT_REZIMU[rezim]) L.push(`        <inv:note>${esc(TEXT_REZIMU[rezim])}</inv:note>`);
     L.push(`        <inv:intNote>${esc(`Autoleas Fakturácia, interné číslo ${f.cislo}, dávka ${davka}, ${zdroj}, vystavil ${f.vystavil || '—'}`)}</inv:intNote>`);
     L.push('      </inv:invoiceHeader>');
     L.push('      <inv:invoiceDetail>');
@@ -148,4 +167,4 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
   return L.join('\r\n') + '\r\n';
 }
 
-module.exports = { vytvorXml, skontroluj, idDavky, sk };
+module.exports = { vytvorXml, skontroluj, idDavky, sk, TEXT_REZIMU };

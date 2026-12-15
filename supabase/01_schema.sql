@@ -130,6 +130,9 @@ insert into public.nastavenia (kluc, hodnota) values
   ('pohoda_clenenie_dph',      'UD'),
   ('pohoda_kvdph_platca',      'A1'),
   ('pohoda_kvdph_neplatca',    'D2'),
+  -- Faktúry bez DPH (verzia 10). Skratky treba potvrdiť s účtovníčkou podľa číselníka POHODY.
+  ('pohoda_clenenie_prenesenie', 'UDzahrSl'),
+  ('pohoda_clenenie_mimo_eu',    'UN'),
   ('pohoda_konst_symbol',      ''),
   ('pohoda_prepojit_adresar',  'nie')
 on conflict (kluc) do nothing;
@@ -404,6 +407,74 @@ create table if not exists public.zmluvy_prilohy (
 );
 create index if not exists ix_prilohy_zmluva on public.zmluvy_prilohy(zmluva_id);
 
+-- ---------- Režim DPH (verzia 10) -------------------------------------
+-- standard      = slovenská DPH (vždy pri slovenskom odberateľovi a pri krátkodobom nájme do 30 dní,
+--                 lebo ten sa zdaňuje tam, kde sa auto odovzdá – § 16 ods. 2 zákona o DPH)
+-- prenesenie_eu = dlhodobý nájom (viac ako 30 dní) firme registrovanej pre DPH v inom štáte EÚ:
+--                 miesto dodania je u odberateľa (§ 15 ods. 1), faktúra bez DPH s textom
+--                 „prenesenie daňovej povinnosti“ (§ 74 ods. 1 písm. m), uvádza sa v súhrnnom výkaze
+-- mimo_eu       = dlhodobý nájom firme mimo EÚ: miesto dodania mimo SR (§ 15 ods. 1), bez DPH
+-- Dlhodobý nájom zahraničnej FYZICKEJ osobe sa zdaňuje v jej štáte (§ 16 ods. 2) – aplikácia ho nepodporuje.
+alter table public.zmluvy   add column if not exists rezim_dph text not null default 'standard';
+alter table public.prenajmy add column if not exists rezim_dph text not null default 'standard';
+alter table public.zmluvy   drop constraint if exists zmluvy_rezim_dph_check;
+alter table public.zmluvy   add constraint zmluvy_rezim_dph_check check (rezim_dph in ('standard','prenesenie_eu','mimo_eu'));
+alter table public.prenajmy drop constraint if exists prenajmy_rezim_dph_check;
+alter table public.prenajmy add constraint prenajmy_rezim_dph_check check (rezim_dph in ('standard','prenesenie_eu','mimo_eu'));
+-- IČ DPH zahraničnej firmy overené vo VIES (kedy)
+alter table public.odberatelia add column if not exists ic_dph_overene timestamptz;
+alter table public.faktury  add column if not exists rezim_dph text not null default 'standard';
+-- Zahraničná firma nemá slovenské IČO ani DIČ.
+alter table public.odberatelia drop constraint if exists odberatel_firma;
+alter table public.odberatelia add constraint odberatel_firma check (typ <> 'firma' or ico is not null or krajina <> 'SK');
+
+create or replace function public._krajina_eu(k text) returns boolean language sql immutable as $$
+  select k = any (array['AT','BE','BG','CY','CZ','DE','DK','EE','GR','ES','FI','FR','HR','HU','IE','IT','LT','LU','LV','MT','NL','PL','PT','RO','SE','SI','SK'])
+$$;
+
+-- PRAVIDLÁ režimu DPH. p_dni = dĺžka nájmu v dňoch (null = na dobu neurčitú).
+create or replace function public._over_rezim_dph(p_rezim text, p_odberatel_id bigint, p_dni int)
+returns void language plpgsql stable set search_path = public as $$
+declare
+  o public.odberatelia;
+  v_pred text;
+begin
+  if coalesce(p_rezim, 'standard') = 'standard' then return; end if;
+  select * into o from public.odberatelia where id = p_odberatel_id;
+  if o.typ <> 'firma' then
+    raise exception 'Bez DPH sa dá fakturovať iba firme (podnikateľovi). Fyzickej osobe sa fakturuje so slovenskou DPH; dlhodobý nájom zahraničnej fyzickej osobe treba riešiť s účtovníčkou.';
+  end if;
+  if o.krajina = 'SK' then
+    raise exception 'Slovenskému odberateľovi sa nájom auta fakturuje vždy so slovenskou DPH.';
+  end if;
+  if p_dni is not null and p_dni <= 30 then
+    raise exception 'Krátkodobý nájom (najviac 30 dní) sa zdaňuje tam, kde sa auto odovzdá, teda na Slovensku s DPH, aj keď je klient zo zahraničia (§ 16 ods. 2 zákona o DPH). Bez DPH sa dá fakturovať až nájom dlhší ako 30 dní.';
+  end if;
+  if p_rezim = 'prenesenie_eu' then
+    if not public._krajina_eu(o.krajina) then
+      raise exception 'Odberateľ nie je z krajiny EÚ (%). Zvoľte „Firma mimo EÚ“.', o.krajina;
+    end if;
+    v_pred := case o.krajina when 'GR' then 'EL' else o.krajina end;
+    if o.ic_dph is null or left(o.ic_dph, 2) <> v_pred then
+      raise exception 'Prenesenie daňovej povinnosti vyžaduje platné IČ DPH odberateľa z jeho krajiny (začína %). Doplňte a overte ho v karte odberateľa.', v_pred;
+    end if;
+  elsif p_rezim = 'mimo_eu' then
+    if public._krajina_eu(o.krajina) then
+      raise exception 'Odberateľ je z krajiny EÚ (%). Zvoľte „Prenesenie daňovej povinnosti (EÚ)“.', o.krajina;
+    end if;
+  end if;
+end $$;
+
+-- Dĺžka krátkodobého prenájmu vrátane predchádzajúcich predĺžení (nadväzujúce prenájmy)
+create or replace function public._dni_prenajmu_spolu(p_id bigint) returns int
+language sql stable set search_path = public as $$
+  with recursive r as (
+    select id, predlzenie_z, datum_do - datum_od as dni from public.prenajmy where id = p_id
+    union all
+    select p.id, p.predlzenie_z, p.datum_do - p.datum_od from public.prenajmy p join r on p.id = r.predlzenie_z
+  ) select sum(dni)::int from r
+$$;
+
 -- Fakturačné dávky (hromadné vystavenie faktúr a dobropisov zo zmlúv)
 create table if not exists public.fakturacne_davky (
   id                bigint generated always as identity primary key,
@@ -507,9 +578,17 @@ begin
   -- PRAVIDLO: vyfakturovaný prenájom sa už nedá meniť (iba po stornovaní faktúry).
   if tg_op = 'UPDATE' and exists (
        select 1 from public.faktury f where f.prenajom_id = new.id and f.stav <> 'stornovana')
-     and (new.datum_od, new.datum_do, new.denna_sadzba, new.auto_id, new.odberatel_id, new.stav = 'zruseny')
-         is distinct from (old.datum_od, old.datum_do, old.denna_sadzba, old.auto_id, old.odberatel_id, old.stav = 'zruseny') then
+     and (new.datum_od, new.datum_do, new.denna_sadzba, new.auto_id, new.odberatel_id, new.stav = 'zruseny', new.rezim_dph)
+         is distinct from (old.datum_od, old.datum_do, old.denna_sadzba, old.auto_id, old.odberatel_id, old.stav = 'zruseny', old.rezim_dph) then
     raise exception 'Prenájom je už vyfakturovaný. Najprv stornujte faktúru.';
+  end if;
+
+  -- PRAVIDLO: režim DPH (bez DPH iba zahraničnej firme pri nájme dlhšom ako 30 dní).
+  if new.stav <> 'zruseny' and new.rezim_dph <> 'standard'
+     and (tg_op = 'INSERT' or (new.rezim_dph, new.odberatel_id, new.datum_od) is distinct from (old.rezim_dph, old.odberatel_id, old.datum_od)
+          or (new.datum_do > old.datum_do)) then
+    perform public._over_rezim_dph(new.rezim_dph, new.odberatel_id,
+      (new.datum_do - new.datum_od) + coalesce(public._dni_prenajmu_spolu(new.predlzenie_z), 0));
   end if;
 
   return new;
@@ -628,6 +707,13 @@ begin
   if (new.odberatel_id, new.fakturacia) is distinct from (old.odberatel_id, old.fakturacia)
      and exists (select 1 from public.faktury where zmluva_id = old.id) then
     raise exception 'Zmluva už má faktúry, odberateľa ani spôsob fakturácie nie je možné zmeniť.';
+  end if;
+  if new.rezim_dph is distinct from old.rezim_dph then
+    if exists (select 1 from public.faktury where zmluva_id = old.id and stav <> 'stornovana') then
+      raise exception 'Zmluva už má faktúry, režim DPH nie je možné zmeniť.';
+    end if;
+    perform public._over_rezim_dph(new.rezim_dph, new.odberatel_id,
+      case when new.datum_do is null then null else new.datum_do - new.datum_od + 1 end);
   end if;
   return new;
 end $$;
@@ -751,20 +837,30 @@ begin
   select coalesce(max(poradie), 0) + 1 into v_poradie from public.faktury where rok = v_rok;
   v_cislo := v_rok::text || lpad(v_poradie::text, 4, '0');
 
+  -- režim DPH: kontrola znova pri vystavení (mohlo sa zmeniť vrátenie alebo údaje odberateľa)
+  if v_p.rezim_dph <> 'standard' then
+    begin
+      perform public._over_rezim_dph(v_p.rezim_dph, v_p.odberatel_id, public._dni_prenajmu_spolu(v_p.id));
+    exception when raise_exception then
+      raise exception '% Upravte režim DPH prenájmu (Upraviť).', sqlerrm;
+    end;
+    v_dph_sadzba := 0;
+  end if;
+
   v_dni    := v_p.datum_do - v_p.datum_od;
   v_zaklad := round(v_dni * v_p.denna_sadzba, 2);
   v_dph    := round(v_zaklad * v_dph_sadzba / 100, 2);
 
   insert into public.faktury (cislo, rok, poradie, prenajom_id, odberatel_id, datum_vystavenia,
        datum_dodania, datum_splatnosti, zaklad, dph_sadzba, dph, spolu,
-       odberatel_udaje, dodavatel_udaje, efaktura, vystavil_id, vystavene_kedy)
+       odberatel_udaje, dodavatel_udaje, efaktura, vystavil_id, vystavene_kedy, rezim_dph)
   values (v_cislo, v_rok, v_poradie, v_p.id, v_p.odberatel_id,
        p_datum, v_p.datum_do, p_datum + v_splatnost, v_zaklad, v_dph_sadzba, v_dph, v_zaklad + v_dph,
        to_jsonb(v_o) - 'vytvorene' - 'efaktura_overene' - 'zdroj_udajov',
        (select jsonb_object_agg(kluc, hodnota) from public.nastavenia where kluc like 'dodavatel_%'),
        (v_o.typ = 'firma' and v_o.efaktura = 'prijima' and v_o.peppol_id is not null),
        p_pouzivatel_id,
-       case when p_datum = current_date then now() else p_datum + time '10:00' end)
+       case when p_datum = current_date then now() else p_datum + time '10:00' end, v_p.rezim_dph)
   returning id into v_id;
 
   insert into public.polozky_faktury (faktura_id, popis, mnozstvo, jednotka, cena_jednotkova, zaklad, dph, spolu)
@@ -1126,23 +1222,32 @@ begin
   for v_doc in
     select x.zmluva_id, x.zmluva_cislo, x.odberatel_id, (x.rozdiel < 0) as dobropis,
            max(x.datum_dodania) as dodanie, max(x.mesiac) as obdobie,
-           sum(x.rozdiel) as zaklad,
+           sum(x.rozdiel) as zaklad, z.rezim_dph, z.datum_od as z_od, z.datum_do as z_do,
+           case when z.rezim_dph = 'standard' then v_sadzba else 0 end as sadzba,
            -- DPH zo súčtu základov v sadzbe (ako POHODA „Zaokrúhliť súčet DPH v každej sadzbe“ a EN 16931)
-           round(sum(x.rozdiel) * v_sadzba / 100, 2) as dph
-      from _navrh x
-     group by x.zmluva_id, x.zmluva_cislo, x.odberatel_id, (x.rozdiel < 0)
+           round(sum(x.rozdiel) * case when z.rezim_dph = 'standard' then v_sadzba else 0 end / 100, 2) as dph
+      from _navrh x join public.zmluvy z on z.id = x.zmluva_id
+     group by x.zmluva_id, x.zmluva_cislo, x.odberatel_id, (x.rozdiel < 0), z.rezim_dph, z.datum_od, z.datum_do
      order by x.zmluva_cislo, (x.rozdiel < 0)
   loop
     select * into v_o from public.odberatelia where id = v_doc.odberatel_id;
+    if v_doc.rezim_dph <> 'standard' then
+      begin
+        perform public._over_rezim_dph(v_doc.rezim_dph, v_doc.odberatel_id,
+          case when v_doc.z_do is null then null else v_doc.z_do - v_doc.z_od + 1 end);
+      exception when raise_exception then
+        raise exception 'Zmluva %: %', v_doc.zmluva_cislo, sqlerrm;
+      end;
+    end if;
     select coalesce(max(poradie), 0) + 1 into v_poradie from public.faktury where rok = v_rok;
     v_cislo := v_rok::text || lpad(v_poradie::text, 4, '0');
 
     insert into public.faktury (cislo, rok, poradie, typ, zmluva_id, obdobie, davka_id, odberatel_id, datum_vystavenia,
          datum_dodania, datum_splatnosti, zaklad, dph_sadzba, dph, spolu,
-         odberatel_udaje, dodavatel_udaje, efaktura, vystavil_id, vystavene_kedy, povodna_faktura_id)
+         odberatel_udaje, dodavatel_udaje, efaktura, vystavil_id, vystavene_kedy, povodna_faktura_id, rezim_dph)
     values (v_cislo, v_rok, v_poradie, case when v_doc.dobropis then 'dobropis' else 'faktura' end,
          v_doc.zmluva_id, v_doc.obdobie, v_davka, v_doc.odberatel_id, p_den,
-         v_doc.dodanie, p_den + v_splatnost, v_doc.zaklad, v_sadzba, v_doc.dph, v_doc.zaklad + v_doc.dph,
+         v_doc.dodanie, p_den + v_splatnost, v_doc.zaklad, v_doc.sadzba, v_doc.dph, v_doc.zaklad + v_doc.dph,
          to_jsonb(v_o) - 'vytvorene' - 'efaktura_overene' - 'zdroj_udajov',
          (select jsonb_object_agg(kluc, hodnota) from public.nastavenia where kluc like 'dodavatel_%'),
          (v_o.typ = 'firma' and v_o.efaktura = 'prijima' and v_o.peppol_id is not null),
@@ -1152,7 +1257,7 @@ begin
            select max(f.id) from public.faktury f join public.polozky_faktury pf on pf.faktura_id = f.id
             where f.typ = 'faktura' and f.stav <> 'stornovana' and f.zmluva_id = v_doc.zmluva_id
               and (pf.usek_id, pf.mesiac) in (select usek_id, mesiac from _navrh where zmluva_id = v_doc.zmluva_id and rozdiel < 0))
-         end)
+         end, v_doc.rezim_dph)
     returning id into v_fid;
 
     for v_r in
@@ -1160,7 +1265,7 @@ begin
        order by x.mesiac, x.usek_id
     loop
       v_zak := v_r.rozdiel;
-      v_dph := round(v_zak * v_sadzba / 100, 2);
+      v_dph := round(v_zak * v_doc.sadzba / 100, 2);
       insert into public.polozky_faktury (faktura_id, popis, mnozstvo, jednotka, cena_jednotkova, zaklad, dph, spolu,
                                           usek_id, mesiac, obdobie_od, obdobie_do)
       values (v_fid, v_r.popis, v_r.mnozstvo, v_r.jednotka, v_r.cena_jednotkova, v_zak, v_dph, v_zak + v_dph,

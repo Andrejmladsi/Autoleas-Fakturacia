@@ -21,10 +21,11 @@ const VEREJNE = path.join(KOREN, 'public');
 // Pomocné funkcie
 // ---------------------------------------------------------------------
 const POLIA_ODBERATEL = ['typ', 'nazov', 'meno', 'priezvisko', 'ico', 'dic', 'ic_dph', 'ulica', 'mesto', 'psc', 'krajina',
-  'email', 'telefon', 'register', 'peppol_id', 'efaktura', 'zdroj_udajov'];
+  'email', 'telefon', 'register', 'peppol_id', 'efaktura', 'zdroj_udajov', 'ic_dph_overene'];
+const REZIMY_DPH = ['standard', 'prenesenie_eu', 'mimo_eu'];
 // Rok výroby, palivo, stav ani sadzba sa pri aute nezadávajú (cena patrí k prenájmu alebo zmluve).
 const POLIA_AUTO = ['vin', 'ecv', 'znacka', 'model'];
-const POLIA_PRENAJOM = ['auto_id', 'odberatel_id', 'datum_od', 'datum_do', 'denna_sadzba', 'poznamka'];
+const POLIA_PRENAJOM = ['auto_id', 'odberatel_id', 'datum_od', 'datum_do', 'denna_sadzba', 'poznamka', 'rezim_dph'];
 
 function vyber(data, polia) {
   const v = {};
@@ -65,6 +66,7 @@ function pripravOdberatela(b) {
   if (o.krajina) o.krajina = o.krajina.toUpperCase();
   if (o.typ === 'osoba') o.nazov = '-'; // názov sa v databáze zloží z mena a priezviska
   if (o.efaktura === null) delete o.efaktura;
+  if (o.krajina && o.krajina !== 'SK' && o.typ === 'firma') { o.efaktura = 'neovereny'; o.peppol_id = null; } // slovenský Peppol sa týka iba SK firiem
   return o;
 }
 
@@ -213,6 +215,13 @@ trasa('POST', '/api/zmluvy', async (_, b) => {
   if (b.datum_do && !jeDatum(b.datum_do)) throw new ChybaDb('Neplatný koniec zmluvy.');
   const ids = vozidla.map((v) => v.auto_id).filter(Boolean);
   if (new Set(ids).size !== ids.length) throw new ChybaDb('To isté auto je na zmluve dvakrát.');
+  const rezim = b.rezim_dph || 'standard';
+  if (!REZIMY_DPH.includes(rezim)) throw new ChybaDb('Neplatný režim DPH.');
+  if (rezim !== 'standard') {
+    // kontrola vopred, aby nevznikla zmluva s nesprávnym režimom
+    const dni = b.datum_do ? Math.round((Date.parse(b.datum_do) - Date.parse(b.datum_od)) / 86400000) + 1 : null;
+    await db.funkcia('_over_rezim_dph', { p_rezim: rezim, p_odberatel_id: b.odberatel_id ? cislo(b.odberatel_id) : null, p_dni: dni });
+  }
   const id = await db.funkcia('vytvor_zmluvu', {
     p_cislo: String(b.cislo || '').trim() || null,
     p_odberatel_id: b.odberatel_id ? cislo(b.odberatel_id) : null,
@@ -220,7 +229,18 @@ trasa('POST', '/api/zmluvy', async (_, b) => {
     p_fakturacia: b.fakturacia, p_poznamka: String(b.poznamka || '').trim() || null,
     p_vozidla: vozidla,
   });
+  if (rezim !== 'standard') await db.uprav('zmluvy', `id=eq.${id}`, { rezim_dph: rezim });
   return db.jeden('v_zmluvy', `id=eq.${id}`);
+});
+// Režim DPH zmluvy sa dá zmeniť, kým zmluva nemá faktúry (stráži databáza)
+trasa('POST', '/api/zmluvy/:id/rezim-dph', async (p, b) => {
+  if (!REZIMY_DPH.includes(b.rezim_dph)) throw new ChybaDb('Neplatný režim DPH.');
+  await db.uprav('zmluvy', `id=eq.${cislo(p.id)}`, { rezim_dph: b.rezim_dph });
+  return db.jeden('v_zmluvy', `id=eq.${cislo(p.id)}`);
+});
+// Overenie IČ DPH zahraničnej firmy v systéme VIES (Európska komisia)
+trasa('GET', '/api/vies', async (_, __, q) => {
+  return registre.overIcDph(String(q.get('ic_dph') || ''));
 });
 trasa('PUT', '/api/zmluvy/:id', (p, b) => db.uprav('zmluvy', `id=eq.${cislo(p.id)}`, vyber(b, ['cislo', 'poznamka'])));
 trasa('DELETE', '/api/zmluvy/:id', async (p) => {
@@ -275,7 +295,10 @@ async function navrhDavky(mesiac) {
     db.funkcia('polozky_navrhu', { p_mesiac: mesiac }),
     nacitajNastavenia(),
   ]);
-  const sadzba = Number(n.dph_sadzba);
+  const sadzbaSk = Number(n.dph_sadzba);
+  const zmIds = [...new Set(polozky.map((x) => x.zmluva_id))];
+  const rezimy = Object.fromEntries((zmIds.length ? await db.vyber('zmluvy', `id=in.(${zmIds.join(',')})&select=id,rezim_dph`) : []).map((z) => [z.id, z.rezim_dph]));
+  const sadzbaPre = (zid) => (rezimy[zid] && rezimy[zid] !== 'standard' ? 0 : sadzbaSk);
   const ods = [...new Set(polozky.map((x) => x.odberatel_id))];
   const odberatelia = ods.length ? await db.vyber('odberatelia', `id=in.(${ods.join(',')})`) : [];
   const dodavatel = Object.fromEntries(Object.entries(n).filter(([k]) => k.startsWith('dodavatel_')));
@@ -292,7 +315,7 @@ async function navrhDavky(mesiac) {
       });
     }
     const doc = doklady.get(kluc);
-    const zaklad = r2(x.rozdiel), dph = dphZo(zaklad, sadzba);
+    const zaklad = r2(x.rozdiel), dph = dphZo(zaklad, sadzbaPre(x.zmluva_id));
     const pol = { ...x, zaklad, dph, spolu: r2(zaklad + dph) };
     (x.po_lehote ? doc.blokovane : doc.polozky).push(pol);
   }
@@ -300,10 +323,11 @@ async function navrhDavky(mesiac) {
     const sucet = (k) => r2(doc.polozky.reduce((s, p) => s + p[k], 0));
     const o = odberatelia.find((x) => x.id === doc.polozky.concat(doc.blokovane)[0].odberatel_id) || {};
     const dodania = doc.polozky.map((p) => p.datum_dodania).sort();
+    const sadzba = sadzbaPre(doc.zmluva_id), rezim_dph = rezimy[doc.zmluva_id] || 'standard';
     const faktura = {
       cislo: null, typ: doc.typ, zmluva_cislo: doc.zmluva_cislo, datum_vystavenia: d,
       datum_dodania: dodania.length ? dodania[dodania.length - 1] : null, datum_splatnosti: splatnost,
-      zaklad: sucet('zaklad'), dph_sadzba: sadzba, dph: dphZo(sucet('zaklad'), sadzba),
+      zaklad: sucet('zaklad'), dph_sadzba: sadzba, rezim_dph, dph: dphZo(sucet('zaklad'), sadzba),
       spolu: r2(sucet('zaklad') + dphZo(sucet('zaklad'), sadzba)), stav: 'navrh',
       efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
     };
@@ -447,7 +471,7 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
   const posun = (iso, dni) => { const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + dni); return x.toISOString().slice(0, 10); };
   const dni = r.dni;
   const zaklad = Math.round(dni * Number(r.denna_sadzba) * 100) / 100;
-  const sadzba = Number(n.dph_sadzba);
+  const sadzba = r.rezim_dph && r.rezim_dph !== 'standard' ? 0 : Number(n.dph_sadzba);
   const dph = dphZo(zaklad, sadzba);
   const upozornenia = [];
   if (r.faktura_id) upozornenia.push(`K prenájmu už existuje faktúra ${r.faktura_cislo}.`);
@@ -460,7 +484,7 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
     upozornenia,
     faktura: {
       cislo: null, datum_vystavenia: d, datum_dodania: r.datum_do, datum_splatnosti: posun(d, Number(n.splatnost_dni)),
-      zaklad, dph_sadzba: sadzba, dph, spolu: Math.round((zaklad + dph) * 100) / 100, stav: 'navrh',
+      zaklad, dph_sadzba: sadzba, rezim_dph: r.rezim_dph || 'standard', dph, spolu: Math.round((zaklad + dph) * 100) / 100, stav: 'navrh',
       vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
     },
     polozky: [{

@@ -49,7 +49,7 @@ declare
   u2 bigint := (select id from public.pouzivatelia order by id offset 1 limit 1);
   u3 bigint := (select id from public.pouzivatelia order by id offset 2 limit 1);
   m date := date_trunc('month', current_date::timestamp)::date;   -- prvý deň tohto mesiaca
-  z1 bigint; z2 bigint; z3 bigint; z4 bigint; z5 bigint; z6 bigint; z7 bigint; z8 bigint;
+  z1 bigint; z2 bigint; z3 bigint; z4 bigint; z5 bigint; z6 bigint; z7 bigint; z8 bigint; z9 bigint;
 begin
   -- počas prípravy dát sa jednotlivé kroky nezapisujú do histórie
   perform set_config('app.bez_historie', '1', true);
@@ -71,6 +71,10 @@ begin
     ('osoba', '-', 'Mária', 'Vzorová',       null, null, null, 'Javorová 5',  'Košice',     '040 01', 'maria.vzorova@example.com',  '+421 900 000 110', null, null, 'neovereny', null, 'ručne'),
     ('firma', 'Tomáš Fiktívny – TF Servis',  null, null, '50000111', '1120000111', null,           'Dielenská 2',     'Prešov',          '080 01', 'tf.servis@example.com',             '+421 900 000 111', 'Živnostenský register OÚ Prešov (fiktívne)', null, 'neovereny', null, 'ukážkové dáta'),
     ('firma', 'Event Agentúra Dunaj s.r.o.', null, null, '50000112', '2120000112', 'SK2120000112', 'Nábrežná 40',     'Komárno',         '945 01', 'eventy@agenturadunaj.example',      '+421 900 000 112', null, '0245:2120000112', 'prijima',   now() - interval '3 days', 'ukážkové dáta');
+
+  -- zahraničná firma z EÚ (dlhodobý nájom bez DPH – prenesenie daňovej povinnosti); IČ DPH je vymyslené, vo VIES neoverené
+  insert into public.odberatelia (typ, nazov, ic_dph, ulica, mesto, psc, krajina, email, register, zdroj_udajov) values
+    ('firma', 'Doprava Morava s.r.o.', 'CZ99000113', 'Hlavní 113', 'Brno', '602 00', 'CZ', 'fakturace@dopravamorava.example', 'IČO 99000113 (fiktívne)', 'ukážkové dáta');
 
   -- VIN sú vymyslené (17 znakov, bez písmen I, O, Q)
   insert into public.auta (vin, ecv, znacka, model, rok, palivo, denna_sadzba, stav) values
@@ -98,7 +102,8 @@ begin
     ('WVWZZZCDZS0000121', 'BL121BB', 'Volkswagen', 'Golf Variant',   2025, 'benzín', 44.00, 'aktivne'),
     ('TMAJ381AAS0000122', 'BL122BB', 'Hyundai',    'Tucson',         2025, 'hybrid', 60.00, 'aktivne'),
     ('U5YH5819AS0000123', 'BL123BB', 'Kia',        'Ceed SW',        2025, 'benzín', 40.00, 'aktivne'),
-    ('SB1ZS3JE0S0000124', 'BL124BB', 'Toyota',     'RAV4',           2025, 'hybrid', 72.00, 'aktivne');
+    ('SB1ZS3JE0S0000124', 'BL124BB', 'Toyota',     'RAV4',           2025, 'hybrid', 72.00, 'aktivne'),
+    ('WF0XXXTTGXS000125', 'BL125BB', 'Ford',       'Transit',        2025, 'diesel', 75.00, 'aktivne');
 
   -- ZMLUVY (dlhodobý nájom). Mesiace sa počítajú od dnešného dňa.
   z1 := public._vytvor_zmluvu('ZML-2026-001', 3,  (m - interval '3 months')::date, null, 'vopred', 'Dve dodávky na rozvoz', '[{"auto_id":15,"mesacna_cena":690},{"auto_id":16,"mesacna_cena":690}]', u1);
@@ -194,7 +199,10 @@ begin
   z5 := public._vytvor_zmluvu('ZML-2026-006', 12, (m - interval '1 month')::date + 4, null, 'pozadu', 'Podpísaná neskôr, ešte nefakturovaná', '[{"auto_id":22,"mesacna_cena":560}]', u3);
   z7 := public._vytvor_zmluvu('ZML-2026-007', 6,  m + 2, m + 16, 'vopred', 'Krátka zmluva, vráti sa 17.', '[{"auto_id":24,"mesacna_cena":610}]', u1);
   z8 := public._vytvor_zmluvu('ZML-2026-008', 11, (m + interval '1 month')::date, null, 'vopred', 'Začína budúci mesiac', '[{"auto_id":24,"mesacna_cena":640}]', u1);
-  update public.zmluvy set vytvorene = now() - interval '4 days' where id in (z5, z7, z8);
+  -- dlhodobý nájom českej firme bez DPH (prenesenie daňovej povinnosti), fakturuje sa v dávke
+  z9 := public._vytvor_zmluvu('ZML-2026-009', 13, m, null, 'vopred', 'Zahraničná firma (CZ), bez DPH – prenesenie daňovej povinnosti', '[{"auto_id":25,"mesacna_cena":700}]', u1);
+  update public.zmluvy set rezim_dph = 'prenesenie_eu' where id = z9;
+  update public.zmluvy set vytvorene = now() - interval '4 days' where id in (z5, z7, z8, z9);
 
   -- Dodatky po poslednej dávke: z nich vzniknú dobropisy a doúčtovania v aktuálnej dávke
   perform public._pridaj_dodatok(z2, 'skorsie_vratenie', m + 16, null, null, null, 'Zákazník ukončil projekt skôr', u3, now() - interval '3 days');

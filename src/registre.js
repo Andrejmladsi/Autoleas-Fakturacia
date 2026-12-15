@@ -80,6 +80,25 @@ async function vies(dic) {
   return { platne: Boolean(v.isValid), ic_dph: v.isValid ? `SK${dic}` : null, nazov: v.name && v.name !== '---' ? v.name : null };
 }
 
+// IČ DPH z ľubovoľnej krajiny EÚ (napr. CZ12345678, DE123456789). Grécko má predponu EL.
+async function overIcDph(icDph) {
+  const t = String(icDph || '').replace(/[\s.-]/g, '').toUpperCase();
+  const m = t.match(/^([A-Z]{2})([0-9A-Z]{2,13})$/);
+  if (!m) return { platne: false, ic_dph: t, chyba: 'IČ DPH musí začínať kódom krajiny (napr. CZ, DE, AT) a pokračovať číslom.' };
+  let v;
+  try { v = await ziskajJson(`https://ec.europa.eu/taxation_customs/vies/rest-api/ms/${m[1]}/vat/${m[2]}`); }
+  catch { return { platne: null, ic_dph: t, chyba: 'Overenie vo VIES je momentálne nedostupné. Skúste to neskôr.' }; }
+  if (!v || (v.userError && !['VALID', 'INVALID'].includes(v.userError))) {
+    return { platne: null, ic_dph: t, chyba: `Overenie vo VIES je momentálne nedostupné${v && v.userError ? ` (${v.userError})` : ''}. Skúste to neskôr.` };
+  }
+  return {
+    platne: Boolean(v.isValid), ic_dph: t, krajina: m[1] === 'EL' ? 'GR' : m[1],
+    nazov: v.name && v.name !== '---' ? v.name : null,
+    adresa: v.address && v.address !== '---' ? v.address : null,
+    overene: v.isValid ? new Date().toISOString() : null,
+  };
+}
+
 // ---------- Peppol ----------
 // Slovenské Peppol ID má tvar 0245:DIČ (0245 = slovenská schéma, DIČ má 10 číslic).
 const peppolId = (dic) => `0245:${dic}`;
@@ -154,4 +173,4 @@ async function vyhladaj(vstup) {
   return { najdene: Boolean(firma.nazov || efaktura), firma, efaktura, zdroje, chyby, overene_kedy: new Date().toISOString() };
 }
 
-module.exports = { vyhladaj, overEfakturu, peppolId };
+module.exports = { vyhladaj, overEfakturu, peppolId, overIcDph };

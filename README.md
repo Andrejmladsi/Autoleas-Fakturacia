@@ -171,6 +171,7 @@ Dôležité:
 | EČV | Povinné, vždy v tvare **AA 111AA**. Aplikácia ho sama upraví (napr. `ba123cd` → `BA 123CD`). |
 | Výpočet DPH | DPH sa počíta zo **súčtu základov** v sadzbe a zaokrúhľuje matematicky na centy, doklad sa nezaokrúhľuje. XML pre POHODU to posiela výslovne (`roundingVAT = noneEveryRate`, `roundingDocument = none`), takže výsledok nezávisí od Globálneho nastavenia POHODY. Rovnako počíta aj e-faktúra (EN 16931). |
 | Cena s DPH | Pri zmluve a dodatku sa dá zadať cena s DPH. Uloží sa základ v celých centoch, z ktorého po pripočítaní DPH vyjde presne zadaná suma (ak taký existuje, inak aplikácia ukáže rozdiel 1 cent). |
+| Bez DPH | Iba zahraničnej firme pri nájme dlhšom ako 30 dní: firma z EÚ s platným IČ DPH = prenesenie daňovej povinnosti (§ 15 ods. 1, § 74 ods. 1 písm. m zákona o DPH, súhrnný výkaz), firma mimo EÚ = služba mimo SR. Krátkodobý nájom do 30 dní = slovenská DPH aj pre zahraničného klienta (§ 16 ods. 2). Členenie DPH v POHODE pre tieto faktúry sa nastavuje v Nastaveniach (`UDzahrSl`, `UN` – na potvrdenie s účtovníčkou). *(predpoklad: auto sa odovzdáva na Slovensku)* |
 | Autá a ceny | Pri aute sa zadáva iba VIN, EČV, značka a model. Cena nie je viazaná na auto: dennú sadzbu určuje konkrétny prenájom, mesačnú cenu zmluva. |
 | Počet dní | dátum vrátenia − dátum prevzatia (napr. 10. → 13. = 3 dni). *(predpoklad)* |
 | Dátum vystavenia | Vždy **dnešný deň**, nedá sa zmeniť (e-faktúra sa odosiela v deň vystavenia). |

@@ -104,6 +104,7 @@ async function novaZmluva() {
   const odbMoznosti = (zvoleny = '') => `<option value="">— vyberte odberateľa —</option>
     <option value="__osoba">➕ Nový odberateľ – fyzická osoba (vyplním ručne)</option>
     <option value="__firma">➕ Nový odberateľ – firma / živnostník (podľa IČO)</option>
+    <option value="__zahr">➕ Nový odberateľ – zahraničná firma</option>
     <optgroup label="Existujúci odberatelia">${odberatelia.map((o) => `<option value="${o.id}" ${String(o.id) === String(zvoleny) ? 'selected' : ''}>${esc(o.nazov)}${o.ico ? ` · IČO ${esc(o.ico)}` : ''}</option>`).join('')}</optgroup>`;
   const telo = `
     <div class="riadok">
@@ -119,6 +120,7 @@ async function novaZmluva() {
         <option value="vopred">Vopred – začiatkom mesiaca za aktuálny mesiac</option>
         <option value="pozadu">Pozadu – za uplynulý mesiac</option></select></div>
     </div>
+    ${poleRezimuDph()}
     <div class="pole"><label>Autá na zmluve * <span class="tlmene" id="zm-volne"></span></label>
       <div class="zm-ceny-prepinac">Mesačné ceny zadávam:
         <label><input type="radio" name="zm-cena-typ" value="bez" checked> bez DPH</label>
@@ -186,7 +188,7 @@ async function novaZmluva() {
     const v = odbSel.value;
     if (!v.startsWith('__')) return;
     odbSel.value = '';
-    const novy = await formOdberatel({ typ: v === '__osoba' ? 'osoba' : 'firma' }, { vnorene: true });
+    const novy = await formOdberatel(v === '__osoba' ? { typ: 'osoba' } : v === '__zahr' ? { typ: 'firma', krajina: '' } : { typ: 'firma' }, { vnorene: true });
     if (novy && novy.id) {
       try { odberatelia = await api('/odberatelia'); } catch { odberatelia.push(novy); }
       odbSel.innerHTML = odbMoznosti(novy.id);
@@ -253,6 +255,11 @@ async function novaZmluva() {
     el.querySelectorAll('.zm-riadok select').forEach((s) => { const v = s.value; s.innerHTML = moznosti(v); });
   }
   od.onchange = nacitaj; doo.onchange = nacitaj;
+  // režim DPH podľa odberateľa a dĺžky zmluvy (dni vrátane, null = na neurčito)
+  const rezim = () => obnovRezimDph(el, odberatelia.find((o) => String(o.id) === odbSel.value),
+    neurcito ? null : doo.value && od.value ? rozdielDni(od.value, doo.value) + 1 : null);
+  el.addEventListener('change', rezim); el.addEventListener('click', () => setTimeout(rezim, 0));
+  rezim();
   el.querySelectorAll('[name=zm-cena-typ]').forEach((r) => { r.onchange = suhrn; });
   $('#zm-pridat', el).onclick = pridajRiadok;
   await nacitaj();
@@ -274,6 +281,8 @@ async function detailZmluvy(id) {
       <div><div class="tlmene">Odberateľ</div><b>${esc(z.odberatel)}</b></div>
       <div><div class="tlmene">Termín</div><b>${terminZmluvy(z)}</b></div>
       <div><div class="tlmene">Fakturácia</div>${stitok(FAKTURACIA[z.fakturacia])}</div>
+      <div><div class="tlmene">DPH</div>${stitok([REZIM_KRATKO[z.rezim_dph || 'standard'], (z.rezim_dph || 'standard') === 'standard' ? 's-sivy' : 's-modry'])}
+        ${d.faktury.some((f) => f.stav !== 'stornovana') ? '' : '<button class="male" id="zm-rezim" style="margin-left:4px">Zmeniť</button>'}</div>
       <div><div class="tlmene">Mesačne</div><b>${eur(z.mesacne_spolu)}</b> <span class="tlmene">bez DPH</span></div>
       <div><div class="tlmene">Stav</div>${stavZmluvy(z)}</div>
     </div>
@@ -344,6 +353,25 @@ async function detailZmluvy(id) {
     b.onclick = () => formDodatok(d, b.dataset.dodatok, otvorene);
   });
   const obnov = () => { el.remove(); detailZmluvy(z.id); if (['#zmluvy', '#davka', '#prehlad', ''].includes(location.hash)) zobraz(); };
+  const bRezim = $('#zm-rezim', el);
+  if (bRezim) bRezim.onclick = async () => {
+    if (!pracuje()) return;
+    const ok = await okno({ nadpis: `Režim DPH – zmluva ${z.cislo}`, telo: poleRezimuDph(z.rezim_dph || 'standard'),
+      tlacidla: [{ text: 'Späť' }, { text: 'Uložiť', trieda: 'hlavne', akcia: async (ctx) => {
+        await api(`/zmluvy/${z.id}/rezim-dph`, { method: 'POST', body: { rezim_dph: $('[name=rezim_dph]', ctx.el).value } });
+        ctx.zavri(true);
+      } }] });
+    if (ok) { hlasenie('Režim DPH zmluvy bol zmenený.', 'ok'); obnov(); }
+  };
+  // po otvorení okna ponúknuť iba režimy možné pre odberateľa
+  if (bRezim) bRezim.addEventListener('click', () => setTimeout(() => {
+    const w = posledneOkno(); if (!$('[name=rezim_dph]', w)) return;
+    api('/odberatelia').then((zoz) => {
+      const o = zoz.find((x) => x.id === z.odberatel_id);
+      const dni = z.datum_do ? rozdielDni(z.datum_od, z.datum_do) + 1 : null;
+      obnovRezimDph(w, o, dni); $('[name=rezim_dph]', w).onchange = () => obnovRezimDph(w, o, dni);
+    });
+  }, 50));
   $('#zm-podpis', el).onchange = async (e) => {
     if (!pracuje()) { e.target.checked = !e.target.checked; return; }
     try {
