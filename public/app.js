@@ -188,7 +188,7 @@ stranky.prehlad = async () => {
 
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Prehľad</h1><div class="podnadpis">Stav k ${datum(dnes())}</div></div>
-      <div><button id="nova-zmluva">+ Nová zmluva</button> <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div></div>
+      <div><button class="hlavne" id="nova-zmluva">+ Nová zmluva</button> <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div></div>
     ${poTermine.length ? `<div class="chyba-box"><b>Po termíne vrátenia (${poTermine.length}):</b> ${poTermine.map((r) => `${esc(r.znacka)} ${esc(r.model)} ${esc(r.ecv || '')} – ${esc(r.odberatel)}, malo sa vrátiť ${datum(r.datum_do)}`).join('; ')}.
       Ak auto už prišlo, zapíšte <b>Vrátenie auta</b> so skutočným dňom. Ak si ho klient nechá dlhšie, prenájom <b>Predĺžte</b>. <a href="#prenajmy">Prejsť na prenájmy →</a></div>` : ''}
     <div class="mriezka kpi">
@@ -631,7 +631,7 @@ stranky.odberatelia = async () => {
   const zoznam = await api('/odberatelia');
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Odberatelia</h1><div class="podnadpis">Firmy, živnostníci a fyzické osoby, ktorým prenajímame autá</div></div>
-      <div><button id="nova-osoba">+ Fyzická osoba</button> <button id="nova-zahr">+ Zahraničná firma</button> <button class="hlavne" id="novy">+ Firma podľa IČO</button></div></div>
+      <div><button class="hlavne" id="nova-osoba">+ Fyzická osoba</button> <button class="hlavne" id="nova-zahr">+ Zahraničná firma</button> <button class="hlavne" id="novy">+ Firma podľa IČO</button></div></div>
     <div class="karta tabulka-obal"><table>
       <thead><tr><th>Názov / meno</th><th>IČO / DIČ</th><th>IČ DPH</th><th>Adresa</th><th>E-faktúra</th><th></th></tr></thead>
       <tbody>${zoznam.map((o) => `<tr>
