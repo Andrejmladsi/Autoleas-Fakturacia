@@ -53,25 +53,27 @@ function skontroluj(f, polozky, n) {
   return { chyby, upozornenia };
 }
 
-// Krátky text položky (max. 90 znakov) a poznámka s VIN
+// Text položky v jednotnom poradí model, EČV, VIN, obdobie (max. 90 znakov).
+// Podrobnosti (dni × cena/30, opravený nárok, dodatok, dohodnutá suma) idú do poznámky položky.
+// Ak by sa text s VIN do 90 znakov nezmestil, VIN sa presunie do poznámky, aby obdobie ostalo v texte.
 function textPolozky(f, p) {
-  // položka zo zmluvy: "[Dobropis – ]Nájom vozidla X, EČV Y, VIN Z, za ..."
-  const z = String(p.popis).match(/^(.*?)([Nn])ájom vozidla (.+?), EČV (.+?), VIN (\S+), (.+)$/);
-  if (z) {
-    // obdobie ide do textu, podrobnosti (dni × cena/30, opravený nárok, dodatok) do poznámky spolu s VIN
-    const i = z[6].search(/ \(|, dodatok/);
-    const obdobie = i >= 0 ? z[6].slice(0, i) : z[6];
-    const detail = i >= 0 ? z[6].slice(i).replace(/^ \((.*?)\)/, '$1').replace(/^, /, '') : '';
-    return {
-      text: skrat(`${z[1]}${z[2]}ájom ${z[3]}, ${z[4]}, ${obdobie}`, LIMITY.textPolozky),
-      poznamka: skrat(`VIN ${z[5]}${detail ? '; ' + detail : ''}`, LIMITY.poznamkaPolozky),
-    };
-  }
-  const m = String(p.popis).match(/^Prenájom vozidla (.+?), VIN (\S+), EČV (.+?), obdobie (.+)$/);
-  if (!m) return { text: skrat(p.popis, LIMITY.textPolozky), poznamka: '' };
+  const popis = String(p.popis);
+  let r = null;
+  // "[Dobropis – |Doúčtovanie – ]Nájom/Prenájom vozidla X, EČV Y, VIN Z, obdobie …"
+  let m = popis.match(/^(.*?)((?:[Nn]|Pren)ájom) vozidla (.+?), EČV (.+?), VIN (\S+), (?:obdobie|za) (.+)$/);
+  if (m) r = { pred: m[1], druh: m[2], auto: m[3], ecv: m[4], vin: m[5], zvysok: m[6] };
+  // staršie faktúry (vystavené pred zjednotením textu): "Prenájom vozidla X, VIN Z, EČV Y, obdobie …"
+  m = !r && popis.match(/^(Prenájom) vozidla (.+?), VIN (\S+), EČV (.+?), obdobie (.+)$/);
+  if (m) r = { pred: '', druh: m[1], auto: m[2], ecv: m[4], vin: m[3], zvysok: m[5] };
+  if (!r) return { text: skrat(popis, LIMITY.textPolozky), poznamka: '' };
+  const i = r.zvysok.search(/ \(|, dodatok/);
+  const obdobie = i >= 0 ? r.zvysok.slice(0, i) : r.zvysok;
+  const detail = i >= 0 ? r.zvysok.slice(i).replace(/^ \((.*?)\)/, '$1').replace(/^, /, '') : '';
+  const sVin = `${r.pred}${r.druh} ${r.auto}, ${r.ecv}, VIN ${r.vin}, ${obdobie}`;
+  if (sVin.length <= LIMITY.textPolozky) return { text: sVin, poznamka: skrat(detail, LIMITY.poznamkaPolozky) };
   return {
-    text: skrat(`Prenájom ${m[1]}, ${m[3]}, ${m[4]}`, LIMITY.textPolozky),
-    poznamka: skrat(`VIN ${m[2]}`, LIMITY.poznamkaPolozky),
+    text: skrat(`${r.pred}${r.druh} ${r.auto}, ${r.ecv}, ${obdobie}`, LIMITY.textPolozky),
+    poznamka: skrat(`VIN ${r.vin}${detail ? '; ' + detail : ''}`, LIMITY.poznamkaPolozky),
   };
 }
 

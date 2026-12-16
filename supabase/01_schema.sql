@@ -884,8 +884,9 @@ begin
 
   insert into public.polozky_faktury (faktura_id, popis, mnozstvo, jednotka, cena_jednotkova, zaklad, dph, spolu)
   values (v_id,
-          format('Prenájom vozidla %s %s, VIN %s, EČV %s, obdobie %s – %s',
-                 v_auto.znacka, v_auto.model, v_auto.vin, coalesce(v_p.ecv_v_case, v_auto.ecv, '—'),
+          -- jednotné poradie textu položky: model, EČV, VIN, obdobie
+          format('Prenájom vozidla %s %s, EČV %s, VIN %s, obdobie %s – %s',
+                 v_auto.znacka, v_auto.model, coalesce(v_p.ecv_v_case, v_auto.ecv, '—'), v_auto.vin,
                  to_char(v_p.datum_od, 'DD.MM.YYYY'), to_char(v_p.datum_do, 'DD.MM.YYYY'))
             || case when v_p.cena_typ = 'spolu' then format(' (%s, dohodnutá suma)', public._dni_text(v_dni)) else '' end,
           case when v_p.cena_typ = 'spolu' then 1 else v_dni end,
@@ -1226,9 +1227,9 @@ returns table (
 language sql stable set search_path = public as $$
   with n as (
     select x.*,
-           format('nájom vozidla %s, EČV %s, VIN %s, %s', x.auto, coalesce(x.ecv, '—'), x.vin,
-             case when x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura' then 'za ' || to_char(x.mesiac, 'MM/YYYY')
-                  else 'za ' || to_char(x.obdobie_od, 'DD.MM.') || '–' || to_char(x.obdobie_do, 'DD.MM.YYYY') end) as zaklad_textu,
+           format('nájom vozidla %s, EČV %s, VIN %s, obdobie %s', x.auto, coalesce(x.ecv, '—'), x.vin,
+             case when x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura' then to_char(x.mesiac, 'MM/YYYY')
+                  else to_char(x.obdobie_od, 'DD.MM.YYYY') || ' – ' || to_char(x.obdobie_do, 'DD.MM.YYYY') end) as zaklad_textu,
            (x.druh = 'faktura' and not x.cely_mesiac and x.narok = x.dni * x.denna) as po_dnoch,
            case when x.dodatok_poradie is not null then format(', dodatok č. %s', x.dodatok_poradie) else '' end as dodatok_text
       from public.navrh_fakturacie(p_mesiac, p_den, p_zmluva_id) x

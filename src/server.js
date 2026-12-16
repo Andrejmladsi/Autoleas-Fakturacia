@@ -554,7 +554,7 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
       vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
     },
     polozky: [{
-      popis: `Prenájom vozidla ${a.znacka} ${a.model}, VIN ${a.vin}, EČV ${ecv}, obdobie ${fmt(r.datum_od)} – ${fmt(r.datum_do)}${spolu ? ` (${dni} ${dni === 1 ? 'deň' : dni <= 4 ? 'dni' : 'dní'}, dohodnutá suma)` : ''}`,
+      popis: `Prenájom vozidla ${a.znacka} ${a.model}, EČV ${ecv}, VIN ${a.vin}, obdobie ${fmt(r.datum_od)} – ${fmt(r.datum_do)}${spolu ? ` (${dni} ${dni === 1 ? 'deň' : dni <= 4 ? 'dni' : 'dní'}, dohodnutá suma)` : ''}`,
       mnozstvo: spolu ? 1 : dni, jednotka: spolu ? 'ks' : 'deň', cena_jednotkova: spolu ? zaklad : Number(r.denna_sadzba), zaklad, dph, spolu: Math.round((zaklad + dph) * 100) / 100,
     }],
     odberatel: o,
