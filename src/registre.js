@@ -3,6 +3,7 @@
 //  - Register účtovných závierok (RegisterUZ), Ministerstvo financií SR: DIČ
 //  - VIES, Európska komisia: platnosť IČ DPH
 //  - Peppol Directory (OpenPeppol): či firma prijíma e-faktúry cez sieť Peppol
+//  - Photon (komoot, dáta © prispievatelia OpenStreetMap, ODbL): našepkávanie slovenských adries s PSČ
 
 const TIMEOUT_MS = 12000;
 
@@ -173,4 +174,40 @@ async function vyhladaj(vstup) {
   return { najdene: Boolean(firma.nazov || efaktura), firma, efaktura, zdroje, chyby, overene_kedy: new Date().toISOString() };
 }
 
-module.exports = { vyhladaj, overEfakturu, peppolId, overIcDph };
+// Našepkávanie adresy: ulica a číslo, obec, PSČ (iba Slovensko). Verejný server Photon je určený
+// na občasné vyhľadávanie, preto sa pýtame až po napísaní aspoň 3 znakov a s oneskorením.
+const PAMAT_ADRIES = new Map(); // rovnaký dotaz sa druhýkrát nepýta
+const SK_BBOX = '16.83,47.73,22.57,49.62';
+async function hladajAdresu(text) {
+  const q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (q.length < 3) return { adresy: [] };
+  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=12&bbox=${SK_BBOX}&layer=house&layer=street`;
+  const ulozene = PAMAT_ADRIES.get(q);
+  if (ulozene) return ulozene;
+  let data;
+  try { data = await ziskajJson(url); } catch {
+    // jeden opakovaný pokus (verejný server občas preruší spojenie)
+    try { data = await ziskajJson(url); } catch { return { adresy: [], nedostupne: true }; }
+  }
+  const adresy = [], videne = new Set();
+  for (const f of (data && data.features) || []) {
+    const p = f.properties || {};
+    if (p.countrycode !== 'SK') continue;
+    const ulicaMeno = p.street || (p.type === 'street' ? p.name : '') || '';
+    const mesto = p.city || p.locality || p.district || p.name || '';
+    // v obciach bez ulíc sa píše obec a číslo domu
+    const ulica = ulicaMeno ? `${ulicaMeno}${p.housenumber ? ' ' + p.housenumber : ''}` : p.housenumber ? `${mesto} ${p.housenumber}` : '';
+    const psc = String(p.postcode || '').replace(/\s/g, '').replace(/^(\d{3})(\d{2})$/, '$1 $2');
+    if (!ulica || !mesto) continue;
+    const kluc = `${ulica}|${mesto}|${psc}`.toLowerCase();
+    if (videne.has(kluc)) continue;
+    videne.add(kluc);
+    adresy.push({ ulica, mesto, psc, cast: p.district && p.district !== mesto ? p.district : '' });
+    if (adresy.length >= 8) break;
+  }
+  if (PAMAT_ADRIES.size > 500) PAMAT_ADRIES.clear();
+  PAMAT_ADRIES.set(q, { adresy });
+  return { adresy };
+}
+
+module.exports = { vyhladaj, overEfakturu, peppolId, overIcDph, hladajAdresu };

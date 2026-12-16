@@ -257,6 +257,8 @@ trasa('POST', '/api/faktury/:id/kontrola', async (p, b) => {
   return db.jeden('v_faktury', `id=eq.${cislo(p.id)}&select=id,cislo,skontrolovana_kedy,skontroloval`);
 });
 // Overenie IČ DPH zahraničnej firmy v systéme VIES (Európska komisia)
+// Našepkávanie adresy (ulica, obec, PSČ) pri zadávaní odberateľa
+trasa('GET', '/api/adresy', (_, __, q) => registre.hladajAdresu(q.get('q')));
 trasa('GET', '/api/vies', async (_, __, q) => {
   return registre.overIcDph(String(q.get('ic_dph') || ''));
 });

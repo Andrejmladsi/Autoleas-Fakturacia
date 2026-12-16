@@ -736,6 +736,68 @@ function vysledokRegistra(r) {
   </div>`;
 }
 
+// Našepkávanie adresy: počas písania ulice ponúkne adresy zo Slovenska a po výbere doplní obec a PSČ
+function pripojNasepkavanieAdresy(el) {
+  const ulica = $('[name=ulica]', el), mesto = $('[name=mesto]', el), psc = $('[name=psc]', el);
+  if (!ulica || !mesto || !psc) return;
+  const obal = document.createElement('div');
+  obal.className = 'nasepkavac';
+  ulica.parentNode.insertBefore(obal, ulica);
+  obal.appendChild(ulica);
+  ulica.setAttribute('autocomplete', 'off');
+  ulica.placeholder = 'začnite písať ulicu a číslo, napr. Hlavná 12 Nitra';
+  const zoznam = document.createElement('div');
+  zoznam.className = 'nasepkavac-zoznam';
+  zoznam.hidden = true;
+  obal.appendChild(zoznam);
+  let casovac = null, poradie = 0, adresy = [], aktivna = -1;
+  const zavri = () => { zoznam.hidden = true; aktivna = -1; };
+  const vyber = (a) => {
+    ulica.value = a.ulica; mesto.value = a.mesto; if (a.psc) psc.value = a.psc;
+    zavri();
+    [ulica, mesto, psc].forEach((x) => x.dispatchEvent(new Event('change', { bubbles: true })));
+  };
+  const vykresli = (text) => {
+    zoznam.innerHTML = text || adresy.map((a, i) => `<div class="nasepkavac-polozka${i === aktivna ? ' aktivna' : ''}" data-i="${i}">
+      <b>${esc(a.ulica)}</b><span class="tlmene">${esc(a.psc)} ${esc(a.mesto)}${a.cast ? ` (${esc(a.cast)})` : ''}</span></div>`).join('')
+      + (adresy.length ? '<div class="nasepkavac-zdroj">Adresy: © prispievatelia OpenStreetMap</div>' : '');
+    zoznam.hidden = false;
+  };
+  ulica.addEventListener('input', () => {
+    clearTimeout(casovac);
+    const q = ulica.value.trim();
+    if (q.length < 3) { zavri(); return; }
+    casovac = setTimeout(async () => {
+      const moje = ++poradie;
+      if (!adresy.length) vykresli('<div class="nasepkavac-prazdne">Hľadám adresy…</div>');
+      // ak je obec už vyplnená, pomôže to nájsť správnu ulicu
+      const dotaz = mesto.value.trim() && !q.toLowerCase().includes(mesto.value.trim().toLowerCase()) ? `${q}, ${mesto.value.trim()}` : q;
+      let r;
+      try { r = await api(`/adresy?q=${encodeURIComponent(dotaz)}`); } catch { r = { adresy: [], nedostupne: true }; }
+      if (moje !== poradie || document.activeElement !== ulica) return;
+      adresy = r.adresy || []; aktivna = -1;
+      if (adresy.length) vykresli();
+      else vykresli(`<div class="nasepkavac-prazdne">${r.nedostupne ? 'Našepkávanie adries je teraz nedostupné, vyplňte adresu ručne.' : 'Adresa sa nenašla. Skúste pridať obec, alebo ju vyplňte ručne.'}</div>`);
+    }, 350);
+  });
+  ulica.addEventListener('keydown', (e) => {
+    if (zoznam.hidden || !adresy.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      aktivna = (aktivna + (e.key === 'ArrowDown' ? 1 : -1) + adresy.length) % adresy.length;
+      vykresli();
+    } else if (e.key === 'Enter' && aktivna >= 0) { e.preventDefault(); vyber(adresy[aktivna]); }
+    else if (e.key === 'Escape') { e.stopPropagation(); zavri(); }
+  });
+  zoznam.addEventListener('mousedown', (e) => {
+    const p = e.target.closest('.nasepkavac-polozka');
+    if (!p) return;
+    e.preventDefault();
+    vyber(adresy[Number(p.dataset.i)]);
+  });
+  ulica.addEventListener('blur', () => setTimeout(zavri, 150));
+}
+
 function formOdberatel(o = {}, { vnorene = false } = {}) {
   const typ = o.typ || 'firma';
   // zahraničná firma: krajina iná ako SK (nová zahraničná firma má krajina = '')
@@ -794,6 +856,7 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
     }],
   });
   const el = [...document.querySelectorAll('.prekrytie')].pop();
+  if (!zahr) pripojNasepkavanieAdresy(el);
   const btnVies = $('#overit-vies', el);
   if (btnVies) {
     btnVies.onclick = async () => {
