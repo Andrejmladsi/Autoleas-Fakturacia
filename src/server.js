@@ -135,6 +135,55 @@ trasa('GET', '/api/prehlad', async () => {
 });
 
 // Odberatelia
+// Vyhľadávanie naprieč aplikáciou: autá, odberatelia, zmluvy a faktúry aj s tým, čo je k nim viazané
+const bezDiakritiky = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const kompaktne = (t) => bezDiakritiky(t).replace(/[\s.\-/,]/g, '');
+function zhoda(dotaz, ...polia) {
+  const q = bezDiakritiky(dotaz).trim(), qk = kompaktne(dotaz);
+  return polia.some((p) => p != null && p !== '' && (bezDiakritiky(p).includes(q) || (qk.length >= 3 && kompaktne(p).includes(qk))));
+}
+trasa('GET', '/api/hladat', async (_, __, qs) => {
+  const q = String(qs.get('q') || '').trim().slice(0, 80);
+  if (bezDiakritiky(q).replace(/\s/g, '').length < 2) return { q, auta: [], odberatelia: [], zmluvy: [], faktury: [] };
+  const [auta, odberatelia, zmluvy, useky, prenajmy, faktury] = await Promise.all([
+    db.vyber('auta', 'select=id,vin,ecv,znacka,model&order=znacka.asc,model.asc'),
+    db.vyber('odberatelia', 'select=id,typ,nazov,ico,dic,ic_dph,ulica,mesto,psc,krajina,email,telefon&order=nazov.asc'),
+    db.vyber('v_zmluvy', 'select=id,cislo,odberatel_id,odberatel,datum_od,datum_do,stav,auta_text,poznamka&order=cislo.desc'),
+    db.vyber('v_zmluvy_vozidla', 'select=zmluva_id,auto_id,ecv_v_case,datum_od,datum_do,mesacna_cena,zmluva_cislo,odberatel&order=datum_od.desc'),
+    db.vyber('v_prenajmy', 'select=id,auto_id,odberatel_id,odberatel,datum_od,datum_do,stav,faktura_id,faktura_cislo,poznamka&order=datum_od.desc'),
+    db.vyber('v_faktury', 'select=id,cislo,typ,stav,odberatel_id,odberatel,zmluva_id,zmluva_cislo,prenajom_id,ecv,vin,datum_vystavenia,spolu,pohoda_davka&order=id.desc'),
+  ]);
+  const fakt = (f) => ({ id: f.id, cislo: f.cislo, typ: f.typ, stav: f.stav, odberatel: f.odberatel, datum_vystavenia: f.datum_vystavenia, spolu: f.spolu, pohoda: Boolean(f.pohoda_davka) });
+  const najdeneAuta = auta.filter((a) => zhoda(q, a.ecv, a.vin, `${a.znacka} ${a.model}`)
+    || useky.some((u) => u.auto_id === a.id && zhoda(q, u.ecv_v_case))).slice(0, 10).map((a) => {
+    const zm = useky.filter((u) => u.auto_id === a.id);
+    const ids = new Set(zm.map((u) => u.zmluva_id));
+    return {
+      ...a,
+      zmluvy: zm.map((u) => ({ id: u.zmluva_id, cislo: u.zmluva_cislo, odberatel: u.odberatel, datum_od: u.datum_od, datum_do: u.datum_do, mesacna_cena: u.mesacna_cena })),
+      prenajmy: prenajmy.filter((r) => r.auto_id === a.id && r.stav !== 'zruseny').slice(0, 5),
+      faktury: faktury.filter((f) => (f.vin && String(f.vin).includes(a.vin)) || (f.zmluva_id && ids.has(f.zmluva_id) && a.ecv && String(f.ecv || '').includes(a.ecv))).slice(0, 6).map(fakt),
+    };
+  });
+  const najdeniOdb = odberatelia.filter((o) => zhoda(q, o.nazov, o.ico, o.dic, o.ic_dph, o.email, o.telefon, `${o.ulica} ${o.mesto}`)).slice(0, 10).map((o) => {
+    const f = faktury.filter((x) => x.odberatel_id === o.id);
+    return {
+      ...o,
+      zmluvy: zmluvy.filter((z) => z.odberatel_id === o.id),
+      prenajmy: prenajmy.filter((r) => r.odberatel_id === o.id && r.stav !== 'zruseny').slice(0, 5)
+        .map((r) => ({ ...r, auto: (() => { const a = auta.find((x) => x.id === r.auto_id); return a ? `${a.znacka} ${a.model} ${a.ecv || ''}`.trim() : ''; })() })),
+      faktury_pocet: f.length,
+      faktury: f.slice(0, 6).map(fakt),
+    };
+  });
+  return {
+    q,
+    auta: najdeneAuta,
+    odberatelia: najdeniOdb,
+    zmluvy: zmluvy.filter((z) => zhoda(q, z.cislo, z.poznamka)).slice(0, 10),
+    faktury: faktury.filter((f) => zhoda(q, f.cislo)).slice(0, 10).map((f) => ({ ...fakt(f), zmluva_id: f.zmluva_id, zmluva_cislo: f.zmluva_cislo, ecv: f.ecv })),
+  };
+});
 trasa('GET', '/api/odberatelia', () => db.vyber('odberatelia', 'order=nazov.asc'));
 trasa('POST', '/api/odberatelia', (_, b) => db.vloz('odberatelia', pripravOdberatela(b)));
 trasa('PUT', '/api/odberatelia/:id', (p, b) => db.uprav('odberatelia', `id=eq.${cislo(p.id)}`, pripravOdberatela(b)));

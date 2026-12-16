@@ -118,6 +118,39 @@ document.addEventListener('keydown', (e) => {
   if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); prepniUpozornenie(r); }
 });
 
+// Zoradenie zoznamov (pamätá si voľbu v prehliadači)
+function zoradenie(kluc, moznosti) {
+  const ulozene = localStorage.getItem('zoradenie-' + kluc);
+  return moznosti[ulozene] ? ulozene : Object.keys(moznosti)[0];
+}
+function vyberZoradenia(kluc, moznosti) {
+  const zvolene = zoradenie(kluc, moznosti);
+  return `<label class="zoradenie">Zoradiť: <select data-zoradit="${kluc}">${Object.entries(moznosti).map(([k, [n]]) =>
+    `<option value="${k}" ${k === zvolene ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+}
+function zorad(zoznam, kluc, moznosti) {
+  return [...zoznam].sort(moznosti[zoradenie(kluc, moznosti)][1]);
+}
+const porovnaj = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'sk', { numeric: true, sensitivity: 'base' });
+document.addEventListener('change', (e) => {
+  const s = e.target.closest && e.target.closest('[data-zoradit]');
+  if (!s) return;
+  localStorage.setItem('zoradenie-' + s.dataset.zoradit, s.value);
+  zobraz();
+});
+const ZORADENIE_AUT = {
+  abeceda: ['podľa abecedy (značka, model)', (a, b) => porovnaj(`${a.znacka} ${a.model}`, `${b.znacka} ${b.model}`) || porovnaj(a.ecv, b.ecv)],
+  ecv: ['podľa EČV', (a, b) => porovnaj(a.ecv, b.ecv)],
+  najnovsie: ['najnovšie pridané', (a, b) => b.id - a.id],
+  najstarsie: ['najstaršie pridané', (a, b) => a.id - b.id],
+};
+const ZORADENIE_ODBERATELOV = {
+  abeceda: ['podľa abecedy', (a, b) => porovnaj(a.nazov, b.nazov)],
+  mesto: ['podľa obce', (a, b) => porovnaj(a.mesto, b.mesto) || porovnaj(a.nazov, b.nazov)],
+  najnovsie: ['najnovšie pridaní', (a, b) => b.id - a.id],
+  najstarsie: ['najstarší pridaní', (a, b) => a.id - b.id],
+};
+
 async function api(cesta, { method = 'GET', body } = {}) {
   const h = { 'x-pouzivatel-id': localStorage.getItem('pouzivatel') || '' };
   if (body) h['Content-Type'] = 'application/json';
@@ -686,10 +719,11 @@ stranky.faktury = async () => {
 
 // ---------- Odberatelia ----------
 stranky.odberatelia = async () => {
-  const zoznam = await api('/odberatelia');
+  const zoznam = zorad(await api('/odberatelia'), 'odberatelia', ZORADENIE_ODBERATELOV);
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Odberatelia</h1><div class="podnadpis">Firmy, živnostníci a fyzické osoby, ktorým prenajímame autá</div></div>
       <div><button class="hlavne" id="nova-osoba">+ Fyzická osoba</button> <button class="hlavne" id="nova-zahr">+ Zahraničná firma</button> <button class="hlavne" id="novy">+ Firma podľa IČO</button></div></div>
+    <div class="filtre"><span class="tlmene">${zoznam.length} odberateľov</span><span class="spacer"></span>${vyberZoradenia('odberatelia', ZORADENIE_ODBERATELOV)}</div>
     <div class="karta tabulka-obal"><table>
       <thead><tr><th>Názov / meno</th><th>IČO / DIČ</th><th>IČ DPH</th><th>Adresa</th><th>E-faktúra</th><th></th></tr></thead>
       <tbody>${zoznam.map((o) => `<tr>
@@ -1156,7 +1190,8 @@ stranky.historia = async () => {
 
 // ---------- Autá ----------
 stranky.auta = async () => {
-  const [zoznam, prenajmy, useky] = await Promise.all([api('/auta'), api('/prenajmy'), api('/zmluvy-auta')]);
+  const [vsetkyAuta, prenajmy, useky] = await Promise.all([api('/auta'), api('/prenajmy'), api('/zmluvy-auta')]);
+  const zoznam = zorad(vsetkyAuta, 'auta', ZORADENIE_AUT);
   const d = dnes();
   // Cena nie je vlastnosťou auta: ukazujeme cenu z aktuálnej zmluvy (mesačne) alebo krátkodobého prenájmu (za deň).
   const zPrenajmu = (r) => ({ odberatel: r.odberatel, datum_od: r.datum_od, datum_do: r.datum_do, po_termine: r.po_termine, cena: r.cena_typ === 'spolu' ? r.suma_spolu : r.denna_sadzba, za: r.cena_typ === 'spolu' ? 'celý prenájom' : 'deň', krat: true });
@@ -1175,6 +1210,7 @@ stranky.auta = async () => {
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Autá</h1><div class="podnadpis">Vozový park na prenájom. Auto je určené číslom VIN, EČV sa môže meniť.</div></div>
       <button class="hlavne" id="novy">+ Nové auto</button></div>
+    <div class="filtre"><span class="tlmene">${zoznam.length} áut</span><span class="spacer"></span>${vyberZoradenia('auta', ZORADENIE_AUT)}</div>
     <div class="karta tabulka-obal"><table>
       <thead><tr><th>EČV</th><th>Auto / VIN</th><th>Dnes</th><th class="cislo">Aktuálna cena bez DPH</th><th></th></tr></thead>
       <tbody>${zoznam.map((a) => { const t = teraz(a), n = dalsie(a); return `<tr>
@@ -1341,6 +1377,65 @@ function vykresliPouzivatela() {
 }
 
 let pripojene = null;
+// ---------- Vyhľadávanie naprieč aplikáciou ----------
+let hladanyText = '';
+const ghl = document.getElementById('globalne-hladanie');
+if (ghl) {
+  ghl.addEventListener('input', () => {
+    clearTimeout(ghl._t);
+    ghl._t = setTimeout(() => {
+      hladanyText = ghl.value.trim();
+      if (location.hash !== '#hladat') location.hash = '#hladat'; else zobraz();
+    }, 300);
+  });
+  ghl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(ghl._t); hladanyText = ghl.value.trim(); if (location.hash !== '#hladat') location.hash = '#hladat'; else zobraz(); } });
+}
+const STAV_ZMLUVY_TEXT = { aktivna: ['Aktívna', 's-zeleny'], pripravena: ['Začína neskôr', 's-modry'], ukoncena: ['Ukončená', 's-sivy'] };
+function odkazFaktury(f) {
+  return `<a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ' <span class="tlmene">(dobropis)</span>' : ''}${f.stav === 'stornovana' ? ' <span class="tlmene">(stornovaná)</span>' : ''}`;
+}
+const odkazZmluvy = (id, cislo) => `<a href="#hladat" data-zmluva-detail="${id}">${esc(cislo)}</a>`;
+const terminText = (od, doo) => `${datum(od)} – ${doo ? datum(doo) : 'na dobu neurčitú'}`;
+stranky.hladat = async () => {
+  if (ghl && !ghl.value && hladanyText) ghl.value = hladanyText;
+  const q = hladanyText;
+  if (q.replace(/\s/g, '').length < 2) {
+    obsah.innerHTML = `<div class="hlavicka"><div><h1>Vyhľadávanie</h1><div class="podnadpis">Napíšte vľavo hore EČV, VIN (stačí časť), meno alebo názov odberateľa, IČO, číslo zmluvy alebo faktúry.</div></div></div>`;
+    return;
+  }
+  const r = await api(`/hladat?q=${encodeURIComponent(q)}`);
+  if (q !== hladanyText) return; // medzitým sa píše ďalej
+  const pocet = r.auta.length + r.odberatelia.length + r.zmluvy.length + r.faktury.length;
+  const riadok = (nazov, obsahRiadku) => obsahRiadku ? `<div class="hl-vazba"><span class="hl-vazba-nazov">${nazov}</span><div>${obsahRiadku}</div></div>` : '';
+  const zoznamFaktur = (f, spolu) => f.length ? f.map(odkazFaktury).join(', ') + (spolu > f.length ? ` <span class="tlmene">a ďalšie (${spolu - f.length})</span>` : '') : '';
+  const skupina = (nadpis, polozky) => polozky.length ? `<h2 class="hl-skupina">${nadpis} <span class="tlmene">(${polozky.length})</span></h2>${polozky.join('')}` : '';
+  obsah.innerHTML = `
+    <div class="hlavicka"><div><h1>Vyhľadávanie: „${esc(q)}“</h1><div class="podnadpis">${pocet ? `Nájdené: ${pocet}. Pri každej položke vidíte, čo je k nej viazané. Kliknutím na zmluvu alebo faktúru ju otvoríte.` : 'Nič sa nenašlo. Skúste kratší text, napríklad časť EČV alebo VIN.'}</div></div></div>
+    ${skupina('Autá', r.auta.map((a) => `<div class="karta hl-karta">
+      <div class="hl-hlava"><b>${esc(a.ecv || '—')}</b> ${esc(a.znacka)} ${esc(a.model)} <span class="tlmene">· VIN <code>${esc(a.vin)}</code></span></div>
+      ${riadok('Zmluvy', a.zmluvy.map((u) => `${odkazZmluvy(u.id, u.cislo)} · ${esc(u.odberatel)} · ${terminText(u.datum_od, u.datum_do)} · ${eur(u.mesacna_cena)}/mes.`).join('<br>'))}
+      ${riadok('Krátkodobé prenájmy', a.prenajmy.map((p) => `${esc(p.odberatel)} · ${datum(p.datum_od)} – ${datum(p.datum_do)} · ${STAV_PRENAJMU[p.stav] ? STAV_PRENAJMU[p.stav][0] : esc(p.stav)}${p.faktura_id ? ` · faktúra ${odkazFaktury({ id: p.faktura_id, cislo: p.faktura_cislo })}` : ''}`).join('<br>'))}
+      ${riadok('Faktúry', zoznamFaktur(a.faktury, 0))}
+      ${!a.zmluvy.length && !a.prenajmy.length ? '<div class="tlmene">Auto zatiaľ nie je na žiadnej zmluve ani v prenájme.</div>' : ''}
+    </div>`))}
+    ${skupina('Odberatelia', r.odberatelia.map((o) => `<div class="karta hl-karta">
+      <div class="hl-hlava"><b>${esc(o.nazov)}</b> <span class="tlmene">· ${o.typ === 'osoba' ? 'fyzická osoba' : o.krajina !== 'SK' ? `zahraničná firma (${esc(o.krajina)})` : 'firma'}${o.ico ? ` · IČO ${esc(o.ico)}` : ''}${o.ic_dph ? ` · IČ DPH ${esc(o.ic_dph)}` : ''} · ${esc(o.ulica || '')}, ${esc(o.psc || '')} ${esc(o.mesto || '')}</span></div>
+      ${riadok('Zmluvy', o.zmluvy.map((z) => `${odkazZmluvy(z.id, z.cislo)} ${stitok(STAV_ZMLUVY_TEXT[z.stav] || [z.stav, ''])} · ${esc(z.auta_text || 'bez áut')} · ${terminText(z.datum_od, z.datum_do)}`).join('<br>'))}
+      ${riadok('Krátkodobé prenájmy', o.prenajmy.map((p) => `${esc(p.auto)} · ${datum(p.datum_od)} – ${datum(p.datum_do)} · ${STAV_PRENAJMU[p.stav] ? STAV_PRENAJMU[p.stav][0] : esc(p.stav)}`).join('<br>'))}
+      ${riadok(`Faktúry`, zoznamFaktur(o.faktury, o.faktury_pocet))}
+      ${!o.zmluvy.length && !o.prenajmy.length && !o.faktury_pocet ? '<div class="tlmene">Zatiaľ bez zmlúv, prenájmov a faktúr.</div>' : ''}
+    </div>`))}
+    ${skupina('Zmluvy', r.zmluvy.map((z) => `<div class="karta hl-karta">
+      <div class="hl-hlava">${odkazZmluvy(z.id, z.cislo)} ${stitok(STAV_ZMLUVY_TEXT[z.stav] || [z.stav, ''])} · <b>${esc(z.odberatel)}</b> <span class="tlmene">· ${terminText(z.datum_od, z.datum_do)}</span></div>
+      ${riadok('Autá', esc(z.auta_text || '—'))}
+    </div>`))}
+    ${skupina('Faktúry', r.faktury.map((f) => `<div class="karta hl-karta">
+      <div class="hl-hlava">${odkazFaktury(f)} · <b>${esc(f.odberatel)}</b> <span class="tlmene">· vystavená ${datum(f.datum_vystavenia)} · ${eur(f.spolu)} s DPH · ${f.pohoda ? 'v POHODE' : 'čaká na export'}</span></div>
+      ${riadok(f.zmluva_cislo ? 'Zmluva' : 'Auto', f.zmluva_cislo ? `${odkazZmluvy(f.zmluva_id, f.zmluva_cislo)} · ${esc(f.ecv || '')}` : esc(f.ecv || ''))}
+    </div>`))}`;
+  obsah.querySelectorAll('[data-zmluva-detail]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); detailZmluvy(b.dataset.zmluvaDetail); }; });
+};
+
 async function zobraz() {
   const stranka = (location.hash || '#prehlad').slice(1);
   document.querySelectorAll('#navigacia a').forEach((a) => a.classList.toggle('aktivna', a.dataset.stranka === stranka));

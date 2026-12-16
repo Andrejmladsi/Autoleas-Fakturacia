@@ -286,3 +286,15 @@ code { background: #f1f5f9; border: 1px solid #e2e8f0; padding: 0 6px; border-ra
 .nasepkavac-polozka .tlmene { font-size: 13px; }
 .nasepkavac-prazdne { padding: 8px 12px; color: #64748b; font-size: 13px; }
 .nasepkavac-zdroj { padding: 4px 12px 2px; color: #94a3b8; font-size: 11px; border-top: 1px solid #f1f5f9; }
+
+/* --- zoradenie a vyhľadávanie --- */
+.filtre .spacer { flex: 1; }
+.zoradenie { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); font-weight: 500; }
+.zoradenie select { width: auto; padding: 6px 30px 6px 10px; font-size: 13px; }
+.globalne-hladanie { padding: 0 2px 14px; }
+.globalne-hladanie .hladat { max-width: none; width: 100%; }
+.hl-skupina { font-size: 15px; margin: 22px 0 10px; }
+.hl-karta { padding: 14px 18px; margin-bottom: 10px; }
+.hl-hlava { margin-bottom: 6px; }
+.hl-vazba { display: grid; grid-template-columns: 150px 1fr; gap: 12px; padding: 6px 0; border-top: 1px solid #f1f5f9; font-size: 14px; }
+.hl-vazba-nazov { color: var(--text-2); font-size: 13px; }
