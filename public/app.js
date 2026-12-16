@@ -93,6 +93,31 @@ function stavFaktury(f) {
 }
 
 // ---------- komunikácia so serverom ----------
+// Decentné upozornenie: jeden riadok s krátkym textom, zoznam sa rozbalí po prejdení myšou alebo kliknutí
+// typ: 'oranzova' (treba doplniť) alebo 'cervena' (treba riešiť)
+function upozornenie({ typ = 'oranzova', text, polozky = [], pomoc = '', odkaz = '' }) {
+  return `<div class="upoz upoz-${typ}">
+    <div class="upoz-riadok" tabindex="0" role="button" aria-expanded="false"><span class="upoz-bodka"></span><span class="upoz-text">${text}</span>
+      <span class="upoz-viac">zobraziť zoznam <span class="upoz-sipka">▾</span></span>${odkaz ? `<span class="upoz-odkaz">${odkaz}</span>` : ''}</div>
+    <div class="upoz-panel"><div class="upoz-obsah"><ul>${polozky.map((x) => `<li>${x}</li>`).join('')}</ul>${pomoc ? `<div class="upoz-pomoc">${pomoc}</div>` : ''}</div></div>
+  </div>`;
+}
+function prepniUpozornenie(r) {
+  const u = r.closest('.upoz');
+  u.classList.toggle('otvorene');
+  r.setAttribute('aria-expanded', String(u.classList.contains('otvorene')));
+}
+document.addEventListener('click', (e) => {
+  const r = e.target.closest('.upoz-riadok');
+  if (r && !e.target.closest('a, button')) prepniUpozornenie(r);
+  // klik mimo zatvorí otvorené upozornenia
+  document.querySelectorAll('.upoz.otvorene').forEach((u) => { if (!u.contains(e.target)) u.classList.remove('otvorene'); });
+});
+document.addEventListener('keydown', (e) => {
+  const r = e.target.closest && e.target.closest('.upoz-riadok');
+  if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); prepniUpozornenie(r); }
+});
+
 async function api(cesta, { method = 'GET', body } = {}) {
   const h = { 'x-pouzivatel-id': localStorage.getItem('pouzivatel') || '' };
   if (body) h['Content-Type'] = 'application/json';
@@ -189,8 +214,11 @@ stranky.prehlad = async () => {
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Prehľad</h1><div class="podnadpis">Stav k ${datum(dnes())}</div></div>
       <div><button class="hlavne" id="nova-zmluva">+ Nová zmluva</button> <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div></div>
-    ${poTermine.length ? `<div class="chyba-box"><b>Po termíne vrátenia (${poTermine.length}):</b> ${poTermine.map((r) => `${esc(r.znacka)} ${esc(r.model)} ${esc(r.ecv || '')} – ${esc(r.odberatel)}, malo sa vrátiť ${datum(r.datum_do)}`).join('; ')}.
-      Ak auto už prišlo, zapíšte <b>Vrátenie auta</b> so skutočným dňom. Ak si ho klient nechá dlhšie, prenájom <b>Predĺžte</b>. <a href="#prenajmy">Prejsť na prenájmy →</a></div>` : ''}
+    ${poTermine.length ? upozornenie({ typ: 'cervena',
+      text: `<b>${poTermine.length === 1 ? '1 auto je' : `${poTermine.length} ${poTermine.length < 5 ? 'autá sú' : 'áut je'}`} po termíne vrátenia</b>`,
+      polozky: poTermine.map((r) => `<b>${esc(r.ecv || '')}</b> ${esc(r.znacka)} ${esc(r.model)} <span class="tlmene">· ${esc(r.odberatel)} · malo sa vrátiť ${datum(r.datum_do)}</span>`),
+      pomoc: 'Ak auto už prišlo, zapíšte <b>Vrátenie auta</b> so skutočným dňom. Ak si ho klient nechá dlhšie, prenájom <b>Predĺžte</b>.',
+      odkaz: '<a href="#prenajmy">Prejsť na prenájmy →</a>' }) : ''}
     <div class="mriezka kpi">
       ${kpi('Prenajaté autá dnes', `${p.auta_prenajate_dnes} / ${p.auta_aktivne}`, 'z áut v evidencii')}
       ${kpi('Aktívne zmluvy', p.zmluvy_aktivne, `${p.auta_na_zmluvach_dnes} áut na zmluvách${p.zmluvy_bez_podpisu ? ` · <span style="color:var(--cervena)">${p.zmluvy_bez_podpisu} bez podpisu</span>` : ''}`)}

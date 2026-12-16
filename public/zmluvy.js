@@ -65,7 +65,15 @@ stranky.zmluvy = async () => {
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Zmluvy</h1><div class="podnadpis">Dlhodobý nájom s mesačnou fakturáciou. Zmeny sa robia dodatkami a premietnu sa do najbližšej fakturačnej dávky.</div></div>
       <div><button id="register-zmluv" title="Všetky PDF zmlúv v jednom ZIP súbore s jednotnými názvami">⬇ Stiahnuť register zmlúv</button> <a class="tlacidlo" href="#davka">Fakturačná dávka →</a> <button class="hlavne" id="nova">+ Nová zmluva</button></div></div>
-    ${vsetky.some((z) => !z.podpisana && z.stav !== 'ukoncena') ? `<div class="upozornenie-box"><b>Zmluvy bez podpísaného PDF:</b> ${vsetky.filter((z) => !z.podpisana && z.stav !== 'ukoncena').map((z) => `<b>${esc(z.cislo)}</b> (${esc(z.odberatel)}, ${Number(z.pocet_priloh) ? 'PDF je priložené, chýba označenie podpisu' : 'chýba PDF'})`).join(', ')}.</div>` : ''}
+    ${(() => {
+      const bez = vsetky.filter((z) => !z.podpisana && z.stav !== 'ukoncena');
+      if (!bez.length) return '';
+      return upozornenie({
+        text: `<b>${bez.length === 1 ? '1 zmluva' : `${bez.length} ${bez.length < 5 ? 'zmluvy' : 'zmlúv'}`} bez podpísaného PDF</b>`,
+        polozky: bez.map((z) => `<a href="#zmluvy" data-detail="${z.id}"><b>${esc(z.cislo)}</b></a> ${esc(z.odberatel)} <span class="tlmene">· ${Number(z.pocet_priloh) ? 'PDF je priložené, chýba označenie podpisu' : 'chýba PDF'}</span>`),
+        pomoc: 'Kliknite na číslo zmluvy, priložte PDF a zaškrtnite „kompletne podpísaná“.',
+      });
+    })()}
     <div class="filtre">${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterZmluv ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}</div>
     <div class="karta tabulka-obal"><table>
       <thead><tr><th>Zmluva</th><th>Odberateľ</th><th>Autá</th><th>Termín</th><th>Fakturácia</th><th class="cislo">Mesačne bez DPH</th><th>Stav a podpis</th><th></th></tr></thead>
@@ -557,10 +565,16 @@ stranky.davka = async () => {
       ${kpi('Spolu', eur(suma(vybrane)), 's DPH, po odpočítaní dobropisov')}
       ${kpi('Bez zmeny', d.vyfakturovane.length, 'zmlúv je už vyfakturovaných')}
     </div>
-    ${d.bezPodpisu.length ? `<div class="upozornenie-box dv-podpis"><b>Pozor, týmto zmluvám chýba podpis:</b>
-      <ul>${d.bezPodpisu.map((z) => `<li><a href="#davka" data-detail="${z.id}">${esc(z.cislo)}</a> · ${esc(z.odberatel)} · ${Number(z.pocet_priloh) ? 'PDF je priložené, nie je označené ako kompletne podpísané' : 'chýba PDF zmluvy'}${z.v_davke ? ' · <b>fakturuje sa v tejto dávke</b>' : ''}</li>`).join('')}</ul>
-      <div class="tlmene">Fakturovať je možné aj tak, ale zmluvu treba čo najskôr doplniť. Kliknite na číslo zmluvy, priložte PDF a zaškrtnite podpis.</div></div>` : ''}
-    ${blokovane.length ? `<div class="chyba-box">Tieto položky sa nevystavia, lebo uplynula lehota 15 dní od dodania (§ 73 zákona o DPH). Treba ich riešiť s účtovníčkou:<br>${blokovane.map((b) => `${esc(b.zmluva_cislo)} · ${esc(b.auto)} · ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)}`).join('<br>')}</div>` : ''}
+    ${d.bezPodpisu.length ? upozornenie({
+      text: `<b>${d.bezPodpisu.length === 1 ? '1 zmluve' : `${d.bezPodpisu.length} zmluvám`} chýba podpis</b>${d.bezPodpisu.some((z) => z.v_davke) ? ` <span class="upoz-pozn">· ${d.bezPodpisu.filter((z) => z.v_davke).length} z nich sa fakturuje v tejto dávke</span>` : ''}`,
+      polozky: d.bezPodpisu.map((z) => `<a href="#davka" data-detail="${z.id}"><b>${esc(z.cislo)}</b></a> ${esc(z.odberatel)} <span class="tlmene">· ${Number(z.pocet_priloh) ? 'PDF je priložené, nie je označené ako podpísané' : 'chýba PDF zmluvy'}</span>${z.v_davke ? ' <b>· fakturuje sa v tejto dávke</b>' : ''}`),
+      pomoc: 'Fakturovať je možné aj tak, ale zmluvu treba čo najskôr doplniť. Kliknite na číslo zmluvy, priložte PDF a zaškrtnite podpis.',
+    }) : ''}
+    ${blokovane.length ? upozornenie({ typ: 'cervena',
+      text: `<b>${blokovane.length === 1 ? '1 položka sa nevystaví' : `${blokovane.length} ${blokovane.length < 5 ? 'položky sa nevystavia' : 'položiek sa nevystaví'}`}</b> <span class="upoz-pozn">· uplynula lehota 15 dní od dodania</span>`,
+      polozky: blokovane.map((b) => `<b>${esc(b.zmluva_cislo)}</b> ${esc(b.auto)} <span class="tlmene">· ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)}</span>`),
+      pomoc: 'Podľa § 73 zákona o DPH sa faktúra vystavuje do 15 dní od dodania. Tieto položky treba riešiť s účtovníčkou.',
+    }) : ''}
     <div class="karta">
       <div class="nv-toolbar"><h2 style="margin:0">Navrhnuté doklady (${pripravene.length})</h2><span class="spacer"></span>
         <button class="male" id="dv-vsetky">Vybrať všetky</button><button class="male" id="dv-ziadne">Zrušiť výber</button></div>

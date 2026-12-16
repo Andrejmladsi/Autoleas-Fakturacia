@@ -175,6 +175,29 @@ label { display: block; font-size: 13px; color: var(--text-2); font-weight: 600;
 .upozornenie-box a { color: #92400e; }
 .upozornenie-box b:first-child { color: #78350f; }
 
+/* --- decentné upozornenie: jeden riadok, zoznam sa rozbalí --- */
+.upoz { position: relative; margin-bottom: 14px; }
+.upoz-riadok { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-radius: var(--r-s); border: 1px solid var(--oranzova-ram); background: var(--oranzova-bg); color: #78350f; cursor: pointer; user-select: none; }
+.upoz-riadok:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.upoz-bodka { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; }
+.upoz-text { min-width: 0; }
+.upoz-pozn { font-weight: 400; opacity: .85; }
+.upoz-viac { margin-left: auto; flex: none; font-size: 13px; opacity: .8; white-space: nowrap; }
+.upoz-sipka { display: inline-block; transition: transform .15s; }
+.upoz-odkaz { flex: none; font-size: 13px; white-space: nowrap; }
+.upoz-odkaz a { color: inherit; font-weight: 600; }
+.upoz-cervena .upoz-riadok { border-color: var(--cervena-ram); background: var(--cervena-bg); color: #991b1b; }
+.upoz-cervena .upoz-bodka { background: #ef4444; }
+.upoz-panel { display: none; position: absolute; left: 0; right: 0; top: 100%; padding-top: 6px; z-index: 30; }
+.upoz-obsah { background: #fff; border: 1px solid var(--ram, #e5e7eb); border-radius: var(--r-s); box-shadow: var(--tien-2); padding: 6px 0; max-height: 340px; overflow: auto; }
+.upoz-obsah ul { list-style: none; margin: 0; padding: 0; }
+.upoz-obsah li { padding: 7px 16px; border-bottom: 1px solid #f1f5f9; }
+.upoz-obsah li:last-child { border-bottom: 0; }
+.upoz-obsah li a { text-decoration: none; }
+.upoz-pomoc { padding: 8px 16px 4px; font-size: 13px; color: #64748b; border-top: 1px solid #f1f5f9; }
+.upoz:hover .upoz-panel, .upoz.otvorene .upoz-panel { display: block; }
+.upoz:hover .upoz-sipka, .upoz.otvorene .upoz-sipka { transform: rotate(180deg); }
+
 /* --- hlásenia --- */
 #hlasenia { position: fixed; right: 22px; bottom: 22px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
 .hlasenie { background: #0f172a; color: #fff; padding: 11px 16px 11px 14px; border-radius: 12px; box-shadow: var(--tien-2); max-width: 420px; animation: vstup .2s ease-out; display: flex; gap: 10px; align-items: flex-start; font-weight: 500; }
