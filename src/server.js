@@ -11,6 +11,7 @@ if (fs.existsSync(ENV_SUBOR)) process.loadEnvFile(ENV_SUBOR);
 const { db, konfiguracia, ChybaDb, kontext } = require('./supabase');
 const registre = require('./registre');
 const pohoda = require('./pohoda');
+const { vytvorZip } = require('./zip');
 const { aktualizujDatabazu } = require('./migracie');
 let stavMigracii = { stav: 'nenastavene', sprava: '' };
 
@@ -279,6 +280,55 @@ trasa('GET', '/api/prilohy/:id', async (p) => {
   const pr = await db.jeden('zmluvy_prilohy', `id=eq.${cislo(p.id)}`);
   if (!pr) throw new ChybaDb('Príloha sa nenašla.', 404);
   return { subor: { typ: 'application/pdf', nazov: pr.nazov_suboru, data: Buffer.from(pr.obsah, 'base64') } };
+});
+// Register zmlúv: všetky PDF zmlúv v jednom ZIP s jednotnými názvami súborov
+// „EČV, odberateľ, do DD.MM.RRRR alebo neurčito, číslo zmluvy.pdf“ – jeden súbor pre každé auto na zmluve,
+// aby sa dala zmluva nájsť podľa EČV aj podľa odberateľa. Ukončené zmluvy sú v podpriečinku.
+function bezpecnyNazov(t) {
+  return String(t || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+}
+function datumSk(d) { const [r, m, de] = String(d).slice(0, 10).split('-'); return `${de}.${m}.${r}`; }
+trasa('GET', '/api/register-zmluv', async () => {
+  const [zmluvy, useky, prilohy] = await Promise.all([
+    db.vyber('v_zmluvy', 'select=id,cislo,odberatel,datum_do,stav&order=cislo.asc'),
+    db.vyber('v_zmluvy_vozidla', 'select=zmluva_id,auto_id,ecv_v_case,ecv_teraz,vin,datum_od&order=datum_od.asc,id.asc'),
+    db.vyber('zmluvy_prilohy', 'select=id,zmluva_id&order=nahrane.asc,id.asc'),
+  ]);
+  const dnesText = datumSk(dnes());
+  const koren = `Register zmlúv ${dnesText}`;
+  const subory = [], pouzite = new Set(), bezPdf = [];
+  for (const z of zmluvy) {
+    const pdf = prilohy.filter((p) => p.zmluva_id === z.id);
+    if (!pdf.length) { bezPdf.push(z); continue; }
+    // každé auto, ktoré bolo na zmluve (aj vymenené), aby sa zmluva dala nájsť aj ku starším faktúram
+    const auta = [];
+    for (const u of useky.filter((x) => x.zmluva_id === z.id)) {
+      const oznacenie = u.ecv_teraz || u.ecv_v_case || `VIN ${u.vin}`;
+      if (!auta.includes(oznacenie)) auta.push(oznacenie);
+    }
+    if (!auta.length) auta.push('bez auta');
+    const koniec = z.datum_do ? `do ${datumSk(z.datum_do)}` : 'neurčito';
+    const priecinok = z.stav === 'ukoncena' ? `${koren}/Ukončené zmluvy` : koren;
+    for (let i = 0; i < pdf.length; i++) {
+      const data = Buffer.from((await db.jeden('zmluvy_prilohy', `id=eq.${pdf[i].id}&select=obsah`)).obsah, 'base64');
+      const poradie = pdf.length > 1 ? `, PDF ${i + 1} z ${pdf.length}` : '';
+      for (const auto of auta) {
+        const zaklad = bezpecnyNazov(`${auto}, ${z.odberatel}, ${koniec}, ${z.cislo}${poradie}`).slice(0, 180);
+        let nazov = `${priecinok}/${zaklad}.pdf`;
+        for (let n = 2; pouzite.has(nazov.toLowerCase()); n++) nazov = `${priecinok}/${zaklad} (${n}).pdf`;
+        pouzite.add(nazov.toLowerCase());
+        subory.push({ nazov, data });
+      }
+    }
+  }
+  if (!subory.length && !bezPdf.length) throw new ChybaDb('Zatiaľ nie je evidovaná žiadna zmluva.');
+  if (bezPdf.length) {
+    const text = `Zmluvy, ku ktorým zatiaľ nie je priložené PDF (stav k ${dnesText}):\r\n\r\n`
+      + bezPdf.map((z) => `${z.cislo} - ${z.odberatel}${z.datum_do ? `, do ${datumSk(z.datum_do)}` : ', neurčito'}${z.stav === 'ukoncena' ? ' (ukončená)' : ''}`).join('\r\n') + '\r\n';
+    subory.push({ nazov: `${koren}/_Chýba PDF zmluvy.txt`, data: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]) });
+  }
+  subory.sort((a, b) => a.nazov.localeCompare(b.nazov, 'sk', { numeric: true }));
+  return { subor: { typ: 'application/zip', nazov: `Register zmluv ${dnesText}.zip`, data: vytvorZip(subory), stiahnut: true } };
 });
 trasa('POST', '/api/zmluvy/:id/podpis', async (p, b) => {
   await db.funkcia('oznac_podpis', { p_zmluva_id: cislo(p.id), p_podpisana: Boolean(b.podpisana) });
@@ -610,7 +660,7 @@ async function obsluz(req, res) {
         const f = vysledok.subor;
         res.writeHead(200, {
           'Content-Type': f.typ, 'Content-Length': f.data.length, 'Cache-Control': 'no-store',
-          'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.nazov)}`,
+          'Content-Disposition': `${f.stiahnut ? 'attachment' : 'inline'}; filename="${f.nazov.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/["\\]/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.nazov)}`,
         });
         return res.end(f.data);
       }

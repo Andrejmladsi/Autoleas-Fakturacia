@@ -475,6 +475,27 @@ async function predlzeniePrenajmu(r) {
   return p;
 }
 
+// Výber odberateľa s možnosťou založiť nového priamo z formulára (zmluva aj krátkodobý prenájom)
+function moznostiOdberatelov(odberatelia, zvoleny = '') {
+  return `<option value="">— vyberte odberateľa —</option>
+    <option value="__osoba">➕ Nový odberateľ – fyzická osoba (vyplním ručne)</option>
+    <option value="__firma">➕ Nový odberateľ – firma / živnostník (podľa IČO)</option>
+    <option value="__zahr">➕ Nový odberateľ – zahraničná firma</option>
+    <optgroup label="Existujúci odberatelia">${odberatelia.map((o) => `<option value="${o.id}" ${String(o.id) === String(zvoleny ?? '') ? 'selected' : ''}>${esc(o.nazov)}${o.ico ? ` · IČO ${esc(o.ico)}` : ''}</option>`).join('')}</optgroup>`;
+}
+// Po výbere „➕ Nový odberateľ…“ otvorí formulár; vráti aktuálny zoznam odberateľov a nového odberateľa
+async function novyOdberatelZVyberu(sel, odberatelia) {
+  const v = sel.value;
+  sel.value = '';
+  const novy = await formOdberatel(v === '__osoba' ? { typ: 'osoba' } : v === '__zahr' ? { typ: 'firma', krajina: '' } : { typ: 'firma' }, { vnorene: true });
+  if (novy && novy.id) {
+    try { odberatelia = await api('/odberatelia'); } catch { odberatelia = [...odberatelia, novy]; }
+    sel.innerHTML = moznostiOdberatelov(odberatelia, novy.id);
+  }
+  return odberatelia;
+}
+const MOZNOST_NOVE_AUTO = '<option value="__nove">➕ Pridať nové auto (značka, model, VIN, EČV)</option>';
+
 async function novyPrenajom(existujuci) {
   let odberatelia, auta, sadzbaDph = 23;
   try { [odberatelia, auta] = await Promise.all([api('/odberatelia'), api('/auta')]); } catch (e) { return hlasenie(e.message, 'chyba'); }
@@ -482,8 +503,7 @@ async function novyPrenajom(existujuci) {
   const e = existujuci || { datum_od: dnes(), datum_do: pridajDni(dnes(), 3) };
   const spoluE = e.cena_typ === 'spolu';
   const telo = `
-    <div class="pole"><label>Odberateľ</label><select name="odberatel_id"><option value="">— vyberte —</option>
-      ${odberatelia.map((o) => `<option value="${o.id}" ${o.id === e.odberatel_id ? 'selected' : ''}>${esc(o.nazov)}</option>`).join('')}</select></div>
+    <div class="pole"><label>Odberateľ *</label><select name="odberatel_id">${moznostiOdberatelov(odberatelia, e.odberatel_id)}</select></div>
     <div class="riadok">
       <div class="pole"><label>Prevzatie auta</label><input type="date" name="datum_od" value="${e.datum_od}"></div>
       <div class="pole"><label>Vrátenie auta</label><input type="date" name="datum_do" value="${e.datum_do}"></div>
@@ -552,16 +572,26 @@ async function novyPrenajom(existujuci) {
       if (a) volne.unshift(a);
     }
     $('#volne-info', el).textContent = `– v tomto termíne je voľných ${volne.length} z ${auta.filter((a) => a.stav === 'aktivne').length} áut`;
-    sel.innerHTML = '<option value="">— vyberte auto —</option>' + volne.map((a) =>
+    sel.innerHTML = '<option value="">— vyberte auto —</option>' + MOZNOST_NOVE_AUTO + volne.map((a) =>
       `<option value="${a.id}" ${String(a.id) === povodne ? 'selected' : ''}>${esc(a.znacka)} ${esc(a.model)} · ${esc(a.ecv || 'bez EČV')} · VIN …${esc(a.vin.slice(-6))}</option>`).join('');
     prepocitaj();
   };
-  sel.onchange = prepocitaj;
+  sel.onchange = async () => {
+    if (sel.value === '__nove') {
+      sel.value = '';
+      const auto = await formAuto({}, { vnorene: true });
+      if (auto && auto.id) { auta = await api('/auta').catch(() => [...auta, auto]); await nacitajVolne(); sel.value = String(auto.id); }
+    }
+    prepocitaj();
+  };
   od.onchange = () => { if (doo.value <= od.value) doo.value = pridajDni(od.value, 1); nacitajVolne(); };
   doo.onchange = nacitajVolne;
   sadzba.oninput = prepocitaj;
   el.querySelectorAll('[name=cena_typ], [name=pr-dph]').forEach((r) => { r.onchange = prepocitaj; });
-  odbSel.addEventListener('change', prepocitaj);
+  odbSel.addEventListener('change', async () => {
+    if (odbSel.value.startsWith('__')) odberatelia = await novyOdberatelZVyberu(odbSel, odberatelia);
+    prepocitaj();
+  });
   $('[name=rezim_dph]', el).addEventListener('change', prepocitaj);
   nacitajVolne();
   return promise;

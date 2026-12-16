@@ -64,7 +64,7 @@ stranky.zmluvy = async () => {
   const riadky = vsetky.filter(filtre[filterZmluv][1]);
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Zmluvy</h1><div class="podnadpis">Dlhodobý nájom s mesačnou fakturáciou. Zmeny sa robia dodatkami a premietnu sa do najbližšej fakturačnej dávky.</div></div>
-      <div><a class="tlacidlo" href="#davka">Fakturačná dávka →</a> <button class="hlavne" id="nova">+ Nová zmluva</button></div></div>
+      <div><button id="register-zmluv" title="Všetky PDF zmlúv v jednom ZIP súbore s jednotnými názvami">⬇ Stiahnuť register zmlúv</button> <a class="tlacidlo" href="#davka">Fakturačná dávka →</a> <button class="hlavne" id="nova">+ Nová zmluva</button></div></div>
     ${vsetky.some((z) => !z.podpisana && z.stav !== 'ukoncena') ? `<div class="upozornenie-box"><b>Zmluvy bez podpísaného PDF:</b> ${vsetky.filter((z) => !z.podpisana && z.stav !== 'ukoncena').map((z) => `<b>${esc(z.cislo)}</b> (${esc(z.odberatel)}, ${Number(z.pocet_priloh) ? 'PDF je priložené, chýba označenie podpisu' : 'chýba PDF'})`).join(', ')}.</div>` : ''}
     <div class="filtre">${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterZmluv ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}</div>
     <div class="karta tabulka-obal"><table>
@@ -81,6 +81,7 @@ stranky.zmluvy = async () => {
         || '<tr><td colspan="8" class="prazdne">Žiadne zmluvy.</td></tr>'}</tbody>
     </table></div>`;
   $('#nova').onclick = () => novaZmluva();
+  $('#register-zmluv').onclick = stiahniRegisterZmluv;
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterZmluv = b.dataset.filter; zobraz(); }; });
   obsah.querySelectorAll('[data-detail]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); detailZmluvy(b.dataset.detail); }; });
 };
@@ -96,16 +97,31 @@ function cenaZRiadku(input, sDph, sadzba) {
   return { zaklad: r.zaklad, sDph: Math.round(centy(r.zaklad) + centy(dphZoZakladu(r.zaklad, sadzba))) / 100, zadane: centy(v) / 100, presne: r.presne };
 }
 
+// Všetky PDF zmlúv v jednom ZIP (názvy súborov: „EČV, odberateľ, do DD.MM.RRRR / neurčito, číslo zmluvy.pdf“)
+async function stiahniRegisterZmluv(e) {
+  const b = e.currentTarget;
+  b.disabled = true;
+  const text = b.textContent;
+  b.textContent = 'Pripravujem ZIP…';
+  try {
+    const r = await fetch('/api/register-zmluv', { headers: { 'x-pouzivatel-id': localStorage.getItem('pouzivatel') || '' } });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).chyba || 'ZIP sa nepodarilo pripraviť.');
+    const m = (r.headers.get('Content-Disposition') || '').match(/filename\*=UTF-8''([^;]+)/);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = m ? decodeURIComponent(m[1]) : 'Register zmlúv.zip';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    hlasenie(`Stiahnuté: ${a.download}. Rozbaľte ho (pravý klik → Extrahovať všetko).`, 'ok');
+  } catch (err) { hlasenie(err.message, 'chyba'); } finally { b.disabled = false; b.textContent = text; }
+}
+
 async function novaZmluva() {
   if (!pracuje()) return;
   let odberatelia, nastavenia;
   try { [odberatelia, nastavenia] = await Promise.all([api('/odberatelia'), api('/nastavenia')]); } catch (e) { return hlasenie(e.message, 'chyba'); }
   const sadzba = Number(nastavenia.dph_sadzba || 23);
-  const odbMoznosti = (zvoleny = '') => `<option value="">— vyberte odberateľa —</option>
-    <option value="__osoba">➕ Nový odberateľ – fyzická osoba (vyplním ručne)</option>
-    <option value="__firma">➕ Nový odberateľ – firma / živnostník (podľa IČO)</option>
-    <option value="__zahr">➕ Nový odberateľ – zahraničná firma</option>
-    <optgroup label="Existujúci odberatelia">${odberatelia.map((o) => `<option value="${o.id}" ${String(o.id) === String(zvoleny) ? 'selected' : ''}>${esc(o.nazov)}${o.ico ? ` · IČO ${esc(o.ico)}` : ''}</option>`).join('')}</optgroup>`;
+  const odbMoznosti = (zvoleny = '') => moznostiOdberatelov(odberatelia, zvoleny);
   const telo = `
     <div class="riadok">
       <div class="pole"><label>Odberateľ *</label><select name="odberatel_id">${odbMoznosti()}</select></div>
@@ -185,14 +201,7 @@ async function novaZmluva() {
 
   // Nový odberateľ priamo z formulára zmluvy
   odbSel.onchange = async () => {
-    const v = odbSel.value;
-    if (!v.startsWith('__')) return;
-    odbSel.value = '';
-    const novy = await formOdberatel(v === '__osoba' ? { typ: 'osoba' } : v === '__zahr' ? { typ: 'firma', krajina: '' } : { typ: 'firma' }, { vnorene: true });
-    if (novy && novy.id) {
-      try { odberatelia = await api('/odberatelia'); } catch { odberatelia.push(novy); }
-      odbSel.innerHTML = odbMoznosti(novy.id);
-    }
+    if (odbSel.value.startsWith('__')) odberatelia = await novyOdberatelZVyberu(odbSel, odberatelia);
   };
 
   // Koniec zmluvy: dátum alebo výslovne „na neurčito“
@@ -230,7 +239,7 @@ async function novaZmluva() {
     $('#zm-suhrn', el).innerHTML = `Mesačne spolu: základ <b>${eur(z)}</b> + DPH ${sadzba} % <b>${eur(dph)}</b> = <b>${eur((zaklad + centy(dph)) / 100)}</b> s DPH
       ${nepresne ? '<div style="color:var(--cervena);margin-top:4px">Pri niektorej cene s DPH neexistuje základ v celých centoch, z ktorého by vyšla presne táto suma. Použije sa najbližší základ, suma s DPH sa preto líši o 1 cent.</div>' : ''}`;
   };
-  const moznosti = (zvolene) => '<option value="">— vyberte auto —</option><option value="__nove">➕ Pridať nové auto (značka, model, VIN, EČV)</option>' + volne.map((a) =>
+  const moznosti = (zvolene) => '<option value="">— vyberte auto —</option>' + MOZNOST_NOVE_AUTO + volne.map((a) =>
     `<option value="${a.id}" ${String(a.id) === String(zvolene) ? 'selected' : ''}>${esc(a.znacka)} ${esc(a.model)} · ${esc(a.ecv || 'bez EČV')} · VIN …${esc(a.vin.slice(-6))}</option>`).join('');
   const pridajRiadok = () => {
     const r = document.createElement('div');
@@ -500,7 +509,7 @@ async function formDodatok(d, typ, otvorene) {
       let volne = [];
       try { volne = await api(`/volne-auta?typ=zmluva&od=${datumI.value}${koniec ? `&do=${koniec}` : ''}`); } catch { volne = []; }
       $('#dd-volne', el).textContent = `– voľných ${volne.length} áut`;
-      sel.innerHTML = '<option value="">— vyberte nové auto —</option><option value="__nove">➕ Pridať nové auto (značka, model, VIN, EČV)</option>' + volne.map((a) =>
+      sel.innerHTML = '<option value="">— vyberte nové auto —</option>' + MOZNOST_NOVE_AUTO + volne.map((a) =>
         `<option value="${a.id}">${esc(a.znacka)} ${esc(a.model)} · ${esc(a.ecv || 'bez EČV')} · VIN …${esc(a.vin.slice(-6))}</option>`).join('');
     };
     sel.addEventListener('change', async () => {
