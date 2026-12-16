@@ -753,7 +753,8 @@ function pripojNasepkavanieAdresy(el) {
   let casovac = null, poradie = 0, adresy = [], aktivna = -1;
   const zavri = () => { zoznam.hidden = true; aktivna = -1; };
   const vyber = (a) => {
-    ulica.value = a.ulica; mesto.value = a.mesto; if (a.psc) psc.value = a.psc;
+    ulica.value = a.ulica; mesto.value = a.mesto; psc.value = a.psc || '';
+    adresy = [];
     zavri();
     [ulica, mesto, psc].forEach((x) => x.dispatchEvent(new Event('change', { bubbles: true })));
   };
@@ -770,14 +771,14 @@ function pripojNasepkavanieAdresy(el) {
     casovac = setTimeout(async () => {
       const moje = ++poradie;
       if (!adresy.length) vykresli('<div class="nasepkavac-prazdne">Hľadám adresy…</div>');
-      // ak je obec už vyplnená, pomôže to nájsť správnu ulicu
-      const dotaz = mesto.value.trim() && !q.toLowerCase().includes(mesto.value.trim().toLowerCase()) ? `${q}, ${mesto.value.trim()}` : q;
+      // hľadá sa vždy odznova iba podľa napísaného textu (vyplnená obec ani PSČ vyhľadávanie neobmedzujú)
+      const dotaz = q;
       let r;
       try { r = await api(`/adresy?q=${encodeURIComponent(dotaz)}`); } catch { r = { adresy: [], nedostupne: true }; }
       if (moje !== poradie || document.activeElement !== ulica) return;
       adresy = r.adresy || []; aktivna = -1;
       if (adresy.length) vykresli();
-      else vykresli(`<div class="nasepkavac-prazdne">${r.nedostupne ? 'Našepkávanie adries je teraz nedostupné, vyplňte adresu ručne.' : 'Adresa sa nenašla. Skúste pridať obec, alebo ju vyplňte ručne.'}</div>`);
+      else vykresli(`<div class="nasepkavac-prazdne">${r.nedostupne ? 'Našepkávanie adries je teraz nedostupné, vyplňte adresu ručne.' : 'Adresa sa nenašla. Skúste za ulicu a číslo napísať aj obec, alebo adresu vyplňte ručne.'}</div>`);
     }, 350);
   });
   ulica.addEventListener('keydown', (e) => {

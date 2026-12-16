@@ -1,6 +1,6 @@
 {
   "name": "autoleas-fakturacia",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Demo fakturačného systému pre prenájom áut (Autoleas) – beží lokálne, dáta v Supabase",
   "private": true,
   "engines": {
