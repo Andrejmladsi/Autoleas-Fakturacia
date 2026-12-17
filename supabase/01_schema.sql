@@ -418,6 +418,11 @@ create table if not exists public.zmluvy_prilohy (
   nahrane        timestamptz not null default now()
 );
 create index if not exists ix_prilohy_zmluva on public.zmluvy_prilohy(zmluva_id);
+-- Verzia 16: PDF dodatku (dodatok_id) a podpis dodatku. Chýbajúci podpis fakturáciu neblokuje, dávka iba upozorní.
+alter table public.zmluvy_prilohy add column if not exists dodatok_id bigint references public.dodatky(id);
+alter table public.dodatky add column if not exists podpisany boolean not null default false;
+alter table public.dodatky add column if not exists podpisany_kedy timestamptz;
+alter table public.dodatky add column if not exists podpisany_oznacil_id bigint references public.pouzivatelia(id);
 
 -- ---------- Režim DPH (verzia 10) -------------------------------------
 -- standard      = slovenská DPH (vždy pri slovenskom odberateľovi a pri krátkodobom nájme do 30 dní,
@@ -614,7 +619,9 @@ begin
     select z.cislo, o.nazov into v_konflikt
       from public.zmluvy_vozidla u join public.zmluvy z on z.id = u.zmluva_id join public.odberatelia o on o.id = z.odberatel_id
      where u.auto_id = new.auto_id
-       and daterange(u.datum_od, u.datum_do, '[]') && daterange(new.datum_od, new.datum_do, '[)')
+       -- Odovzdanie v ten istý deň (verzia 16, účtovníčka): deň vrátenia platí pôvodný zákazník, nový až od ďalšieho dňa.
+       -- Krátkodobý prenájom platí dni (prevzatie, vrátenie], zmluva dni [od, do].
+       and daterange(u.datum_od, u.datum_do, '[]') && daterange(new.datum_od, new.datum_do, '(]')
      limit 1;
     if found then
       raise exception 'Auto % je v tomto termíne na zmluve % (%).', coalesce(v_auto.ecv, v_auto.vin), v_konflikt.cislo, v_konflikt.nazov;
@@ -808,7 +815,8 @@ begin
   select p.datum_od, p.datum_do, o.nazov into v_k
     from public.prenajmy p join public.odberatelia o on o.id = p.odberatel_id
    where p.auto_id = new.auto_id and p.stav <> 'zruseny'
-     and daterange(p.datum_od, p.datum_do, '[)') && daterange(new.datum_od, new.datum_do, '[]')
+     -- krátkodobý prenájom platí dni (prevzatie, vrátenie]: zmluva môže začať až deň po vrátení auta
+     and daterange(p.datum_od, p.datum_do, '(]') && daterange(new.datum_od, new.datum_do, '[]')
    limit 1;
   if found then
     raise exception 'Auto % je v tomto termíne krátkodobo prenajaté (% – %, %).',
@@ -1633,8 +1641,8 @@ begin
   end if;
   perform set_config('app.dodatok', '1', true);
   update public.zmluvy_vozidla set dodatok_id = null, zmena_dodatok_id = null where zmluva_id = p_zmluva_id;
-  delete from public.dodatky where zmluva_id = p_zmluva_id;
   delete from public.zmluvy_prilohy where zmluva_id = p_zmluva_id;
+  delete from public.dodatky where zmluva_id = p_zmluva_id;
   delete from public.zmluvy_vozidla where zmluva_id = p_zmluva_id;
   delete from public.zmluvy where id = p_zmluva_id;
   perform set_config('app.dodatok', '0', true);
@@ -1653,16 +1661,22 @@ begin
   return v_uid;
 end $$;
 
-create or replace function public.pridaj_prilohu(p_zmluva_id bigint, p_nazov text, p_obsah text)
+drop function if exists public.pridaj_prilohu(bigint, text, text);
+create or replace function public.pridaj_prilohu(p_zmluva_id bigint, p_nazov text, p_obsah text, p_dodatok_id bigint default null)
 returns bigint language plpgsql security definer set search_path = public as $$
 declare
   v_uid bigint := public._overeny_pouzivatel();
   v_data bytea;
   v_id bigint;
   v_cislo text;
+  v_dodatok int;
 begin
   select cislo into v_cislo from public.zmluvy where id = p_zmluva_id;
   if not found then raise exception 'Zmluva neexistuje.'; end if;
+  if p_dodatok_id is not null then
+    select poradie into v_dodatok from public.dodatky where id = p_dodatok_id and zmluva_id = p_zmluva_id;
+    if not found then raise exception 'Dodatok k tejto zmluve neexistuje.'; end if;
+  end if;
   begin
     v_data := decode(regexp_replace(coalesce(p_obsah, ''), '\s', '', 'g'), 'base64');
   exception when others then
@@ -1672,10 +1686,11 @@ begin
   if length(v_data) > 10 * 1024 * 1024 then raise exception 'Súbor je väčší ako 10 MB. Naskenujte zmluvu v nižšom rozlíšení.'; end if;
   -- PRAVIDLO: prikladá sa iba PDF (súbor musí začínať hlavičkou %PDF)
   if substring(v_data from 1 for 4) <> '\x25504446'::bytea then raise exception 'Priložiť je možné iba súbor PDF.'; end if;
-  insert into public.zmluvy_prilohy (zmluva_id, nazov_suboru, velkost, obsah, nahral_id)
-  values (p_zmluva_id, left(coalesce(nullif(trim(p_nazov), ''), 'zmluva.pdf'), 200), length(v_data), encode(v_data, 'base64'), v_uid)
+  insert into public.zmluvy_prilohy (zmluva_id, nazov_suboru, velkost, obsah, nahral_id, dodatok_id)
+  values (p_zmluva_id, left(coalesce(nullif(trim(p_nazov), ''), 'zmluva.pdf'), 200), length(v_data), encode(v_data, 'base64'), v_uid, p_dodatok_id)
   returning id into v_id;
-  perform public.zapis_historiu('zmluvy', p_zmluva_id, 'príloha', format('Zmluva %s: priložené PDF „%s“ (%s kB)', v_cislo, p_nazov, ceil(length(v_data) / 1024.0)));
+  perform public.zapis_historiu('zmluvy', p_zmluva_id, 'príloha', format('Zmluva %s%s: priložené PDF „%s“ (%s kB)', v_cislo,
+    case when v_dodatok is not null then format(', dodatok č. %s', v_dodatok) else '' end, p_nazov, ceil(length(v_data) / 1024.0)));
   return v_id;
 end $$;
 
@@ -1685,11 +1700,17 @@ declare
   v_uid bigint := public._overeny_pouzivatel();
   v_p record;
 begin
-  select pr.id, pr.zmluva_id, pr.nazov_suboru, z.cislo, z.podpisana into v_p
-    from public.zmluvy_prilohy pr join public.zmluvy z on z.id = pr.zmluva_id where pr.id = p_priloha_id;
+  select pr.id, pr.zmluva_id, pr.dodatok_id, pr.nazov_suboru, z.cislo, z.podpisana, d.podpisany as dodatok_podpisany into v_p
+    from public.zmluvy_prilohy pr join public.zmluvy z on z.id = pr.zmluva_id
+    left join public.dodatky d on d.id = pr.dodatok_id where pr.id = p_priloha_id;
   if not found then raise exception 'Príloha neexistuje.'; end if;
-  if v_p.podpisana and (select count(*) from public.zmluvy_prilohy where zmluva_id = v_p.zmluva_id) = 1 then
+  if v_p.dodatok_id is null and v_p.podpisana
+     and (select count(*) from public.zmluvy_prilohy where zmluva_id = v_p.zmluva_id and dodatok_id is null) = 1 then
     raise exception 'Zmluva je označená ako podpísaná. Posledné PDF nie je možné zmazať, najprv zrušte označenie podpisu.';
+  end if;
+  if v_p.dodatok_id is not null and v_p.dodatok_podpisany
+     and (select count(*) from public.zmluvy_prilohy where dodatok_id = v_p.dodatok_id) = 1 then
+    raise exception 'Dodatok je označený ako podpísaný. Posledné PDF nie je možné zmazať, najprv zrušte označenie podpisu.';
   end if;
   delete from public.zmluvy_prilohy where id = p_priloha_id;
   perform public.zapis_historiu('zmluvy', v_p.zmluva_id, 'príloha', format('Zmluva %s: zmazané PDF „%s“', v_p.cislo, v_p.nazov_suboru));
@@ -1706,7 +1727,7 @@ begin
   if not found then raise exception 'Zmluva neexistuje.'; end if;
   if v_z.podpisana = p_podpisana then return; end if;
   -- PRAVIDLO: podpísanú zmluvu je možné označiť iba vtedy, keď je priložené PDF
-  if p_podpisana and not exists (select 1 from public.zmluvy_prilohy where zmluva_id = p_zmluva_id) then
+  if p_podpisana and not exists (select 1 from public.zmluvy_prilohy where zmluva_id = p_zmluva_id and dodatok_id is null) then
     raise exception 'Najprv priložte PDF podpísanej zmluvy.';
   end if;
   perform set_config('app.dodatok', '1', true);
@@ -1717,6 +1738,31 @@ begin
   perform set_config('app.dodatok', '0', true);
   perform public.zapis_historiu('zmluvy', p_zmluva_id, 'podpis',
     format('Zmluva %s %s', v_z.cislo, case when p_podpisana then 'označená ako kompletne podpísaná' else 'už nie je označená ako podpísaná' end));
+end $$;
+
+-- Podpis dodatku (verzia 16): iba s priloženým PDF dodatku. Fakturáciu neblokuje.
+create or replace function public.oznac_podpis_dodatku(p_dodatok_id bigint, p_podpisany boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_uid bigint := public._overeny_pouzivatel();
+  v_d public.dodatky;
+  v_cislo text;
+begin
+  select * into v_d from public.dodatky where id = p_dodatok_id for update;
+  if not found then raise exception 'Dodatok neexistuje.'; end if;
+  if v_d.podpisany = p_podpisany then return; end if;
+  if p_podpisany and not exists (select 1 from public.zmluvy_prilohy where dodatok_id = p_dodatok_id) then
+    raise exception 'Najprv priložte PDF podpísaného dodatku.';
+  end if;
+  select cislo into v_cislo from public.zmluvy where id = v_d.zmluva_id;
+  perform set_config('app.dodatok', '1', true);
+  update public.dodatky set podpisany = p_podpisany,
+         podpisany_kedy = case when p_podpisany then now() end,
+         podpisany_oznacil_id = case when p_podpisany then v_uid end
+   where id = p_dodatok_id;
+  perform set_config('app.dodatok', '0', true);
+  perform public.zapis_historiu('zmluvy', v_d.zmluva_id, 'podpis',
+    format('Zmluva %s, dodatok č. %s %s', v_cislo, v_d.poradie, case when p_podpisany then 'označený ako podpísaný' else 'už nie je označený ako podpísaný' end));
 end $$;
 
 -- =====================================================================
@@ -1813,7 +1859,8 @@ select z.*,
           join public.auta a on a.id = u.auto_id where u.zmluva_id = z.id
           and u.datum_od <= greatest(current_date, z.datum_od) and (u.datum_do is null or u.datum_do >= current_date)) as auta_text,
        (select count(*) from public.dodatky d where d.zmluva_id = z.id) as pocet_dodatkov,
-       (select count(*) from public.zmluvy_prilohy pr where pr.zmluva_id = z.id) as pocet_priloh,
+       (select count(*) from public.zmluvy_prilohy pr where pr.zmluva_id = z.id and pr.dodatok_id is null) as pocet_priloh,
+       (select count(*) from public.dodatky d where d.zmluva_id = z.id and not d.podpisany) as dodatky_bez_podpisu,
        (select meno from public.pouzivatelia where id = z.podpisana_oznacil_id) as podpisana_oznacil,
        (select max(pf.mesiac) from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
           where f.zmluva_id = z.id and f.stav <> 'stornovana' and f.typ = 'faktura') as vyfakturovane_do,

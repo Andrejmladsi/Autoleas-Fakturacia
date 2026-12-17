@@ -40,12 +40,12 @@ const stavPodpisu = (z) => z.podpisana ? stitok(['Podpísaná', 's-zeleny'])
   : Number(z.pocet_priloh) ? stitok(['Chýba podpis', 's-cerveny']) : stitok(['Chýba PDF', 's-cerveny']);
 const velkostText = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.ceil(b / 1024)} kB`);
 // Načíta PDF zo vstupu typu file ako base64 a nahrá ho k zmluve
-function nahrajPdf(zmluvaId, subor) {
+function nahrajPdf(zmluvaId, subor, dodatokId = null) {
   return new Promise((resolve, reject) => {
     if (!subor) return reject(new Error('Vyberte súbor PDF.'));
     if (subor.size > 10 * 1024 * 1024) return reject(new Error('Súbor je väčší ako 10 MB.'));
     const r = new FileReader();
-    r.onload = () => api(`/zmluvy/${zmluvaId}/prilohy`, { method: 'POST', body: { nazov: subor.name, obsah: r.result } }).then(resolve, reject);
+    r.onload = () => api(`/zmluvy/${zmluvaId}/prilohy`, { method: 'POST', body: { nazov: subor.name, obsah: r.result, dodatok_id: dodatokId } }).then(resolve, reject);
     r.onerror = () => reject(new Error('Súbor sa nepodarilo načítať.'));
     r.readAsDataURL(subor);
   });
@@ -333,7 +333,17 @@ async function detailZmluvy(id) {
         <td class="tlmene">${[u.dodatok_poradie && `pridané dodatkom č. ${u.dodatok_poradie}`, u.zmena_dodatok_poradie && `zmenené dodatkom č. ${u.zmena_dodatok_poradie}`].filter(Boolean).join(', ') || 'pôvodná zmluva'}</td></tr>`).join('')}</tbody>
     </table></div>
     <h3>Dodatky</h3>
-    ${d.dodatky.length ? `<ol class="zm-dodatky">${d.dodatky.map((x) => `<li><b>Dodatok č. ${x.poradie}</b> · ${esc(TYP_DODATKU[x.typ])} · účinnosť ${datum(x.ucinnost)}<div>${esc(x.popis)}</div><div class="tlmene">${casText(x.vytvorene)}</div></li>`).join('')}</ol>`
+    ${d.dodatky.length ? `<ol class="zm-dodatky">${d.dodatky.map((x) => `<li><b>Dodatok č. ${x.poradie}</b> · ${esc(TYP_DODATKU[x.typ])} · účinnosť ${datum(x.ucinnost)}
+        ${x.podpisany ? stitok(['Podpísaný', 's-zeleny']) : stitok([x.prilohy.length ? 'Chýba podpis' : 'Chýba PDF', 's-cerveny'])}
+        <div>${esc(x.popis)}</div><div class="tlmene">${casText(x.vytvorene)}</div>
+        <div class="zm-dodatok-pdf">
+          ${x.prilohy.map((pr) => `<span><a href="/api/prilohy/${pr.id}" target="_blank">📄 ${esc(pr.nazov_suboru)}</a> <span class="tlmene">${velkostText(pr.velkost)}</span>
+            <button class="male nebezpecne" data-zmaz-pdf="${pr.id}" title="Zmazať PDF">×</button></span>`).join(' ')}
+          <label class="tlacidlo male" style="cursor:pointer">+ Priložiť PDF dodatku<input type="file" data-pdf-dodatku="${x.id}" accept="application/pdf,.pdf" hidden></label>
+          <label class="zaskrtnutie" style="display:inline-flex;margin:0 0 0 8px"><input type="checkbox" data-podpis-dodatku="${x.id}" ${x.podpisany ? 'checked' : ''}> Dodatok je podpísaný</label>
+          ${x.podpisany ? `<span class="tlmene">${esc(x.podpisany_oznacil || '—')}, ${casText(x.podpisany_kedy)}</span>` : ''}
+        </div></li>`).join('')}</ol>
+      <p class="tlmene">Dodatok má byť priložený a podpísaný. Fakturáciu to neblokuje, dávka iba upozorní.</p>`
       : '<div class="prazdne">Zatiaľ bez dodatkov.</div>'}
     <h3>Fakturácia po mesiacoch <span class="tlmene" style="font-weight:400">(stav k dnešnému dňu)</span></h3>
     <div class="tabulka-obal"><table>
@@ -415,6 +425,22 @@ async function detailZmluvy(id) {
     if (!pracuje()) return;
     try { await nahrajPdf(z.id, e.target.files[0]); hlasenie('PDF bolo priložené.', 'ok'); obnov(); } catch (err) { hlasenie(err.message, 'chyba'); }
   };
+  el.querySelectorAll('[data-pdf-dodatku]').forEach((inp) => {
+    inp.onchange = async (e) => {
+      if (!pracuje()) return;
+      try { await nahrajPdf(z.id, e.target.files[0], inp.dataset.pdfDodatku); hlasenie('PDF dodatku bolo priložené.', 'ok'); obnov(); } catch (err) { hlasenie(err.message, 'chyba'); }
+    };
+  });
+  el.querySelectorAll('[data-podpis-dodatku]').forEach((ch) => {
+    ch.onchange = async (e) => {
+      if (!pracuje()) { e.target.checked = !e.target.checked; return; }
+      try {
+        await api(`/dodatky/${ch.dataset.podpisDodatku}/podpis`, { method: 'POST', body: { podpisany: e.target.checked } });
+        hlasenie(e.target.checked ? 'Dodatok je označený ako podpísaný.' : 'Označenie podpisu dodatku bolo zrušené.', 'ok');
+        obnov();
+      } catch (err) { e.target.checked = !e.target.checked; hlasenie(err.message, 'chyba'); }
+    };
+  });
   el.querySelectorAll('[data-zmaz-pdf]').forEach((b) => {
     b.onclick = async () => {
       if (!pracuje()) return;
@@ -582,6 +608,11 @@ stranky.davka = async () => {
       text: `<b>${d.bezPodpisu.length === 1 ? '1 zmluve' : `${d.bezPodpisu.length} zmluvám`} chýba podpis</b>${d.bezPodpisu.some((z) => z.v_davke) ? ` <span class="upoz-pozn">· ${d.bezPodpisu.filter((z) => z.v_davke).length} z nich sa fakturuje v tejto dávke</span>` : ''}`,
       polozky: d.bezPodpisu.map((z) => `<a href="#davka" data-detail="${z.id}"><b>${esc(z.cislo)}</b></a> ${esc(z.odberatel)} <span class="tlmene">· ${Number(z.pocet_priloh) ? 'PDF je priložené, nie je označené ako podpísané' : 'chýba PDF zmluvy'}</span>${z.v_davke ? ' <b>· fakturuje sa v tejto dávke</b>' : ''}`),
       pomoc: 'Fakturovať je možné aj tak, ale zmluvu treba čo najskôr doplniť. Kliknite na číslo zmluvy, priložte PDF a zaškrtnite podpis.',
+    }) : ''}
+    ${(d.dodatkyBezPodpisu || []).length ? upozornenie({
+      text: `<b>${((n) => (n === 1 ? '1 dodatok nie je podpísaný' : n < 5 ? `${n} dodatky nie sú podpísané` : `${n} dodatkov nie je podpísaných`))(d.dodatkyBezPodpisu.reduce((s, z) => s + Number(z.dodatky_bez_podpisu), 0))}</b> <span class="upoz-pozn">· ${d.dodatkyBezPodpisu.length === 1 ? 'pri 1 zmluve' : `pri ${d.dodatkyBezPodpisu.length} zmluvách`}</span>`,
+      polozky: d.dodatkyBezPodpisu.map((z) => `<a href="#davka" data-detail="${z.id}"><b>${esc(z.cislo)}</b></a> ${esc(z.odberatel)} <span class="tlmene">· ${z.dodatky_bez_podpisu} bez podpisu</span>${z.v_davke ? ' <b>· fakturuje sa v tejto dávke</b>' : ''}`),
+      pomoc: 'Fakturovať je možné aj tak. Kliknite na číslo zmluvy, pri dodatku priložte PDF a zaškrtnite podpis.',
     }) : ''}
     ${zakazane.length ? `<div class="zakaz-efaktury"><b>Pozor: ${zakazane.length === 1 ? '1 doklad je' : `${zakazane.length} doklady sú`} pre odberateľa, ktorému sa e-faktúra nesmie vystaviť alebo ju treba preveriť.</b>
       ${zakazane.map((x) => `${esc(x.zmluva_cislo)} · ${esc(x.odberatel)}: ${esc(x.efaktura_zakaz.text)}`).join('<br>')}

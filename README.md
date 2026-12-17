@@ -194,7 +194,8 @@ Dôležité:
 | Prenájom: vrátenie | Faktúra sa dá vystaviť až po zapísaní vrátenia auta so skutočným dňom. Neskoré vrátenie = dni navyše za rovnakú dennú sadzbu. Auto nemôže byť vrátené v budúcnosti. *(predpoklad)* |
 | Prenájom: predĺženie | Predĺženie skontroluje, či auto nemá ďalšiu rezerváciu. Ak je prenájom už vyfakturovaný, dni navyše sa zapíšu ako nadväzujúci prenájom so samostatnou faktúrou. *(predpoklad)* |
 | Zmluvy: dávka | Pre každé auto a mesiac sa porovná nárok s tým, čo už bolo vyfakturované (faktúry mínus dobropisy, bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = dobropis. Ten istý mesiac sa nedá vyfakturovať dvakrát. |
-| Zmluvy: podpis | Podpísanú zmluvu je možné označiť iba s priloženým PDF (najviac 10 MB, ukladá sa v databáze). Dávka na zmluvy bez podpisu upozorní, fakturáciu nezablokuje. *(predpoklad)* |
+| Zmluvy: podpis | Podpísanú zmluvu aj dodatok je možné označiť iba s priloženým PDF (najviac 10 MB, ukladá sa v databáze). Dávka na zmluvy a dodatky bez podpisu upozorní, fakturáciu nezablokuje. PDF dodatkov sú aj v registri zmlúv. |
+| Odovzdanie v ten istý deň | Deň vrátenia platí pôvodný zákazník, nový od ďalšieho dňa: zmluva začína najskôr deň po vrátení z krátkodobého prenájmu. |
 | Zmluvy: dátumy | Dátum dodania: vopred = prvý deň prenájmu v mesiaci, za uplynulý mesiac = posledný deň prenájmu v mesiaci. Dobropis má dátum dodania dnešný. *(predpoklad pri dobropise)* |
 | Zmluvy: zmeškaný mesiac | Položka po lehote 15 dní sa nevystaví so starým dátumom, ale pripočíta sa k najbližšej faktúre tej istej zmluvy (faktúra za 2 mesiace, uvedené v texte). |
 | Splatnosť | Predvolená z Nastavení (14 dní), pri zmluve a krátkodobom prenájme sa dá nastaviť iná. Iba údaj do XML. |

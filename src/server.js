@@ -265,9 +265,15 @@ trasa('GET', '/api/zmluvy/:id', async (p) => {
     db.vyber('v_faktury', `zmluva_id=eq.${id}&select=id,cislo,typ,stav,datum_vystavenia,datum_dodania,obdobie,zaklad,spolu,povodna_cislo,pohoda_davka&order=id.desc`),
     db.funkcia('navrh_fakturacie', { p_mesiac: prvyDenMesiaca(dnes()), p_zmluva_id: id }),
     db.vyber('v_historia', `tabulka=eq.zmluvy&zaznam_id=eq.${id}&order=kedy.desc,id.desc`),
-    db.vyber('zmluvy_prilohy', `zmluva_id=eq.${id}&select=id,nazov_suboru,velkost,nahrane,nahral_id&order=nahrane.asc`),
+    db.vyber('zmluvy_prilohy', `zmluva_id=eq.${id}&select=id,nazov_suboru,velkost,nahrane,nahral_id,dodatok_id&order=nahrane.asc`),
   ]);
-  return { zmluva, auta, dodatky, faktury, rozpis, historia, prilohy };
+  const mena = dodatky.some((x) => x.podpisany_oznacil_id)
+    ? Object.fromEntries((await db.vyber('pouzivatelia', 'select=id,meno')).map((u) => [u.id, u.meno])) : {};
+  for (const x of dodatky) {
+    x.prilohy = prilohy.filter((pr) => pr.dodatok_id === x.id);
+    x.podpisany_oznacil = mena[x.podpisany_oznacil_id] || null;
+  }
+  return { zmluva, auta, dodatky, faktury, rozpis, historia, prilohy: prilohy.filter((pr) => !pr.dodatok_id) };
 });
 trasa('POST', '/api/zmluvy', async (_, b) => {
   const vozidla = (Array.isArray(b.vozidla) ? b.vozidla : []).map((v) => ({
@@ -323,7 +329,8 @@ trasa('DELETE', '/api/zmluvy/:id', async (p) => {
 trasa('POST', '/api/zmluvy/:id/prilohy', async (p, b) => {
   const obsah = String(b.obsah || '').replace(/^data:[^,]*,/, '');
   if (!obsah) throw new ChybaDb('Vyberte súbor PDF.');
-  const id = await db.funkcia('pridaj_prilohu', { p_zmluva_id: cislo(p.id), p_nazov: String(b.nazov || 'zmluva.pdf'), p_obsah: obsah });
+  const id = await db.funkcia('pridaj_prilohu', { p_zmluva_id: cislo(p.id), p_nazov: String(b.nazov || 'zmluva.pdf'), p_obsah: obsah,
+    p_dodatok_id: b.dodatok_id ? cislo(b.dodatok_id) : null });
   return { id };
 });
 trasa('DELETE', '/api/prilohy/:id', async (p) => {
@@ -343,17 +350,23 @@ function bezpecnyNazov(t) {
 }
 function datumSk(d) { const [r, m, de] = String(d).slice(0, 10).split('-'); return `${de}.${m}.${r}`; }
 trasa('GET', '/api/register-zmluv', async () => {
-  const [zmluvy, useky, prilohy] = await Promise.all([
+  const [zmluvy, useky, prilohy, dodatky] = await Promise.all([
     db.vyber('v_zmluvy', 'select=id,cislo,odberatel,datum_do,stav&order=cislo.asc'),
     db.vyber('v_zmluvy_vozidla', 'select=zmluva_id,auto_id,ecv_v_case,ecv_teraz,vin,datum_od&order=datum_od.asc,id.asc'),
-    db.vyber('zmluvy_prilohy', 'select=id,zmluva_id&order=nahrane.asc,id.asc'),
+    db.vyber('zmluvy_prilohy', 'select=id,zmluva_id,dodatok_id&order=nahrane.asc,id.asc'),
+    db.vyber('dodatky', 'select=id,poradie'),
   ]);
+  const poradieDodatku = Object.fromEntries(dodatky.map((d) => [d.id, d.poradie]));
   const dnesText = datumSk(dnes());
   const koren = `Register zmlúv ${dnesText}`;
   const subory = [], pouzite = new Set(), bezPdf = [];
   for (const z of zmluvy) {
-    const pdf = prilohy.filter((p) => p.zmluva_id === z.id);
-    if (!pdf.length) { bezPdf.push(z); continue; }
+    const pdf = prilohy.filter((p) => p.zmluva_id === z.id && !p.dodatok_id);
+    // PDF dodatkov za zmluvou, zoradené podľa čísla dodatku
+    const pdfDodatkov = prilohy.filter((p) => p.zmluva_id === z.id && p.dodatok_id)
+      .sort((a, b) => poradieDodatku[a.dodatok_id] - poradieDodatku[b.dodatok_id]);
+    if (!pdf.length) bezPdf.push(z);
+    if (!pdf.length && !pdfDodatkov.length) continue;
     // každé auto, ktoré bolo na zmluve (aj vymenené), aby sa zmluva dala nájsť aj ku starším faktúram
     const auta = [];
     for (const u of useky.filter((x) => x.zmluva_id === z.id)) {
@@ -363,9 +376,13 @@ trasa('GET', '/api/register-zmluv', async () => {
     if (!auta.length) auta.push('bez auta');
     const koniec = z.datum_do ? `do ${datumSk(z.datum_do)}` : 'neurčito';
     const priecinok = z.stav === 'ukoncena' ? `${koren}/Ukončené zmluvy` : koren;
-    for (let i = 0; i < pdf.length; i++) {
-      const data = Buffer.from((await db.jeden('zmluvy_prilohy', `id=eq.${pdf[i].id}&select=obsah`)).obsah, 'base64');
-      const poradie = pdf.length > 1 ? `, PDF ${i + 1} z ${pdf.length}` : '';
+    const vsetky = pdf.map((x, i) => ({ id: x.id, pripona: pdf.length > 1 ? `, PDF ${i + 1} z ${pdf.length}` : '' }));
+    for (const x of pdfDodatkov) {
+      const rovnake = pdfDodatkov.filter((y) => y.dodatok_id === x.dodatok_id);
+      vsetky.push({ id: x.id, pripona: `, dodatok č. ${poradieDodatku[x.dodatok_id]}${rovnake.length > 1 ? `, PDF ${rovnake.indexOf(x) + 1} z ${rovnake.length}` : ''}` });
+    }
+    for (const { id, pripona: poradie } of vsetky) {
+      const data = Buffer.from((await db.jeden('zmluvy_prilohy', `id=eq.${id}&select=obsah`)).obsah, 'base64');
       for (const auto of auta) {
         const zaklad = bezpecnyNazov(`${auto}, ${z.odberatel}, ${koniec}, ${z.cislo}${poradie}`).slice(0, 180);
         let nazov = `${priecinok}/${zaklad}.pdf`;
@@ -383,6 +400,10 @@ trasa('GET', '/api/register-zmluv', async () => {
   }
   subory.sort((a, b) => a.nazov.localeCompare(b.nazov, 'sk', { numeric: true }));
   return { subor: { typ: 'application/zip', nazov: `Register zmluv ${dnesText}.zip`, data: vytvorZip(subory), stiahnut: true } };
+});
+trasa('POST', '/api/dodatky/:id/podpis', async (p, b) => {
+  await db.funkcia('oznac_podpis_dodatku', { p_dodatok_id: cislo(p.id), p_podpisany: Boolean(b.podpisany) });
+  return { ok: true };
 });
 trasa('POST', '/api/zmluvy/:id/podpis', async (p, b) => {
   await db.funkcia('oznac_podpis', { p_zmluva_id: cislo(p.id), p_podpisana: Boolean(b.podpisana) });
@@ -477,6 +498,10 @@ trasa('GET', '/api/davka', async (_, __, q) => {
   const mena = Object.fromEntries(pouzivatelia.map((u) => [u.id, u.meno]));
   // Zmluvy bez priloženého PDF alebo bez označenia „kompletne podpísaná“ (upozornenie pred fakturáciou)
   const vDavke = new Set(doklady.map((x) => x.zmluva_id));
+  // Dodatky bez podpisu (iba upozornenie, fakturáciu neblokujú)
+  const dodatkyBezPodpisu = (await db.vyber('v_zmluvy', 'dodatky_bez_podpisu=gt.0&select=id,cislo,odberatel,stav,dodatky_bez_podpisu&order=cislo.asc'))
+    .filter((z) => z.stav !== 'ukoncena' || vDavke.has(z.id))
+    .map((z) => ({ ...z, v_davke: vDavke.has(z.id) }));
   const bezPodpisu = (await db.vyber('v_zmluvy', 'podpisana=is.false&select=id,cislo,odberatel,stav,pocet_priloh&order=cislo.asc'))
     .filter((z) => z.stav !== 'ukoncena' || vDavke.has(z.id))
     .map((z) => ({ ...z, v_davke: vDavke.has(z.id) }));
@@ -493,7 +518,7 @@ trasa('GET', '/api/davka', async (_, __, q) => {
     if (x.mesiac === v.mesiac) v.suma = r2(v.suma + Number(x.vyfakturovane));
   }
   return {
-    mesiac, dnes: dnes(), doklady, bezPodpisu,
+    mesiac, dnes: dnes(), doklady, bezPodpisu, dodatkyBezPodpisu,
     vyfakturovane: Object.values(vyfakturovane).sort((a, b) => a.zmluva_cislo.localeCompare(b.zmluva_cislo)),
     davky: davky.map((x) => ({ ...x, pouzivatel: mena[x.pouzivatel_id] || '—' })),
   };

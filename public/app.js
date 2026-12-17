@@ -1357,7 +1357,8 @@ stranky.nastavenia = async () => {
             <li><b>Dátum dodania</b>: pri fakturácii vopred prvý deň prenájmu v danom mesiaci (1., alebo napr. 5. ak prenájom začal 5.), pri fakturácii za uplynulý mesiac posledný deň prenájmu v mesiaci. Faktúru nejde vystaviť neskôr ako 15 dní po dni dodania.</li>
             <li>Ak sa mesiac nestihol vyfakturovať včas, nevystavuje sa so starým dátumom. <b>Pripočíta sa k najbližšej faktúre</b> tej istej zmluvy (faktúra za 2 mesiace): v texte je to uvedené, suma zodpovedá obom mesiacom a dátum dodania je ako pri bežnej faktúre za neskorší mesiac.</li>
             <li>Dobropis má dátum vystavenia aj dodania dnešný a odkazuje na pôvodnú faktúru. <span class="predpoklad">PREDPOKLAD</span> (dátumy dobropisu potvrdí účtovníčka)</li>
-            <li>K zmluve sa prikladá PDF. Účtovník zaškrtne, že je <b>kompletne podpísaná</b> (dá sa iba s priloženým PDF). Fakturačná dávka upozorní na zmluvy bez podpisu, fakturáciu však nezablokuje. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>K zmluve sa prikladá PDF. Účtovník zaškrtne, že je <b>kompletne podpísaná</b> (dá sa iba s priloženým PDF). Rovnako sa ku každému <b>dodatku</b> priloží PDF a označí podpis. Fakturačná dávka upozorní na zmluvy a dodatky bez podpisu, fakturáciu však nezablokuje.</li>
+            <li><b>Odovzdanie auta v ten istý deň:</b> deň vrátenia platí pôvodný zákazník, nový až od nasledujúceho dňa. Zmluva preto môže začať najskôr deň po vrátení auta z krátkodobého prenájmu; krátkodobý prenájom môže začať v posledný deň zmluvy (platí sa od ďalšieho dňa).</li>
           </ol>
         </div>
         <div class="karta" style="margin-top:16px"><h2>Ukážkové dáta</h2>
