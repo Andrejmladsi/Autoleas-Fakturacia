@@ -10,7 +10,7 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 
 - **Prehľad**: prenajaté autá, čo treba vyfakturovať a dokedy, a čo ešte čaká na export do POHODY. Úhrady a splatnosti aplikácia nesleduje, tie ostávajú v POHODE.
 - **Zmluvy**: dlhodobý nájom s jedným alebo viacerými autami a mesačnou cenou. Každá zmluva sa fakturuje buď **vopred** (začiatkom mesiaca), alebo **za uplynulý mesiac**.
-  Zmeny sa robia **dodatkami**: predĺženie, skoršie vrátenie vozidla, výmena vozidla (za rovnakú alebo inú cenu), zmena ceny.
+  Zmeny sa robia **dodatkami**: predĺženie, výmena vozidla (za rovnakú alebo inú cenu), zmena ceny. **Skoršie vrátenie** nie je dodatok, zapíše sa ako vrátenie vozidla (protokol PDF je nepovinný). Všetko je dostupné cez tlačidlo „Vrátenie / zmena vozidla“.
 - **PDF a podpis zmluvy**: k zmluve sa priloží PDF a účtovník zaškrtne, že je kompletne podpísaná (kto a kedy, ostane v histórii).
   Zoznam zmlúv aj fakturačná dávka upozornia na zmluvy, ktorým chýba PDF alebo podpis.
 - **Fakturačná dávka**: systém porovná zmluvy a dodatky s tým, čo už bolo vyfakturované, a navrhne faktúry, pomerné faktúry, doúčtovania a **dobropisy**. Ukáže aj, prečo (ktorý dodatok).

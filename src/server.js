@@ -263,17 +263,18 @@ trasa('GET', '/api/zmluvy/:id', async (p) => {
   if (!zmluva) throw new ChybaDb('Zmluva sa nenašla.', 404);
   const [auta, dodatky, faktury, rozpis, historia, prilohy] = await Promise.all([
     db.vyber('v_zmluvy_vozidla', `zmluva_id=eq.${id}&order=datum_od.asc,id.asc`),
-    db.vyber('dodatky', `zmluva_id=eq.${id}&order=poradie.asc`),
+    db.vyber('dodatky', `zmluva_id=eq.${id}&order=poradie.asc,id.asc`),
     db.vyber('v_faktury', `zmluva_id=eq.${id}&select=id,cislo,typ,stav,datum_vystavenia,datum_dodania,obdobie,zaklad,spolu,povodna_cislo,pohoda_davka&order=id.desc`),
     db.funkcia('navrh_fakturacie', { p_mesiac: prvyDenMesiaca(dnes()), p_zmluva_id: id }),
     db.vyber('v_historia', `tabulka=eq.zmluvy&zaznam_id=eq.${id}&order=kedy.desc,id.desc`),
     db.vyber('zmluvy_prilohy', `zmluva_id=eq.${id}&select=id,nazov_suboru,velkost,nahrane,nahral_id,dodatok_id&order=nahrane.asc`),
   ]);
-  const mena = dodatky.some((x) => x.podpisany_oznacil_id)
+  const mena = dodatky.some((x) => x.podpisany_oznacil_id || x.vytvoril_id)
     ? Object.fromEntries((await db.vyber('pouzivatelia', 'select=id,meno')).map((u) => [u.id, u.meno])) : {};
   for (const x of dodatky) {
     x.prilohy = prilohy.filter((pr) => pr.dodatok_id === x.id);
     x.podpisany_oznacil = mena[x.podpisany_oznacil_id] || null;
+    x.vytvoril = mena[x.vytvoril_id] || null;
   }
   return { zmluva, auta, dodatky, faktury, rozpis, historia, prilohy: prilohy.filter((pr) => !pr.dodatok_id) };
 });
@@ -383,9 +384,11 @@ trasa('GET', '/api/register-zmluv', async () => {
     db.vyber('v_zmluvy', 'select=id,cislo,odberatel,datum_do,stav&order=cislo.asc'),
     db.vyber('v_zmluvy_vozidla', 'select=zmluva_id,auto_id,ecv_v_case,ecv_teraz,vin,datum_od&order=datum_od.asc,id.asc'),
     db.vyber('zmluvy_prilohy', 'select=id,zmluva_id,dodatok_id&order=nahrane.asc,id.asc'),
-    db.vyber('dodatky', 'select=id,poradie'),
+    db.vyber('dodatky', 'select=id,poradie,typ,ucinnost'),
   ]);
   const poradieDodatku = Object.fromEntries(dodatky.map((d) => [d.id, d.poradie]));
+  // Vrátenie vozidla nie je dodatok – PDF je protokol o vrátení (verzia 22)
+  const nazovDodatku = Object.fromEntries(dodatky.map((d) => [d.id, d.typ === 'skorsie_vratenie' ? `protokol o vrátení ${datumSk(d.ucinnost)}` : `dodatok č. ${d.poradie}`]));
   const dnesText = datumSk(dnes());
   const koren = `Register zmlúv ${dnesText}`;
   const subory = [], pouzite = new Set(), bezPdf = [];
@@ -393,7 +396,7 @@ trasa('GET', '/api/register-zmluv', async () => {
     const pdf = prilohy.filter((p) => p.zmluva_id === z.id && !p.dodatok_id);
     // PDF dodatkov za zmluvou, zoradené podľa čísla dodatku
     const pdfDodatkov = prilohy.filter((p) => p.zmluva_id === z.id && p.dodatok_id)
-      .sort((a, b) => poradieDodatku[a.dodatok_id] - poradieDodatku[b.dodatok_id]);
+      .sort((a, b) => (poradieDodatku[a.dodatok_id] || 999) - (poradieDodatku[b.dodatok_id] || 999) || a.dodatok_id - b.dodatok_id);
     if (!pdf.length) bezPdf.push(z);
     if (!pdf.length && !pdfDodatkov.length) continue;
     // každé auto, ktoré bolo na zmluve (aj vymenené), aby sa zmluva dala nájsť aj ku starším faktúram
@@ -408,7 +411,7 @@ trasa('GET', '/api/register-zmluv', async () => {
     const vsetky = pdf.map((x, i) => ({ id: x.id, pripona: pdf.length > 1 ? `, PDF ${i + 1} z ${pdf.length}` : '' }));
     for (const x of pdfDodatkov) {
       const rovnake = pdfDodatkov.filter((y) => y.dodatok_id === x.dodatok_id);
-      vsetky.push({ id: x.id, pripona: `, dodatok č. ${poradieDodatku[x.dodatok_id]}${rovnake.length > 1 ? `, PDF ${rovnake.indexOf(x) + 1} z ${rovnake.length}` : ''}` });
+      vsetky.push({ id: x.id, pripona: `, ${nazovDodatku[x.dodatok_id]}${rovnake.length > 1 ? `, PDF ${rovnake.indexOf(x) + 1} z ${rovnake.length}` : ''}` });
     }
     for (const { id, pripona: poradie } of vsetky) {
       const { data } = await nacitajPdf(id);

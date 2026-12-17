@@ -19,7 +19,7 @@ const DRUH = {
 };
 const TYP_DODATKU = {
   predlzenie: 'Predĺženie zmluvy',
-  skorsie_vratenie: 'Skoršie vrátenie vozidla',
+  skorsie_vratenie: 'Vrátenie vozidla',
   vymena_vozidla: 'Výmena vozidla',
   zmena_ceny: 'Zmena mesačnej ceny',
 };
@@ -298,6 +298,9 @@ async function detailZmluvy(id) {
   try { d = await api(`/zmluvy/${id}`); } catch (e) { return hlasenie(e.message, 'chyba'); }
   const z = d.zmluva;
   const dnesD = dnes();
+  // Vrátenie vozidla nie je dodatok (verzia 22) – zobrazuje sa osobitne
+  const dodatkyZ = d.dodatky.filter((x) => x.typ !== 'skorsie_vratenie');
+  const vratenia = d.dodatky.filter((x) => x.typ === 'skorsie_vratenie');
   const otvorene = d.auta.filter((u) => !u.datum_do || u.datum_do >= dnesD || u.datum_do >= (z.datum_do || u.datum_do));
   const rozpis = d.rozpis.slice().reverse();
   const telo = `
@@ -326,8 +329,9 @@ async function detailZmluvy(id) {
       </div>
     </div>
     <div class="zm-akcie">
-      <b>Zmena na zmluve (dodatok):</b>
-      ${Object.entries(TYP_DODATKU).map(([k, n]) => `<button class="${k === 'skorsie_vratenie' ? 'tl-zmena' : ''}" data-dodatok="${k}">${n}</button>`).join('')}
+      <button class="tl-zmena" data-dodatok="skorsie_vratenie" title="Auto sa vrátilo skôr – zapíše sa vrátenie, voliteľne s protokolom (PDF)">↩ Vrátenie vozidla</button>
+      <b style="margin-left:12px">Dodatok:</b>
+      ${Object.entries(TYP_DODATKU).filter(([k]) => k !== 'skorsie_vratenie').map(([k, n]) => `<button data-dodatok="${k}">${n}</button>`).join('')}
     </div>
     <h3>Autá na zmluve</h3>
     <div class="tabulka-obal"><table>
@@ -336,10 +340,10 @@ async function detailZmluvy(id) {
         <td>${esc(u.znacka)} ${esc(u.model)}</td><td>${esc(u.ecv_v_case || u.ecv_teraz || '—')}<div class="tlmene"><code>${esc(u.vin)}</code></div></td>
         <td>${datum(u.datum_od)}</td><td>${u.datum_do ? datum(u.datum_do) : 'neurčito'}</td>
         <td class="cislo">${eur(u.mesacna_cena)}</td><td class="cislo">${eur(Math.round(u.mesacna_cena / 30 * 100) / 100)}</td>
-        <td class="tlmene">${[u.dodatok_poradie && `pridané dodatkom č. ${u.dodatok_poradie}`, u.zmena_dodatok_poradie && `zmenené dodatkom č. ${u.zmena_dodatok_poradie}`].filter(Boolean).join(', ') || 'pôvodná zmluva'}</td></tr>`).join('')}</tbody>
+        <td class="tlmene">${[u.dodatok_poradie && `pridané dodatkom č. ${u.dodatok_poradie}`, u.zmena_dodatok_poradie === 0 ? `vrátené ${datum(u.datum_do)}` : u.zmena_dodatok_poradie && `zmenené dodatkom č. ${u.zmena_dodatok_poradie}`].filter(Boolean).join(', ') || 'pôvodná zmluva'}</td></tr>`).join('')}</tbody>
     </table></div>
     <h3>Dodatky</h3>
-    ${d.dodatky.length ? `<ol class="zm-dodatky">${d.dodatky.map((x) => `<li><b>Dodatok č. ${x.poradie}</b> · ${esc(TYP_DODATKU[x.typ])} · účinnosť ${datum(x.ucinnost)}
+    ${dodatkyZ.length ? `<ol class="zm-dodatky">${dodatkyZ.map((x) => `<li><b>Dodatok č. ${x.poradie}</b> · ${esc(TYP_DODATKU[x.typ])} · účinnosť ${datum(x.ucinnost)}
         ${x.podpisany ? stitok(['Podpísaný', 's-zeleny']) : stitok([x.prilohy.length ? 'Chýba podpis' : 'Chýba PDF', 's-cerveny'])}
         <div>${esc(x.popis)}</div><div class="tlmene">${casText(x.vytvorene)}</div>
         <div class="zm-dodatok-pdf">
@@ -351,6 +355,14 @@ async function detailZmluvy(id) {
         </div></li>`).join('')}</ol>
       <p class="tlmene">Dodatok má byť priložený a podpísaný. Fakturáciu to neblokuje, dávka iba upozorní.</p>`
       : '<div class="prazdne">Zatiaľ bez dodatkov.</div>'}
+    ${vratenia.length ? `<h3>Vrátenia vozidiel</h3><ol class="zm-dodatky zm-vratenia">${vratenia.map((x) => `<li><b>Vrátenie vozidla</b> · posledný deň nájmu ${datum(x.ucinnost)}
+        <div>${esc(x.popis)}</div><div class="tlmene">${esc(x.vytvoril || '')}${x.vytvoril ? ', ' : ''}${casText(x.vytvorene)}</div>
+        <div class="zm-dodatok-pdf">
+          ${x.prilohy.map((pr) => `<span><a href="/api/prilohy/${pr.id}" target="_blank">📄 ${esc(pr.nazov_suboru)}</a> <span class="tlmene">${velkostText(pr.velkost)}</span>
+            <button class="male nebezpecne" data-zmaz-pdf="${pr.id}" title="Zmazať PDF">×</button></span>`).join(' ')}
+          <label class="tlacidlo male" style="cursor:pointer">+ Priložiť protokol (PDF)<input type="file" data-pdf-dodatku="${x.id}" accept="application/pdf,.pdf" hidden></label>
+          ${x.prilohy.length ? '' : '<span class="tlmene">protokol nie je povinný</span>'}
+        </div></li>`).join('')}</ol>` : ''}
     <h3>Fakturácia po mesiacoch <span class="tlmene" style="font-weight:400">(stav k dnešnému dňu)</span></h3>
     <div class="tabulka-obal"><table>
       <thead><tr><th>Mesiac</th><th>Auto</th><th>Obdobie</th><th class="cislo">Dni</th><th class="cislo">Nárok</th><th class="cislo">Vyfakturované</th><th class="cislo">Rozdiel</th><th>Stav</th></tr></thead>
@@ -448,7 +460,7 @@ async function detailZmluvy(id) {
   el.querySelectorAll('[data-pdf-dodatku]').forEach((inp) => {
     inp.onchange = async (e) => {
       if (!pracuje()) return;
-      try { await nahrajPdf(z.id, e.target.files[0], inp.dataset.pdfDodatku); hlasenie('PDF dodatku bolo priložené.', 'ok'); obnov(); } catch (err) { hlasenie(err.message, 'chyba'); }
+      try { await nahrajPdf(z.id, e.target.files[0], inp.dataset.pdfDodatku); hlasenie('PDF bolo priložené.', 'ok'); obnov(); } catch (err) { hlasenie(err.message, 'chyba'); }
     };
   });
   el.querySelectorAll('[data-podpis-dodatku]').forEach((ch) => {
@@ -506,7 +518,8 @@ async function formDodatok(d, typ, otvorene, usekId) {
   } else if (typ === 'skorsie_vratenie') {
     telo = `<div class="pole"><label>Ktoré auto sa vracia</label><select name="usek_id"><option value="">Všetky autá na zmluve (ukončenie zmluvy)</option>${zoznamAut.map(autoMoznost).join('')}</select></div>
       <div class="pole"><label>Deň vrátenia (posledný deň nájmu) *</label><input type="date" name="datum" value="${dnesD}"></div>
-      <p class="tlmene">Ak bol mesiac už vyfakturovaný vopred, v najbližšej dávke sa vystaví <b>dobropis</b> v pomernej výške. Ak ešte vyfakturovaný nebol, faktúra sa vystaví iba za dni do vrátenia.</p>`;
+      <div class="pole"><label>Protokol o vrátení (PDF, nepovinné)</label><input type="file" id="dd-protokol" accept="application/pdf,.pdf"></div>
+      <p class="tlmene">Vrátenie sa zapíše k zmluve (nie je to dodatok). Ak bol mesiac už vyfakturovaný vopred, v najbližšej dávke sa vystaví <b>dobropis</b> v pomernej výške. Ak ešte vyfakturovaný nebol, faktúra sa vystaví iba za dni do vrátenia.</p>`;
   } else if (typ === 'vymena_vozidla') {
     telo = `<div class="pole"><label>Pôvodné auto *</label><select name="usek_id">${zoznamAut.map(autoMoznost).join('')}</select></div>
       <div class="riadok">
@@ -527,7 +540,7 @@ async function formDodatok(d, typ, otvorene, usekId) {
     nadpis: `${TYP_DODATKU[typ]} – zmluva ${z.cislo}`,
     telo,
     tlacidla: [{ text: 'Späť' }, {
-      text: 'Uložiť dodatok', trieda: 'hlavne',
+      text: typ === 'skorsie_vratenie' ? 'Uložiť vrátenie' : 'Uložiť dodatok', trieda: 'hlavne',
       akcia: async (ctx) => {
         const body = { typ, ...formData(ctx.el) };
         delete body.cena_typ;
@@ -537,9 +550,13 @@ async function formDodatok(d, typ, otvorene, usekId) {
           if (cenaI.value.trim() && !c) throw new Error('Cena musí byť kladné číslo.');
           body.cena = c ? c.zaklad : '';
         }
-        await api(`/zmluvy/${z.id}/dodatok`, { method: 'POST', body });
+        const protokol = typ === 'skorsie_vratenie' ? $('#dd-protokol', ctx.el).files[0] : null;
+        if (protokol && !/\.pdf$/i.test(protokol.name) && protokol.type !== 'application/pdf') throw new Error('Protokol musí byť PDF.');
+        const { id } = await api(`/zmluvy/${z.id}/dodatok`, { method: 'POST', body });
         document.querySelectorAll('.prekrytie').forEach((p) => p.remove());
-        hlasenie('Dodatok bol uložený. Rozdiel vo fakturácii sa vystaví v najbližšej fakturačnej dávke.', 'ok');
+        let chybaPdf = '';
+        if (protokol) { try { await nahrajPdf(z.id, protokol, id); } catch (e) { chybaPdf = ` Protokol sa nepodarilo priložiť (${e.message}), skúste to znova v detaile zmluvy.`; } }
+        hlasenie(`${typ === 'skorsie_vratenie' ? 'Vrátenie vozidla bolo uložené' : 'Dodatok bol uložený'}. Rozdiel vo fakturácii sa vystaví v najbližšej fakturačnej dávke.${chybaPdf}`, chybaPdf ? 'chyba' : 'ok');
         if (location.hash === '#zmluvy' || location.hash === '#davka') zobraz();
         detailZmluvy(z.id);
       },
@@ -625,7 +642,7 @@ async function zmenaVozidla(autoId) {
   const telo = zoznam.length
     ? `${autoId ? '' : '<input class="hladat zv-hladat" placeholder="Hľadať EČV, VIN, auto alebo odberateľa…" autofocus>'}
        <div class="zv-zoznam">${zoznam.map(html).join('')}</div>
-       <p class="tlmene">Zmena na zmluve sa uloží ako <b>dodatok</b> (PDF dodatku priložíte v detaile zmluvy). Rozdiel vo fakturácii, napríklad dobropis pri skoršom vrátení, pripraví najbližšia fakturačná dávka.</p>`
+       <p class="tlmene"><b>Skoršie vrátenie</b> sa zapíše ako vrátenie vozidla (protokol PDF je nepovinný). Predĺženie, výmena auta a zmena ceny sa ukladajú ako <b>dodatok</b>. Rozdiel vo fakturácii, napríklad dobropis pri skoršom vrátení, pripraví najbližšia fakturačná dávka.</p>`
     : '<div class="prazdne">Toto auto teraz nie je na zmluve ani v krátkodobom prenájme.</div>';
   okno({ nadpis: 'Vrátenie / zmena vozidla', telo, tlacidla: [{ text: 'Zavrieť' }] });
   const el = posledneOkno();
@@ -726,7 +743,7 @@ stranky.davka = async () => {
             <td>${esc(p.auto)}<div class="tlmene">${esc(p.ecv || '')}</div></td>
             <td>${mesiacKratko(p.mesiac)}<div class="tlmene">${p.obdobie_od ? `${datum(p.obdobie_od)} – ${datum(p.obdobie_do)}` : 'auto už nebolo prenajaté'}</div></td>
             <td>${druhRiadku(p)}${p.pripocitana ? `<div>${stitok(['Zmeškaná, pripočítaná', 's-oranzovy'])}</div>` : ''}</td>
-            <td class="dv-preco">${p.dodatok_popis ? `Dodatok č. ${p.dodatok_poradie}: ${esc(p.dodatok_popis)}` : p.cely_mesiac ? 'Mesačný nájom podľa zmluvy' : `${eur(p.mesacna_cena)} × ${Math.min(p.dni, 30)} dní / 30`}</td>
+            <td class="dv-preco">${p.dodatok_popis ? (p.dodatok_poradie ? `Dodatok č. ${p.dodatok_poradie}: ${esc(p.dodatok_popis)}` : esc(p.dodatok_popis)) : p.cely_mesiac ? 'Mesačný nájom podľa zmluvy' : `${eur(p.mesacna_cena)} × ${Math.min(p.dni, 30)} dní / 30`}</td>
             <td class="cislo">${eur(p.narok)}</td><td class="cislo">${eur(p.vyfakturovane)}</td><td class="cislo"><b>${eur(p.zaklad)}</b></td></tr>`).join('')}</tbody></table>
           ${x.polozky.some((p) => p.fakturovat_do && p.fakturovat_do <= pridajDni(dnesD, 3)) ? `<div class="pohoda-chyby">⚠ Lehota na vystavenie končí ${datum(x.polozky.map((p) => p.fakturovat_do).filter(Boolean).sort()[0])}</div>` : ''}
         </div>`).join('')

@@ -237,8 +237,10 @@ begin
                 case z.fakturacia when 'vopred' then 'vopred' else 'za uplynulý mesiac' end)
     from public.zmluvy z left join public.pouzivatelia pu on pu.id = z.vytvoril_id;
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
-  select dd.vytvorene, dd.vytvoril_id, pu.meno, 'zmluvy', dd.zmluva_id, 'dodatok',
-         format('Zmluva %s, dodatok č. %s: %s', z.cislo, dd.poradie, dd.popis)
+  select dd.vytvorene, dd.vytvoril_id, pu.meno, 'zmluvy', dd.zmluva_id,
+         case when dd.typ = 'skorsie_vratenie' then 'vrátenie' else 'dodatok' end,
+         case when dd.typ = 'skorsie_vratenie' then format('Zmluva %s: %s', z.cislo, dd.popis)
+              else format('Zmluva %s, dodatok č. %s: %s', z.cislo, dd.poradie, dd.popis) end
     from public.dodatky dd join public.zmluvy z on z.id = dd.zmluva_id left join public.pouzivatelia pu on pu.id = dd.vytvoril_id;
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   values (now(), null, 'systém', 'system', null, 'ukážkové dáta', 'Databáza bola naplnená ukážkovými dátami.');

@@ -401,6 +401,9 @@ create table if not exists public.zmluvy_vozidla (
   )
 );
 create index if not exists ix_useky_zmluva on public.zmluvy_vozidla(zmluva_id);
+-- Číslo dodatku je jedinečné iba medzi dodatkami; vrátenie vozidla (protokol) číslo dodatku nemá (verzia 22).
+alter table public.dodatky drop constraint if exists dodatky_zmluva_id_poradie_key;
+create unique index if not exists dodatky_poradie_unikatne on public.dodatky(zmluva_id, poradie) where typ <> 'skorsie_vratenie';
 create index if not exists ix_zmluvy_odberatel on public.zmluvy(odberatel_id);
 
 -- Podpis zmluvy: označí účtovník po kontrole priloženého PDF (verzia 5)
@@ -1354,7 +1357,7 @@ language sql stable set search_path = public as $$
                   when x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura' then to_char(x.mesiac, 'MM/YYYY')
                   else to_char(x.obdobie_od, 'DD.MM.YYYY') || ' – ' || to_char(x.obdobie_do, 'DD.MM.YYYY') end) as zaklad_textu,
            (x.druh = 'faktura' and not x.cely_mesiac and x.dni > 0) as po_dnoch,
-           case when x.dodatok_poradie is not null then format(', dodatok č. %s', x.dodatok_poradie) else '' end as dodatok_text,
+           case when x.dodatok_poradie > 0 then format(', dodatok č. %s', x.dodatok_poradie) else '' end as dodatok_text,
            -- číslo pôvodnej faktúry za to isté auto a mesiac (dobropis a doúčtovanie ho majú v texte)
            (select string_agg(distinct f.cislo, ', ') from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
              where pf.usek_id = x.usek_id and pf.mesiac = x.mesiac and f.typ = 'faktura' and f.stav <> 'stornovana') as povodna
@@ -1605,7 +1608,11 @@ begin
   end if;
 
   perform set_config('app.dodatok', '1', true);
-  select coalesce(max(poradie), 0) + 1 into v_poradie from public.dodatky where zmluva_id = p_zmluva_id;
+  -- Skoršie vrátenie nie je dodatok, ale záznam o vrátení (protokol) – nemá číslo dodatku (verzia 22).
+  if p_typ = 'skorsie_vratenie' then v_poradie := 0;
+  else
+    select coalesce(max(poradie), 0) + 1 into v_poradie from public.dodatky where zmluva_id = p_zmluva_id and typ <> 'skorsie_vratenie';
+  end if;
   insert into public.dodatky (zmluva_id, poradie, typ, ucinnost, popis, vytvoril_id, vytvorene)
   values (p_zmluva_id, v_poradie, p_typ, p_datum, '-', p_pouzivatel_id, p_kedy) returning id into v_id;
 
@@ -1650,7 +1657,7 @@ begin
     if not exists (select 1 from public.zmluvy_vozidla where zmluva_id = p_zmluva_id and (datum_do is null or datum_do > p_datum)) then
       update public.zmluvy set datum_do = (select max(datum_do) from public.zmluvy_vozidla where zmluva_id = p_zmluva_id) where id = p_zmluva_id;
     end if;
-    v_popis := format('Skoršie vrátenie: %s, posledný deň nájmu %s', v_text_auta, to_char(p_datum, fd));
+    v_popis := format('Vrátenie vozidla: %s, posledný deň nájmu %s', v_text_auta, to_char(p_datum, fd));
 
   else -- vymena_vozidla, zmena_ceny
     if p_usek_id is null then raise exception 'Vyberte auto na zmluve.'; end if;
@@ -1684,7 +1691,11 @@ begin
   if nullif(trim(coalesce(p_poznamka, '')), '') is not null then v_popis := v_popis || '. ' || trim(p_poznamka); end if;
   update public.dodatky set popis = v_popis where id = v_id;
   perform set_config('app.dodatok', '0', true);
-  perform public.zapis_historiu('zmluvy', p_zmluva_id, 'dodatok', format('Zmluva %s, dodatok č. %s: %s', v_z.cislo, v_poradie, v_popis));
+  if p_typ = 'skorsie_vratenie' then
+    perform public.zapis_historiu('zmluvy', p_zmluva_id, 'vrátenie', format('Zmluva %s: %s', v_z.cislo, v_popis));
+  else
+    perform public.zapis_historiu('zmluvy', p_zmluva_id, 'dodatok', format('Zmluva %s, dodatok č. %s: %s', v_z.cislo, v_poradie, v_popis));
+  end if;
   return v_id;
 end $$;
 
@@ -1949,9 +1960,9 @@ select z.*,
        (select string_agg(coalesce(u.ecv_v_case, a.ecv, a.vin), ', ' order by u.datum_od) from public.zmluvy_vozidla u
           join public.auta a on a.id = u.auto_id where u.zmluva_id = z.id
           and u.datum_od <= greatest(current_date, z.datum_od) and (u.datum_do is null or u.datum_do >= current_date)) as auta_text,
-       (select count(*) from public.dodatky d where d.zmluva_id = z.id) as pocet_dodatkov,
+       (select count(*) from public.dodatky d where d.zmluva_id = z.id and d.typ <> 'skorsie_vratenie') as pocet_dodatkov,
        (select count(*) from public.zmluvy_prilohy pr where pr.zmluva_id = z.id and pr.dodatok_id is null) as pocet_priloh,
-       (select count(*) from public.dodatky d where d.zmluva_id = z.id and not d.podpisany) as dodatky_bez_podpisu,
+       (select count(*) from public.dodatky d where d.zmluva_id = z.id and not d.podpisany and d.typ <> 'skorsie_vratenie') as dodatky_bez_podpisu,
        (select meno from public.pouzivatelia where id = z.podpisana_oznacil_id) as podpisana_oznacil,
        (select max(pf.mesiac) from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
           where f.zmluva_id = z.id and f.stav <> 'stornovana' and f.typ = 'faktura') as vyfakturovane_do,
