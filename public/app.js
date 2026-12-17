@@ -685,45 +685,143 @@ async function novyPrenajom(existujuci) {
 }
 
 // ---------- Faktúry ----------
-let filterFaktur = 'vsetky';
+// Zoznam faktúr: vyhľadávanie, filtre, zoradenie a zoskupenie (verzia 27, v štýle Histórie zmien)
+const filterF = { q: '', stav: '', typ: '', odberatel: '', vystavene: '', obdobie: '', zoradit: 'datum_desc', zoskupit: '' };
+const mesiacFaktury = (f) => (f.obdobie || f.datum_dodania || '').slice(0, 7); // za aký mesiac (pri prenájme mesiac dodania)
+const STAVY_FAKTUR = {
+  naexport: ['Na export do POHODY', (f) => f.stav !== 'stornovana' && !f.pohoda_davka],
+  nekontrolovane: ['Čaká na kontrolu', (f) => f.stav !== 'stornovana' && !f.pohoda_davka && !f.skontrolovana_kedy],
+  vpohode: ['V POHODE', (f) => f.stav !== 'stornovana' && f.pohoda_davka],
+  stornovane: ['Stornované', (f) => f.stav === 'stornovana'],
+};
+const ZORADENIE_FAKTUR = {
+  datum_desc: ['najnovšie vystavené', (a, b) => porovnaj(b.datum_vystavenia, a.datum_vystavenia) || porovnaj(b.cislo, a.cislo)],
+  datum_asc: ['najstaršie vystavené', (a, b) => porovnaj(a.datum_vystavenia, b.datum_vystavenia) || porovnaj(a.cislo, b.cislo)],
+  cislo_desc: ['číslo zostupne', (a, b) => porovnaj(b.cislo, a.cislo)],
+  cislo_asc: ['číslo vzostupne', (a, b) => porovnaj(a.cislo, b.cislo)],
+  suma_desc: ['suma od najvyššej', (a, b) => Number(b.spolu) - Number(a.spolu)],
+  suma_asc: ['suma od najnižšej', (a, b) => Number(a.spolu) - Number(b.spolu)],
+  odb_asc: ['odberateľ A – Z', (a, b) => porovnaj(a.odberatel, b.odberatel) || porovnaj(b.datum_vystavenia, a.datum_vystavenia)],
+  odb_desc: ['odberateľ Z – A', (a, b) => porovnaj(b.odberatel, a.odberatel) || porovnaj(b.datum_vystavenia, a.datum_vystavenia)],
+  obdobie_desc: ['fakturovaný mesiac (najnovší)', (a, b) => porovnaj(mesiacFaktury(b), mesiacFaktury(a)) || porovnaj(b.cislo, a.cislo)],
+};
+const ZOSKUPENIE_FAKTUR = {
+  '': ['bez zoskupenia', null],
+  vystavene: ['mesiac vystavenia', (f) => [f.datum_vystavenia.slice(0, 7), `Vystavené v ${mesiacText(f.datum_vystavenia.slice(0, 7) + '-01')}`]],
+  obdobie: ['fakturovaný mesiac', (f) => [mesiacFaktury(f), `Za ${mesiacText(mesiacFaktury(f) + '-01')}`]],
+  odberatel: ['odberateľ', (f) => [f.odberatel || '', f.odberatel || '—']],
+};
+const textHladaniaFaktury = (f) => bezDiakritikyText([f.cislo, f.odberatel, f.ecv, f.vin, f.zmluva_cislo, f.povodna_cislo,
+  f.odberatel_udaje && f.odberatel_udaje.ico, f.odberatel_udaje && f.odberatel_udaje.ic_dph, f.spolu].filter(Boolean).join(' '));
 stranky.faktury = async () => {
   const vsetky = await api('/faktury');
-  const filtre = {
-    vsetky: ['Všetky', () => true],
-    naexport: ['Na export do POHODY', (f) => f.stav !== 'stornovana' && !f.pohoda_davka],
-    vpohode: ['V POHODE', (f) => f.stav !== 'stornovana' && f.pohoda_davka],
-    stornovane: ['Stornované', (f) => f.stav === 'stornovana'],
-    dobropisy: ['Dobropisy', (f) => f.typ === 'dobropis'],
-  };
-  const hladat = ($('#hladat-f') || {}).value || '';
-  const riadky = vsetky.filter(filtre[filterFaktur][1]).filter((f) =>
-    !hladat || `${f.cislo} ${f.odberatel} ${f.ecv} ${f.zmluva_cislo || ''}`.toLowerCase().includes(hladat.toLowerCase()));
-  const sucet = riadky.filter((f) => f.stav !== 'stornovana').reduce((s, f) => s + Number(f.spolu), 0);
-
+  const mesiaceZ = (fn) => [...new Set(vsetky.map(fn).filter(Boolean))].sort().reverse();
+  const odberatelia = [...new Set(vsetky.map((f) => f.odberatel).filter(Boolean))].sort(porovnaj);
+  const moznosti = (zoz, zvolene, text) => zoz.map((x) => `<option value="${esc(x)}" ${x === zvolene ? 'selected' : ''}>${esc(text ? text(x) : x)}</option>`).join('');
+  const mText = (x) => mesiacText(x + '-01');
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Faktúry</h1><div class="podnadpis">Faktúry a dobropisy zo zmlúv (mesačné dávky) a z ukončených krátkodobých prenájmov</div></div></div>
-    <div class="filtre">
-      ${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterFaktur ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}
-      <input id="hladat-f" class="hladat" placeholder="Hľadať číslo, odberateľa, EČV…" value="${esc(hladat)}">
+    <div class="karta h-filtre">
+      <div class="h-riadok">
+        <input id="f-q" class="hladat h-hladat" placeholder="Hľadať: číslo faktúry, odberateľ, IČO, EČV, VIN, číslo zmluvy…" value="${esc(filterF.q)}">
+        <select id="f-odberatel" title="Odberateľ"><option value="">Všetci odberatelia (${odberatelia.length})</option>${moznosti(odberatelia, filterF.odberatel)}</select>
+      </div>
+      <div class="h-riadok">
+        <span class="h-popis">Stav</span>
+        <div class="filtre" id="f-stavy"></div>
+      </div>
+      <div class="h-riadok">
+        <span class="h-popis">Druh</span>
+        <div class="filtre" id="f-typy"></div>
+      </div>
+      <div class="h-riadok">
+        <span class="h-popis">Mesiac</span>
+        <select id="f-vystavene" title="Kedy bola faktúra vystavená"><option value="">Vystavené kedykoľvek</option>${moznosti(mesiaceZ((f) => f.datum_vystavenia.slice(0, 7)), filterF.vystavene, (x) => 'vystavené v ' + mText(x))}</select>
+        <select id="f-obdobie" title="Za aký mesiac je faktúra"><option value="">Za akýkoľvek mesiac</option>${moznosti(mesiaceZ(mesiacFaktury), filterF.obdobie, (x) => 'za ' + mText(x))}</select>
+        <span class="spacer" style="flex:1"></span>
+        <label class="zoradenie">Zoradiť: <select id="f-zoradit">${Object.entries(ZORADENIE_FAKTUR).map(([k, [n]]) => `<option value="${k}" ${k === filterF.zoradit ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label class="zoradenie">Zoskupiť: <select id="f-zoskupit">${Object.entries(ZOSKUPENIE_FAKTUR).map(([k, [n]]) => `<option value="${k}" ${k === filterF.zoskupit ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      </div>
     </div>
-    <div class="karta tabulka-obal"><table>
-      <thead><tr><th>Číslo</th><th>Odberateľ</th><th>Zdroj / auto</th><th>Vystavená</th><th class="cislo">Spolu s DPH</th><th>Stav</th><th></th></tr></thead>
-      <tbody>${riadky.length ? riadky.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
-        <td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad"><b>${esc(f.cislo)}</b></a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}</div>` : ''}${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
-        <td>${esc(f.odberatel)}</td><td>${f.zmluva_cislo ? `<span class="nowrap">${esc(f.zmluva_cislo)}</span><div class="tlmene">Zmluva${f.obdobie ? ' · ' + f.obdobie.slice(5, 7) + '/' + f.obdobie.slice(0, 4) : ''}</div><div class="tlmene orez" title="${esc(f.ecv || '')}">${esc(f.ecv || '')}</div>` : `Prenájom<div class="tlmene nowrap">${esc(f.ecv || '')}</div>`}</td>
+    <div id="f-aktivne" class="h-aktivne"></div>
+    <div class="karta tabulka-obal"><table class="h-tabulka" id="f-tabulka"></table></div>`;
+
+  const vykresli = () => {
+    const slova = bezDiakritikyText(filterF.q).split(/\s+/).filter(Boolean);
+    const zakladne = vsetky.filter((f) =>
+      (!slova.length || (() => { const t = textHladaniaFaktury(f), tk = t.replace(/[\s-]/g, ''); return slova.every((w) => t.includes(w) || tk.includes(w)); })())
+      && (!filterF.odberatel || f.odberatel === filterF.odberatel)
+      && (!filterF.vystavene || f.datum_vystavenia.startsWith(filterF.vystavene))
+      && (!filterF.obdobie || mesiacFaktury(f) === filterF.obdobie));
+    // počty pri tlačidlách stavu a druhu rátajú s ostatnými filtrami
+    const sTypom = zakladne.filter((f) => !filterF.typ || f.typ === filterF.typ);
+    const sStavom = zakladne.filter((f) => !filterF.stav || STAVY_FAKTUR[filterF.stav][1](f));
+    $('#f-stavy').innerHTML = `<button data-stav="" class="${filterF.stav ? '' : 'zvoleny'}">Všetky <span class="h-pocet">${sTypom.length}</span></button>`
+      + Object.entries(STAVY_FAKTUR).map(([k, [n, fn]]) => `<button data-stav="${k}" class="${k === filterF.stav ? 'zvoleny' : ''}">${n} <span class="h-pocet">${sTypom.filter(fn).length}</span></button>`).join('');
+    $('#f-typy').innerHTML = [['', 'Všetky'], ['faktura', 'Faktúry'], ['dobropis', 'Dobropisy']].map(([k, n]) =>
+      `<button data-typ="${k}" class="${k === filterF.typ ? 'zvoleny' : ''}">${n} <span class="h-pocet">${sStavom.filter((f) => !k || f.typ === k).length}</span></button>`).join('');
+    obsah.querySelectorAll('[data-stav]').forEach((b) => { b.onclick = () => { filterF.stav = b.dataset.stav; vykresli(); }; });
+    obsah.querySelectorAll('[data-typ]').forEach((b) => { b.onclick = () => { filterF.typ = b.dataset.typ; vykresli(); }; });
+
+    const riadky = sTypom.filter((f) => !filterF.stav || STAVY_FAKTUR[filterF.stav][1](f)).sort(ZORADENIE_FAKTUR[filterF.zoradit][1]);
+    const sucet = (arr) => arr.filter((f) => f.stav !== 'stornovana').reduce((x, f) => x + Number(f.spolu), 0);
+
+    // aktívne filtre (dajú sa jednotlivo zrušiť), počet a súčet
+    const ak = [];
+    if (filterF.q.trim()) ak.push(['q', `Hľadané: „${filterF.q.trim()}“`]);
+    if (filterF.odberatel) ak.push(['odberatel', filterF.odberatel]);
+    if (filterF.stav) ak.push(['stav', STAVY_FAKTUR[filterF.stav][0]]);
+    if (filterF.typ) ak.push(['typ', filterF.typ === 'dobropis' ? 'Dobropisy' : 'Faktúry']);
+    if (filterF.vystavene) ak.push(['vystavene', 'Vystavené v ' + mText(filterF.vystavene)]);
+    if (filterF.obdobie) ak.push(['obdobie', 'Za ' + mText(filterF.obdobie)]);
+    $('#f-aktivne').innerHTML = `<b>${riadky.length}</b> ${riadky.length === 1 ? 'doklad' : riadky.length >= 2 && riadky.length <= 4 ? 'doklady' : 'dokladov'} · spolu <b>${eur(sucet(riadky))}</b> s DPH <span class="tlmene">(bez stornovaných)</span>`
+      + (ak.length ? ' · ' + ak.map(([k, t]) => `<span class="h-cip">${esc(t)} <button data-zrus="${k}" title="Zrušiť filter">✕</button></span>`).join('') + ' <a href="#faktury" id="f-zrus">Zrušiť všetky filtre</a>' : '');
+    obsah.querySelectorAll('[data-zrus]').forEach((b) => {
+      b.onclick = () => {
+        const k = b.dataset.zrus; filterF[k] = '';
+        const pole = { q: '#f-q', odberatel: '#f-odberatel', vystavene: '#f-vystavene', obdobie: '#f-obdobie' }[k];
+        if (pole) $(pole).value = '';
+        vykresli();
+      };
+    });
+    const zrus = $('#f-zrus');
+    if (zrus) zrus.onclick = (e) => { e.preventDefault(); Object.assign(filterF, { q: '', stav: '', typ: '', odberatel: '', vystavene: '', obdobie: '' }); zobraz(); };
+
+    const riadok = (f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
+        <td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad"><b>${esc(f.cislo)}</b></a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}${f.povodna_cislo ? `<span class="tlmene"> k ${esc(f.povodna_cislo)}</span>` : ''}</div>` : ''}${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
+        <td>${esc(f.odberatel)}</td><td>${f.zmluva_cislo ? `<span class="nowrap">${esc(f.zmluva_cislo)}</span><div class="tlmene orez" title="${esc(f.ecv || '')}">${esc(f.ecv || '')}</div>` : `Prenájom<div class="tlmene nowrap">${esc(f.ecv || '')}</div>`}</td>
+        <td class="nowrap">${mesiacFaktury(f) ? mesiacKratko(mesiacFaktury(f) + '-01') : '—'}</td>
         <td class="nowrap">${datum(f.datum_vystavenia)}<div class="tlmene orez" title="Vystavil: ${esc(f.vystavil || '')}">${esc(f.vystavil || '')}</div></td>
         <td class="cislo"><b>${eur(f.spolu)}</b><div class="tlmene">základ ${eur(f.zaklad)}</div></td>
         <td><div class="stitky">${stavFaktury(f)}${f.pohoda_davka ? `<span class="tlmene nowrap">export ${datum(f.pohoda_export_kedy)}</span>` : ''}</div></td>
         <td class="akcie">
           <a class="tlacidlo male" style="padding:5px 10px;font-size:13px;border-radius:8px" href="#nahlad" data-nahlad="${f.id}">Náhľad</a>
           ${f.stav === 'vystavena' ? `<button class="male nebezpecne" data-storno="${f.id}" data-cislo="${esc(f.cislo)}">Storno</button>` : ''}
-        </td></tr>`).join('') : '<tr><td colspan="7" class="prazdne">Žiadne faktúry.</td></tr>'}</tbody>
-      ${riadky.length ? `<tfoot><tr><td colspan="4" class="tlmene">Spolu (bez stornovaných)</td><td class="cislo"><b>${eur(sucet)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}
-    </table></div>`;
-
-  obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterFaktur = b.dataset.filter; zobraz(); }; });
-  const h = $('#hladat-f');
-  h.oninput = () => { clearTimeout(h._t); h._t = setTimeout(async () => { await stranky.faktury(); const n = $('#hladat-f'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
+        </td></tr>`;
+    let telo;
+    const skup = ZOSKUPENIE_FAKTUR[filterF.zoskupit][1];
+    if (!riadky.length) telo = '<tr><td colspan="8" class="prazdne">Pre zvolené filtre nie sú žiadne faktúry.</td></tr>';
+    else if (!skup) telo = riadky.map(riadok).join('');
+    else {
+      const skupiny = new Map();
+      for (const f of riadky) { const [k, n] = skup(f); if (!skupiny.has(k)) skupiny.set(k, { n, r: [] }); skupiny.get(k).r.push(f); }
+      telo = [...skupiny.values()].map((g) => `<tr class="h-den"><td colspan="5">${esc(g.n)} <span class="tlmene" style="font-weight:400">· ${g.r.length} ${g.r.length === 1 ? 'doklad' : g.r.length < 5 ? 'doklady' : 'dokladov'}</span></td><td class="cislo">${eur(sucet(g.r))}</td><td colspan="2"></td></tr>${g.r.map(riadok).join('')}`).join('');
+    }
+    $('#f-tabulka').innerHTML = `<thead><tr><th>Číslo</th><th>Odberateľ</th><th>Zmluva / auto</th><th>Za mesiac</th><th>Vystavená</th><th class="cislo">Spolu s DPH</th><th>Stav</th><th></th></tr></thead>
+      <tbody>${telo}</tbody>
+      ${riadky.length ? `<tfoot><tr><td colspan="5" class="tlmene">Spolu (bez stornovaných)</td><td class="cislo"><b>${eur(sucet(riadky))}</b></td><td colspan="2"></td></tr></tfoot>` : ''}`;
+    pripojAkcieFaktur();
+  };
+  let cas;
+  $('#f-q').oninput = (e) => { clearTimeout(cas); cas = setTimeout(() => { filterF.q = e.target.value; vykresli(); }, 200); };
+  $('#f-odberatel').onchange = (e) => { filterF.odberatel = e.target.value; vykresli(); };
+  $('#f-vystavene').onchange = (e) => { filterF.vystavene = e.target.value; vykresli(); };
+  $('#f-obdobie').onchange = (e) => { filterF.obdobie = e.target.value; vykresli(); };
+  $('#f-zoradit').onchange = (e) => { filterF.zoradit = e.target.value; vykresli(); };
+  $('#f-zoskupit').onchange = (e) => { filterF.zoskupit = e.target.value; vykresli(); };
+  vykresli();
+};
+function pripojAkcieFaktur() {
   obsah.querySelectorAll('[data-nahlad]').forEach((a) => { a.onclick = () => { nahladId = a.dataset.nahlad; nahladFilter = 'vsetky'; }; });
   obsah.querySelectorAll('[data-storno]').forEach((b) => {
     b.onclick = async () => {
@@ -741,7 +839,7 @@ stranky.faktury = async () => {
       });
     };
   });
-};
+}
 
 // ---------- Odberatelia ----------
 // Štítok pri odberateľovi, ktorému sa e-faktúra neposiela alebo ju treba preveriť (§ 85o ods. 2 zákona o DPH). Nič neblokuje.
