@@ -252,7 +252,7 @@ stranky.prehlad = async () => {
 
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Prehľad</h1><div class="podnadpis">Stav k ${datum(dnes())}</div></div>
-      <div><button class="hlavne" id="nova-zmluva">+ Nová zmluva</button> <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div></div>
+      <div><button class="tl-zmena" id="zmena-vozidla">↩ Vrátenie / zmena vozidla</button> <button class="hlavne" id="nova-zmluva">+ Nová zmluva</button> <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div></div>
     ${poTermine.length ? upozornenie({ typ: 'cervena',
       text: `<b>${poTermine.length === 1 ? '1 auto je' : `${poTermine.length} ${poTermine.length < 5 ? 'autá sú' : 'áut je'}`} po termíne vrátenia</b>`,
       polozky: poTermine.map((r) => `<b>${esc(r.ecv || '')}</b> ${esc(r.znacka)} ${esc(r.model)} <span class="tlmene">· ${esc(r.odberatel)} · malo sa vrátiť ${datum(r.datum_do)}</span>`),
@@ -293,6 +293,7 @@ stranky.prehlad = async () => {
       </div>
     </div>`;
   $('#novy').onclick = () => novyPrenajom();
+  $('#zmena-vozidla').onclick = () => zmenaVozidla();
   $('#nova-zmluva').onclick = () => novaZmluva();
   obsah.querySelectorAll('[data-fakturovat]').forEach((b) => { b.onclick = () => vystavFakturu(b.dataset.fakturovat); });
 };
@@ -315,7 +316,7 @@ stranky.prenajmy = async () => {
 
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Krátkodobé prenájmy</h1><div class="podnadpis">Prenájom auta na pár dní alebo týždňov, fakturuje sa naraz po vrátení auta. Dlhodobý nájom s mesačnou fakturáciou patrí do Zmlúv.</div></div>
-      <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div>
+      <div><button class="tl-zmena" id="zmena-vozidla">↩ Vrátenie / zmena vozidla</button> <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div></div>
     <div class="filtre">
       ${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterPrenajmov ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}
       <input id="hladat-p" class="hladat" placeholder="Hľadať odberateľa alebo auto…" value="${esc(hladat)}">
@@ -333,6 +334,7 @@ stranky.prenajmy = async () => {
     </table></div>`;
 
   $('#novy').onclick = () => novyPrenajom();
+  $('#zmena-vozidla').onclick = () => zmenaVozidla();
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterPrenajmov = b.dataset.filter; zobraz(); }; });
   const h = $('#hladat-p');
   h.oninput = () => { clearTimeout(h._t); h._t = setTimeout(async () => { await stranky.prenajmy(); const n = $('#hladat-p'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
@@ -1398,10 +1400,11 @@ stranky.auta = async () => {
         <td>${t ? `${stitok([t.zmluva ? 'Na zmluve' : 'Krátkodobý prenájom', 's-oranzovy'])}<div class="tlmene orez" style="max-width:220px" title="${esc(t.odberatel)}">${esc(t.odberatel)}</div><div class="tlmene">${t.zmluva ? esc(t.zmluva) + ' · ' : ''}${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</div>${t.po_termine ? stitok(['Po termíne vrátenia', 's-cerveny']) : ''}` : a.stav === 'aktivne' ? stitok(['Voľné', 's-zeleny']) : stitok(STAV_AUTA[a.stav])}</td>
         <td class="cislo nowrap">${t ? `${cenaText(t)}<div class="tlmene">${t.zmluva ? 'mesačná cena zo zmluvy' : t.za === 'deň' ? 'denná sadzba prenájmu' : 'dohodnutá suma prenájmu'}</div>` : '<span class="tlmene">—</span>'}
           ${n ? `<div class="tlmene" title="${esc(n.odberatel)}">ďalej od ${datum(n.datum_od)}: ${eur(n.cena)} / ${n.za}${n.zmluva ? ` (${esc(n.zmluva)})` : ''}</div>` : ''}</td>
-        <td class="akcie"><button class="male" data-upravit="${a.id}">Upraviť</button> <button class="male" data-historia="${a.id}">História</button> <button class="male nebezpecne" data-zmazat="${a.id}">Zmazať</button></td>
+        <td class="akcie">${t ? `<button class="male tl-zmena" data-zmena-auta="${a.id}">Vrátenie / zmena</button> ` : ''}<button class="male" data-upravit="${a.id}">Upraviť</button> <button class="male" data-historia="${a.id}">História</button> <button class="male nebezpecne" data-zmazat="${a.id}">Zmazať</button></td>
       </tr>`; }).join('') || '<tr><td colspan="5" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}</tbody>
     </table></div>`;
   $('#novy').onclick = () => formAuto();
+  obsah.querySelectorAll('[data-zmena-auta]').forEach((b) => { b.onclick = () => zmenaVozidla(b.dataset.zmenaAuta); });
   obsah.querySelectorAll('[data-historia]').forEach((b) => { b.onclick = () => oknoHistorie('auta', b.dataset.historia); });
   obsah.querySelectorAll('[data-upravit]').forEach((b) => { b.onclick = () => formAuto(zoznam.find((a) => String(a.id) === b.dataset.upravit)); });
   obsah.querySelectorAll('[data-zmazat]').forEach((b) => {

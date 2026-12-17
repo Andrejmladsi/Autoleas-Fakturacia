@@ -64,7 +64,7 @@ stranky.zmluvy = async () => {
   const riadky = vsetky.filter(filtre[filterZmluv][1]);
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Zmluvy</h1><div class="podnadpis">Dlhodobý nájom s mesačnou fakturáciou. Zmeny sa robia dodatkami a premietnu sa do najbližšej fakturačnej dávky.</div></div>
-      <div><button id="register-zmluv" title="Všetky PDF zmlúv v jednom ZIP súbore s jednotnými názvami">⬇ Stiahnuť register zmlúv</button> <a class="tlacidlo" href="#davka">Fakturačná dávka →</a> <button class="hlavne" id="nova">+ Nová zmluva</button></div></div>
+      <div><button class="tl-zmena" id="zmena-vozidla">↩ Vrátenie / zmena vozidla</button> <button id="register-zmluv" title="Všetky PDF zmlúv v jednom ZIP súbore s jednotnými názvami">⬇ Stiahnuť register zmlúv</button> <a class="tlacidlo" href="#davka">Fakturačná dávka →</a> <button class="hlavne" id="nova">+ Nová zmluva</button></div></div>
     ${(() => {
       const bez = vsetky.filter((z) => !z.podpisana && z.stav !== 'ukoncena');
       if (!bez.length) return '';
@@ -90,6 +90,7 @@ stranky.zmluvy = async () => {
     </table></div>`;
   $('#nova').onclick = () => novaZmluva();
   $('#register-zmluv').onclick = stiahniRegisterZmluv;
+  $('#zmena-vozidla').onclick = () => zmenaVozidla();
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterZmluv = b.dataset.filter; zobraz(); }; });
   obsah.querySelectorAll('[data-detail]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); detailZmluvy(b.dataset.detail); }; });
 };
@@ -325,8 +326,8 @@ async function detailZmluvy(id) {
       </div>
     </div>
     <div class="zm-akcie">
-      <b>Pridať dodatok:</b>
-      ${Object.entries(TYP_DODATKU).map(([k, n]) => `<button class="male" data-dodatok="${k}">${n}</button>`).join('')}
+      <b>Zmena na zmluve (dodatok):</b>
+      ${Object.entries(TYP_DODATKU).map(([k, n]) => `<button class="${k === 'skorsie_vratenie' ? 'tl-zmena' : ''}" data-dodatok="${k}">${n}</button>`).join('')}
     </div>
     <h3>Autá na zmluve</h3>
     <div class="tabulka-obal"><table>
@@ -483,7 +484,7 @@ function upravZmluvu(z) {
 }
 
 // ---------- Dodatok ----------
-async function formDodatok(d, typ, otvorene) {
+async function formDodatok(d, typ, otvorene, usekId) {
   if (!pracuje()) return;
   const z = d.zmluva;
   const dnesD = dnes();
@@ -587,7 +588,69 @@ async function formDodatok(d, typ, otvorene) {
     datumI.onchange = nacitaj;
     nacitaj();
   }
+  // Otvorené z „Vrátenie / zmena vozidla“: auto je už vybrané
+  const vyberAuta = $('[name=usek_id]', el);
+  if (usekId && vyberAuta && [...vyberAuta.options].some((o) => o.value === String(usekId))) {
+    vyberAuta.value = String(usekId);
+    vyberAuta.dispatchEvent(new Event('change'));
+  }
 }
+
+// ---------- Vrátenie / zmena vozidla (jedno miesto pre zmeny pri aute) ----------
+// Nájde auto (EČV, model, odberateľ) a ponúkne zmeny podľa toho, či je na zmluve alebo v krátkodobom prenájme.
+async function zmenaVozidla(autoId) {
+  if (!pracuje()) return;
+  let auta, prenajmy, useky;
+  try { [auta, prenajmy, useky] = await Promise.all([api('/auta'), api('/prenajmy'), api('/zmluvy-auta')]); } catch (e) { return hlasenie(e.message, 'chyba'); }
+  const d = dnes();
+  const riadky = [];
+  for (const u of useky) {
+    if (u.datum_do && u.datum_do < d) continue;
+    const a = auta.find((x) => x.id === u.auto_id); if (!a) continue;
+    riadky.push({ a, typ: 'zmluva', u, odberatel: u.odberatel, text: `Zmluva ${u.zmluva_cislo}`, od: u.datum_od, do: u.datum_do });
+  }
+  for (const r of prenajmy) {
+    if (r.stav !== 'aktivny') continue;
+    const a = auta.find((x) => x.id === r.auto_id); if (!a) continue;
+    riadky.push({ a, typ: 'prenajom', r, odberatel: r.odberatel, text: 'Krátkodobý prenájom', od: r.datum_od, do: r.datum_do });
+  }
+  const zoznam = riadky.filter((x) => !autoId || String(x.a.id) === String(autoId))
+    .sort((x, y) => String(x.a.ecv || '').localeCompare(String(y.a.ecv || '')));
+  const html = (x, i) => `<div class="zv-riadok" data-hladat="${esc(bezDiakritikyText(`${x.a.ecv} ${String(x.a.ecv || '').replace(/\s/g, '')} ${x.a.vin} ${x.a.znacka} ${x.a.model} ${x.odberatel} ${x.text}`))}">
+      <div class="zv-auto"><b>${esc(x.a.ecv || '—')}</b> ${esc(x.a.znacka)} ${esc(x.a.model)}
+        <div class="tlmene">${esc(x.odberatel)} · ${esc(x.text)} · ${datum(x.od)} – ${x.do ? datum(x.do) : 'neurčito'}${x.r && x.r.po_termine ? ' · <b style="color:var(--cervena)">po termíne vrátenia</b>' : ''}</div></div>
+      <div class="zv-tlacidla">${x.typ === 'zmluva'
+        ? `<button class="hlavne" data-zv="${i}:skorsie_vratenie">Skoršie vrátenie</button><button data-zv="${i}:predlzenie">Predĺženie</button><button data-zv="${i}:vymena_vozidla">Výmena auta</button><button data-zv="${i}:zmena_ceny">Zmena ceny</button>`
+        : `<button class="hlavne" data-zv="${i}:vratenie">Vrátenie auta</button><button data-zv="${i}:predlzit">Predĺžiť</button>`}</div></div>`;
+  const telo = zoznam.length
+    ? `${autoId ? '' : '<input class="hladat zv-hladat" placeholder="Hľadať EČV, VIN, auto alebo odberateľa…" autofocus>'}
+       <div class="zv-zoznam">${zoznam.map(html).join('')}</div>
+       <p class="tlmene">Zmena na zmluve sa uloží ako <b>dodatok</b> (PDF dodatku priložíte v detaile zmluvy). Rozdiel vo fakturácii, napríklad dobropis pri skoršom vrátení, pripraví najbližšia fakturačná dávka.</p>`
+    : '<div class="prazdne">Toto auto teraz nie je na zmluve ani v krátkodobom prenájme.</div>';
+  okno({ nadpis: 'Vrátenie / zmena vozidla', telo, tlacidla: [{ text: 'Zavrieť' }] });
+  const el = posledneOkno();
+  el.querySelector('.okno').classList.add('siroke');
+  const hl = $('.zv-hladat', el);
+  if (hl) {
+    hl.focus();
+    hl.oninput = () => {
+      const q = bezDiakritikyText(hl.value).replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+      el.querySelectorAll('.zv-riadok').forEach((r) => { r.hidden = !q.every((w) => r.dataset.hladat.includes(w)); });
+    };
+  }
+  el.querySelectorAll('[data-zv]').forEach((b) => {
+    b.onclick = async () => {
+      const [i, akcia] = b.dataset.zv.split(':');
+      const x = zoznam[Number(i)];
+      el.remove();
+      if (x.typ === 'prenajom') return akcia === 'vratenie' ? vratenieAuta(x.r) : predlzeniePrenajmu(x.r);
+      let dz;
+      try { dz = await api(`/zmluvy/${x.u.zmluva_id}`); } catch (e) { return hlasenie(e.message, 'chyba'); }
+      formDodatok(dz, akcia, null, x.u.id);
+    };
+  });
+}
+const bezDiakritikyText = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 // ---------- Fakturačná dávka ----------
 let davkaMesiac = null;
