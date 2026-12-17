@@ -53,6 +53,12 @@ function rezimyPre(o) {
   if (!o || o.typ !== 'firma' || !o.krajina || o.krajina === 'SK') return ['standard'];
   return KRAJINY_EU.includes(o.krajina) ? ['standard', 'prenesenie_eu'] : ['standard', 'mimo_eu'];
 }
+// Pole „Splatnosť“ do formulára zmluvy a krátkodobého prenájmu (prázdne = predvolená z Nastavení)
+let predvolenaSplatnost = 14;
+function poleSplatnosti(hodnota) {
+  return `<div class="pole"><label>Splatnosť faktúr (dni)</label><input type="number" name="splatnost_dni" min="0" max="365" step="1" value="${hodnota ?? ''}" placeholder="predvolená (${predvolenaSplatnost} dní)">
+    <div class="tlmene">Prázdne = predvolená z Nastavení. Iba údaj do XML pre POHODU.</div></div>`;
+}
 // Pole „DPH“ do formulára zmluvy a krátkodobého prenájmu
 function poleRezimuDph(zvoleny = 'standard') {
   return `<div class="pole"><label>DPH</label><select name="rezim_dph">${Object.entries(REZIM_DPH).map(([k, [n]]) => `<option value="${k}" ${k === zvoleny ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -272,7 +278,7 @@ stranky.prehlad = async () => {
       </div>
       <div class="karta"><div style="display:flex;align-items:center;gap:12px;margin-bottom:14px"><h2 style="margin:0">Čaká na export do POHODY</h2><span class="spacer"></span>
           ${naExport.length ? '<a class="tlacidlo hlavne" href="#pohoda">Export do POHODY →</a>' : ''}</div>
-        ${zoznam(naExport.slice(0, 6), 'Všetky vystavené doklady sú už v POHODE.', '<th>Interné č.</th><th>Odberateľ</th><th>Vystavená</th><th class="cislo">Spolu</th>',
+        ${zoznam(naExport.slice(0, 6), 'Všetky vystavené doklady sú už v POHODE.', '<th>Číslo</th><th>Odberateľ</th><th>Vystavená</th><th class="cislo">Spolu</th>',
           (f) => `<tr><td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ` ${stitok(['Dobropis', 's-cerveny'])}` : ''}</td><td>${esc(f.odberatel)}</td>
             <td>${datum(f.datum_vystavenia)}</td><td class="cislo">${eur(f.spolu)}</td></tr>`)}
         ${naExport.length > 6 ? `<div class="tlmene" style="margin-top:8px">a ďalších ${naExport.length - 6}</div>` : ''}
@@ -385,7 +391,7 @@ async function vystavFakturu(prenajomId) {
               <tr><td>Spolu</td><td><b>${eur(f.spolu)}</b></td></tr>
               <tr><td>Vystavuje</td><td>${esc(menoPouzivatela())}</td></tr>
             </table>
-            <p class="tlmene">Faktúra dostane interné poradové číslo. Číslo faktúry a variabilný symbol pridelí POHODA pri importe. Vystavenú faktúru už nie je možné upravovať, iba stornovať.</p>
+            <p class="tlmene">Faktúra dostane číslo z číselného radu Autoleas (rovnaké ako v POHODE), variabilný symbol sú číslice z čísla. Vystavenú faktúru už nie je možné upravovať, iba stornovať.</p>
             <label class="zaskrtnutie"><input type="checkbox" id="vf-kontrola"> Faktúru som skontroloval(a) v náhľade</label>
             <p class="tlmene">Zaškrtnutie je potrebné iba pre <b>Vystaviť a stiahnuť XML</b>. Bez neho faktúru skontrolujete neskôr v Náhľade faktúr.</p>
           </div>
@@ -560,7 +566,7 @@ const MOZNOST_NOVE_AUTO = '<option value="__nove">➕ Pridať nové auto (značk
 async function novyPrenajom(existujuci) {
   let odberatelia, auta, sadzbaDph = 23;
   try { [odberatelia, auta] = await Promise.all([api('/odberatelia'), api('/auta')]); } catch (e) { return hlasenie(e.message, 'chyba'); }
-  try { sadzbaDph = Number((await api('/nastavenia')).dph_sadzba || 23); } catch { /* predvolená sadzba */ }
+  try { const n = await api('/nastavenia'); sadzbaDph = Number(n.dph_sadzba || 23); predvolenaSplatnost = Number(n.splatnost_dni || 14); } catch { /* predvolená sadzba */ }
   const e = existujuci || { datum_od: dnes(), datum_do: pridajDni(dnes(), 3) };
   const spoluE = e.cena_typ === 'spolu';
   const telo = `
@@ -576,7 +582,7 @@ async function novyPrenajom(existujuci) {
       <div class="riadok"><div class="zm-cena"><input type="text" inputmode="decimal" id="pr-cena" value="${spoluE ? e.suma_spolu ?? '' : e.denna_sadzba ?? ''}" placeholder="suma v €"><div class="zm-prepocet tlmene" id="pr-prepocet"></div></div>
         <div class="zm-ceny-prepinac"><label><input type="radio" name="pr-dph" value="bez" checked> bez DPH</label><label><input type="radio" name="pr-dph" value="s"> s DPH (${sadzbaDph} %)</label></div></div></div>
     <div class="pole"><label>Poznámka</label><input name="poznamka" value="${esc(e.poznamka || '')}"></div>
-    ${poleRezimuDph(e.rezim_dph || 'standard')}
+    <div class="riadok">${poleRezimuDph(e.rezim_dph || 'standard')}${poleSplatnosti(e.splatnost_dni)}</div>
     <div class="suhrn" id="suhrn"></div>`;
 
   const ulozit = async (ctx) => {
@@ -681,7 +687,7 @@ stranky.faktury = async () => {
       <input id="hladat-f" class="hladat" placeholder="Hľadať číslo, odberateľa, EČV…" value="${esc(hladat)}">
     </div>
     <div class="karta tabulka-obal"><table>
-      <thead><tr><th>Interné č.</th><th>Odberateľ</th><th>Zdroj / auto</th><th>Vystavená</th><th class="cislo">Spolu s DPH</th><th>Stav</th><th></th></tr></thead>
+      <thead><tr><th>Číslo</th><th>Odberateľ</th><th>Zdroj / auto</th><th>Vystavená</th><th class="cislo">Spolu s DPH</th><th>Stav</th><th></th></tr></thead>
       <tbody>${riadky.length ? riadky.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
         <td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad"><b>${esc(f.cislo)}</b></a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}</div>` : ''}${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
         <td>${esc(f.odberatel)}</td><td>${f.zmluva_cislo ? `<span class="nowrap">${esc(f.zmluva_cislo)}</span><div class="tlmene">Zmluva${f.obdobie ? ' · ' + f.obdobie.slice(5, 7) + '/' + f.obdobie.slice(0, 4) : ''}</div><div class="tlmene orez" title="${esc(f.ecv || '')}">${esc(f.ecv || '')}</div>` : `Prenájom<div class="tlmene nowrap">${esc(f.ecv || '')}</div>`}</td>
@@ -1016,7 +1022,7 @@ stranky.nahlad = async () => {
   if (!zoznam.some((f) => String(f.id) === String(nahladId))) nahladId = zoznam[0] ? zoznam[0].id : null;
   const i = zoznam.findIndex((f) => String(f.id) === String(nahladId));
   obsah.innerHTML = `
-    <div class="hlavicka"><div><h1>Náhľad faktúr</h1><div class="podnadpis">Každú faktúru pred exportom skontrolujte a označte ako skontrolovanú. Do POHODY sa dajú stiahnuť iba skontrolované. Číslo faktúry, variabilný symbol a QR kód doplní POHODA.</div></div>
+    <div class="hlavicka"><div><h1>Náhľad faktúr</h1><div class="podnadpis">Každú faktúru pred exportom skontrolujte a označte ako skontrolovanú. Do POHODY sa dajú stiahnuť iba skontrolované. QR kód na úhradu doplní POHODA.</div></div>
       <a class="tlacidlo" href="#pohoda">Pokračovať na export do POHODY →</a></div>
     <div class="filtre">${Object.entries(filtre).map(([k, [n, fn]]) => `<button data-filter="${k}" class="${k === nahladFilter ? 'zvoleny' : ''}">${n} (${vsetky.filter(fn).length})</button>`).join('')}</div>
     ${zoznam.length ? `<div class="nv-layout">
@@ -1089,7 +1095,7 @@ stranky.pohoda = async () => {
         <div class="nv-toolbar"><h2 style="margin:0">Faktúry na export (${d.faktury.length})</h2><span class="spacer"></span>
           <button class="male" id="vsetky">Vybrať všetky</button><button class="male" id="ziadne">Zrušiť výber</button></div>
         ${d.faktury.length ? `<div class="tabulka-obal"><table>
-          <thead><tr><th></th><th>Interné č.</th><th>Odberateľ</th><th>Vystavená</th><th class="cislo">Spolu</th></tr></thead>
+          <thead><tr><th></th><th>Číslo</th><th>Odberateľ</th><th>Vystavená</th><th class="cislo">Spolu</th></tr></thead>
           <tbody>${d.faktury.map((f) => `<tr>
             <td><input type="checkbox" data-id="${f.id}" ${vybraneNaExport.has(String(f.id)) && !f.kontrola.chyby.length ? 'checked' : ''} ${f.kontrola.chyby.length ? 'disabled' : ''} style="width:auto"></td>
             <td><a href="#nahlad" data-nahlad="${f.id}">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}</div>` : ''}</td>
@@ -1110,8 +1116,8 @@ stranky.pohoda = async () => {
             <li>Kliknite na <b>Stiahnuť XML pre POHODU</b>. Stiahnuť sa dajú iba skontrolované doklady.</li>
             <li>V POHODE otvorte účtovnú jednotku Autoleas a zvoľte <b>Súbor › Dátová komunikácia › XML import…</b></li>
             <li>Vyberte stiahnutý súbor a potvrďte. Faktúry sa objavia vo <b>Vydaných faktúrach</b>.</li>
-            <li>Číslo faktúry a variabilný symbol pridelí POHODA z predvoleného číselného radu, predkontáciu podľa svojich nastavení.</li>
-            <li><b>Dobropisy</b> v POHODE spárujte s pôvodnou faktúrou: ak ešte nebola zaplatená, započítajte ich; ak už bola zaplatená, nechajte dobropis na úhradu.</li>
+            <li>Faktúra príde do POHODY s rovnakým číslom ako v aplikácii (napr. VF26001734), s variabilným symbolom, predkontáciou a účtom z Nastavení. Ak by v POHODE už doklad s rovnakým číslom bol, POHODA ho neprijme.</li>
+            <li><b>Dobropis</b> má v texte aj v poli Pôvodný doklad číslo faktúry, ku ktorej patrí.</li>
           </ol>
           <p class="tlmene">Pred prvým ostrým importom odporúčame skúsiť import na kópii účtovnej jednotky. Súbor sa dá overiť aj proti schémam POHODY: pretiahnite ho na <code>validovat-xml.bat</code>.</p>
         </div>
@@ -1281,13 +1287,19 @@ stranky.nastavenia = async () => {
         <div class="riadok">${pole('dodavatel_iban', 'IBAN')}${pole('dodavatel_peppol_id', 'Peppol ID (0245:DIČ)')}</div>
         ${pole('dodavatel_register', 'Zápis v obchodnom registri')}
         <h2 style="margin-top:8px">Fakturácia</h2>
-        <div class="riadok3">${pole('dph_sadzba', 'Sadzba DPH (%)', 'number')}${pole('splatnost_dni', 'Splatnosť do XML (dni)', 'number')}${pole('lehota_fakturacie_dni', 'Lehota na vystavenie (dni)', 'number')}</div>
+        <div class="riadok3">${pole('dph_sadzba', 'Sadzba DPH (%)', 'number')}${pole('splatnost_dni', 'Predvolená splatnosť (dni)', 'number')}${pole('lehota_fakturacie_dni', 'Lehota na vystavenie (dni)', 'number')}</div>
+        <h2 style="margin-top:8px">Číselný rad faktúr</h2>
+        <p class="tlmene">Rad „Vystavené faktúry – Prenájom vozidiel“: predpona + rok (2 číslice) + 6 číslic, napr. <b>VF26001734</b>. Faktúra má v aplikácii aj v POHODE rovnaké číslo. Do poľa <b>Prvé číslo v roku</b> zadajte číslo, ktoré by v POHODE nasledovalo (napr. 1734). Ak už aplikácia vystavila vyššie číslo, pokračuje od neho.</p>
+        <div class="riadok3">${pole('cislo_prefix', 'Predpona')}${pole('cislo_od_rok', 'Pre rok', 'number')}${pole('cislo_od', 'Prvé číslo v roku', 'number')}</div>
+        <p class="tlmene" id="ukazka-cisla"></p>
         <h2 style="margin-top:8px">Export do POHODY</h2>
-        <p class="tlmene">Číselný rad ani predkontácia sa zatiaľ neposielajú – číslo faktúry a predkontáciu určí POHODA podľa nastavení účtovnej jednotky Autoleas. Skratky nižšie musia existovať v číselníkoch vašej POHODY.</p>
+        <p class="tlmene">Skratky nižšie musia existovať v číselníkoch vašej POHODY. Prázdne pole sa do POHODY neposiela.</p>
+        <div class="riadok">${pole('pohoda_predkontacia', 'Predkontácia')}${pole('pohoda_ucet', 'Bankový účet (skratka v POHODE)')}</div>
+        <div class="riadok3">${pole('pohoda_stredisko', 'Stredisko')}${pole('pohoda_cinnost', 'Činnosť')}${pole('pohoda_zakazka', 'Zákazka')}</div>
         <div class="riadok3">${pole('pohoda_clenenie_dph', 'Členenie DPH')}${pole('pohoda_kvdph_platca', 'KV DPH – platiteľ')}${pole('pohoda_kvdph_neplatca', 'KV DPH – neplatiteľ')}</div>
         <div class="riadok">${pole('pohoda_clenenie_prenesenie', 'Členenie DPH – prenesenie (EÚ)')}${pole('pohoda_clenenie_mimo_eu', 'Členenie DPH – firma mimo EÚ')}</div>
         <p class="tlmene">Skratky členenia pre faktúry bez DPH sú <span class="predpoklad">PREDPOKLAD</span>, potvrďte ich s účtovníčkou podľa číselníka POHODY. KV DPH sa pri faktúrach bez DPH neposiela.</p>
-        <div class="riadok">${pole('pohoda_konst_symbol', 'Konštantný symbol (nepovinné)')}
+        <div class="riadok">${pole('pohoda_konst_symbol', 'Konštantný symbol')}
           <div class="pole"><label>Prepojiť s adresárom POHODY podľa IČO</label><select name="pohoda_prepojit_adresar"><option value="nie">nie</option><option value="ano" ${n.pohoda_prepojit_adresar === 'ano' ? 'selected' : ''}>áno</option></select></div></div>
         <button class="hlavne" id="ulozit">Uložiť nastavenia</button>
       </div>
@@ -1295,9 +1307,9 @@ stranky.nastavenia = async () => {
         <div class="karta"><h2>Pravidlá systému</h2>
           <p class="tlmene">Pravidlá stráži priamo databáza, takže ich nie je možné obísť. Položky označené ako <span class="predpoklad">PREDPOKLAD</span> sme zvolili sami a treba ich potvrdiť s majiteľom.</p>
           <ol class="pravidla">
-            <li>To isté auto nemôže byť prenajaté dvom zákazníkom v rovnakom čase. V deň vrátenia ho môže prevziať ďalší zákazník. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>To isté auto nemôže byť prenajaté dvom zákazníkom v rovnakom čase. V deň vrátenia ho môže prevziať ďalší zákazník: deň vrátenia platí pôvodný zákazník, nový až od nasledujúceho dňa.</li>
             <li>Auto je určené číslom <b>VIN</b>. EČV sa môže meniť, každá zmena sa zapíše do histórie a na faktúre ostane EČV z času prenájmu.</li>
-            <li>Počet fakturovaných dní = dátum vrátenia − dátum prevzatia. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>Počet fakturovaných dní = dátum vrátenia − dátum prevzatia (deň vrátenia sa platí, deň prevzatia nie).</li>
             <li><b>Dátum vystavenia</b> faktúry je vždy dnešný deň a nedá sa zmeniť (e-faktúra sa odosiela v deň vystavenia).</li>
             <li><b>Dátum dodania</b> je deň vrátenia auta. Faktúru nejde vystaviť pred dodaním ani neskôr ako ${esc(n.lehota_fakturacie_dni || 15)} dní po dodaní (§ 73 zákona o DPH).</li>
             <li><b>Ochrana pred dvojitou fakturáciou:</b> k jednému prenájmu môže existovať iba jedna platná faktúra.</li>
@@ -1305,11 +1317,11 @@ stranky.nastavenia = async () => {
             <li>Ak si klient chce auto nechať dlhšie, prenájom sa <b>predĺži</b> (kontroluje sa, či auto nemá ďalšiu rezerváciu). Ak bol prenájom už vyfakturovaný, dni navyše sa zapíšu ako nadväzujúci prenájom so samostatnou faktúrou. <span class="predpoklad">PREDPOKLAD</span></li>
             <li>Auto, ktoré malo byť vrátené a nie je zapísané vrátenie, sa zobrazí ako <b>po termíne vrátenia</b> na Prehľade.</li>
             <li><b>Vystaviť a stiahnuť XML</b> vystaví doklad rovnako ako bežne (všetky kontroly, história) a hneď ho uloží do XML pre POHODU. Doklad sa potom už neexportuje znova.</li>
-            <li>Aplikácia <b>nesleduje úhrady ani splatnosti</b>. Platby, výpisy z banky a upomienky ostávajú v POHODE. Splatnosť (${esc(n.splatnost_dni)} dní) sa iba zapíše do XML.</li>
+            <li>Aplikácia <b>nesleduje úhrady ani splatnosti</b>. Platby, výpisy z banky a upomienky ostávajú v POHODE. Splatnosť sa iba zapíše do XML: predvolene ${esc(n.splatnost_dni)} dní, pri zmluve alebo krátkodobom prenájme sa dá nastaviť iná (napr. 7 dní).</li>
             <li>DPH ${esc(n.dph_sadzba)} % sa počíta zo <b>súčtu základov</b> na faktúre a zaokrúhľuje na centy (matematicky). Rovnako to robí POHODA pri nastavení „Zaokrúhliť súčet DPH v každej sadzbe“, ktoré aplikácia posiela v XML, a aj e-faktúra (EN 16931). Celková suma dokladu sa nezaokrúhľuje. <span class="predpoklad">PREDPOKLAD</span></li>
             <li><b>Bez DPH</b> sa dá fakturovať iba zahraničnej firme a iba nájom dlhší ako 30 dní: firme z EÚ s platným IČ DPH ako <b>prenesenie daňovej povinnosti</b> (§ 15 ods. 1 a § 74 ods. 1 písm. m zákona o DPH, súhrnný výkaz), firme mimo EÚ ako službu mimo SR. Krátkodobý nájom do 30 dní sa zdaňuje tam, kde sa auto odovzdá, teda na Slovensku s DPH, aj pri zahraničnom klientovi (§ 16 ods. 2). Režim DPH sa nastaví pri zmluve alebo krátkodobom prenájme; po vyfakturovaní sa už nedá zmeniť. <span class="predpoklad">PREDPOKLAD</span> (auto sa vždy odovzdáva na Slovensku)</li>
             <li><b>EČV</b> sa zapisuje v tvare <b>AA 111AA</b> a je povinné (okrem vyradených áut). <b>VIN</b> musí mať 17 znakov.</li>
-            <li>Aplikácia dáva faktúram interné čísla za sebou (napr. 20260001). <b>Číslo faktúry a variabilný symbol pridelí POHODA</b> pri importe z číselného radu Autoleas.</li>
+            <li>Faktúry a dobropisy dostávajú čísla za sebou z radu <b>${esc(n.cislo_prefix || 'VF')}RR000000</b> (napr. VF26001734), každý rok od začiatku. Rovnaké číslo sa pošle do POHODY, variabilný symbol = číslice z čísla (26001734). <span class="predpoklad">PREDPOKLAD</span>: dobropisy v rovnakom rade ako faktúry.</li>
             <li>Krátkodobý prenájom má cenu <b>za deň</b> alebo <b>celkovú dohodnutú sumu</b> (zadať sa dá bez DPH aj s DPH). Pri dohodnutej sume sa pri predĺžení alebo neskorom vrátení zadáva cena za dni navyše (predvyplnené pomerne: suma / dni); pri skoršom vrátení sa dohodnutá suma nemení. <span class="predpoklad">PREDPOKLAD</span></li>
             <li>Pred exportom do POHODY musí účtovník každú faktúru <b>skontrolovať v náhľade</b> a označiť. Stiahnuť sa dajú iba skontrolované, kto a kedy kontroloval sa zapíše do histórie.</li>
             <li>Každá faktúra sa do POHODY exportuje iba raz. Stiahnutú dávku je možné stiahnuť znova v rovnakom znení.</li>
@@ -1322,12 +1334,13 @@ stranky.nastavenia = async () => {
           <ol class="pravidla">
             <li>Auto je na zmluve od – do (vrátane). Auto nemôže byť naraz na dvoch zmluvách ani krátkodobo prenajaté.</li>
             <li>Zmluva sa fakturuje buď <b>vopred</b> (začiatkom mesiaca za aktuálny mesiac), alebo <b>za uplynulý mesiac</b>.</li>
-            <li>Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = počet dní × (mesačná cena / 30), denná cena zaokrúhlená na centy. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = mesačná cena / 30 × počet dní (najviac 30), bez ohľadu na dĺžku mesiaca; zaokrúhľuje sa až výsledná suma. Pri vrátení 30. dňa v 31-dňovom mesiaci sa preto dobropis za jeden deň nevystavuje.</li>
             <li>Termín, autá a ceny sa menia iba <b>dodatkom</b>: predĺženie, skoršie vrátenie, výmena vozidla, zmena ceny. Pri výmene sa staré auto počíta do dňa pred výmenou, nové od dňa výmeny. <span class="predpoklad">PREDPOKLAD</span></li>
             <li><b>Predĺženie</b> dodatkom môže platiť pre celú zmluvu alebo iba pre jedno auto. Dni navyše vyfakturuje najbližšia mesačná dávka ako doúčtovanie (cena / 30 × dni pri neúplnom mesiaci). <span class="predpoklad">PREDPOKLAD</span></li>
-            <li>Dávka porovná, čo sa malo vyfakturovať, s tým, čo už bolo vyfakturované (bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = <b>dobropis</b>. Ten istý mesiac sa preto nedá vyfakturovať dvakrát.</li>
-            <li>Dátum dodania pri faktúre zo zmluvy je posledný deň fakturovaného obdobia (§ 19 ods. 3 zákona o DPH). Faktúru vopred je možné vystaviť pred týmto dňom, neskôr ako 15 dní po ňom už nie.</li>
-            <li>Dobropis má dátum vystavenia aj dodania dnešný a odkazuje na pôvodnú faktúru. <span class="predpoklad">PREDPOKLAD</span></li>
+            <li>Dávka porovná, čo sa malo vyfakturovať, s tým, čo už bolo vyfakturované (bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = <b>dobropis</b> (napr. pri skoršom vrátení už vyfakturovaného mesiaca, bez ohľadu na to, či je faktúra zaplatená). Dobropis aj doúčtovanie majú v texte číslo pôvodnej faktúry. Ten istý mesiac sa preto nedá vyfakturovať dvakrát.</li>
+            <li><b>Dátum dodania</b>: pri fakturácii vopred prvý deň prenájmu v danom mesiaci (1., alebo napr. 5. ak prenájom začal 5.), pri fakturácii za uplynulý mesiac posledný deň prenájmu v mesiaci. Faktúru nejde vystaviť neskôr ako 15 dní po dni dodania.</li>
+            <li>Ak sa mesiac nestihol vyfakturovať včas, nevystavuje sa so starým dátumom. <b>Pripočíta sa k najbližšej faktúre</b> tej istej zmluvy (faktúra za 2 mesiace): v texte je to uvedené, suma zodpovedá obom mesiacom a dátum dodania je ako pri bežnej faktúre za neskorší mesiac.</li>
+            <li>Dobropis má dátum vystavenia aj dodania dnešný a odkazuje na pôvodnú faktúru. <span class="predpoklad">PREDPOKLAD</span> (dátumy dobropisu potvrdí účtovníčka)</li>
             <li>K zmluve sa prikladá PDF. Účtovník zaškrtne, že je <b>kompletne podpísaná</b> (dá sa iba s priloženým PDF). Fakturačná dávka upozorní na zmluvy bez podpisu, fakturáciu však nezablokuje. <span class="predpoklad">PREDPOKLAD</span></li>
           </ol>
         </div>
@@ -1337,6 +1350,13 @@ stranky.nastavenia = async () => {
         </div>
       </div>
     </div>`;
+  const ukazkaCisla = () => {
+    const v = (k) => $(`#form-nast [name="${k}"]`).value.trim();
+    const rok = v('cislo_od_rok').slice(-2), od = Math.max(1, Number(v('cislo_od')) || 1);
+    $('#ukazka-cisla').innerHTML = `Ďalšia faktúra v roku ${esc(v('cislo_od_rok'))} dostane číslo najmenej <b>${esc(v('cislo_prefix'))}${esc(rok)}${String(od).padStart(6, '0')}</b>.`;
+  };
+  ['cislo_prefix', 'cislo_od_rok', 'cislo_od'].forEach((k) => $(`#form-nast [name="${k}"]`).addEventListener('input', ukazkaCisla));
+  ukazkaCisla();
   $('#ulozit').onclick = () => akcia(() => api('/nastavenia', { method: 'PUT', body: formData($('#form-nast')) }), 'Nastavenia boli uložené.');
   $('#reset').onclick = async () => {
     if (await potvrd('Obnoviť ukážkové dáta', 'Všetky odberatelia, autá, prenájmy a faktúry sa <b>zmažú</b> a nahradia ukážkovými. Pokračovať?', 'Áno, obnoviť', 'nebezpecne')) {

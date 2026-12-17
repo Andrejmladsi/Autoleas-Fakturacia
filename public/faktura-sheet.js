@@ -24,8 +24,11 @@
       return `<tr><td></td><td class="n">${on ? money(f.zaklad) : '0,00'}</td><td class="n">${r}%</td><td class="n">${r === 0 ? '' : on ? money(f.dph) : '0,00'}</td><td class="n">${r === 0 ? '' : on ? money(f.spolu) : '0,00'}</td></tr>`;
     }).join('');
     const vodoznak = f.stav === 'stornovana' ? '<div class="inv-watermark storno">STORNO</div>' : navrh ? '<div class="inv-watermark">NÁHĽAD</div>' : '';
-    // Číslo faktúry a variabilný symbol pridelí POHODA pri importe (z číselného radu Autoleas).
-    const cislo = '<span class="inv-num" title="Číslo faktúry pridelí POHODA pri importe">••••</span>';
+    // Číslo z číselného radu Autoleas (rovnaké ako v POHODE), variabilný symbol = číslice z čísla.
+    const cisloPohody = /^[A-Za-z]/.test(f.cislo || '') ? f.cislo : '';
+    const cislo = cisloPohody ? esc(cisloPohody) : '<span class="inv-num" title="Číslo sa pridelí pri vystavení">••••</span>';
+    const vs = cisloPohody ? esc(cisloPohody.replace(/\D/g, '')) : '<span class="ph">z čísla faktúry</span>';
+    const text = window.textFaktury ? window.textFaktury(f, polozky) : '';
     const register = d.dodavatel_register ? (/^obchodn|^OR /i.test(d.dodavatel_register) ? d.dodavatel_register : 'Obchodný register: ' + d.dodavatel_register) : '';
     return `<div class="inv-sheet">
       ${vodoznak}
@@ -37,11 +40,11 @@
             <div class="blue">IČO: ${esc(d.dodavatel_ico)}<br>DIČ: ${esc(d.dodavatel_dic)}<br>IČ DPH: ${esc(d.dodavatel_ic_dph || dash)}${d.dodavatel_peppol_id ? `<br>Peppol ID: ${esc(d.dodavatel_peppol_id)}` : ''}</div>
           </div>
           <div class="inv-cell inv-sym"><table>
-            <tr><td>Variabilný symbol:</td><td class="n"><span class="ph">z čísla faktúry</span></td></tr>
+            <tr><td>Variabilný symbol:</td><td class="n">${vs}</td></tr>
             <tr><td>Konštantný symbol:</td><td class="n">${esc(n.pohoda_konst_symbol || '')}</td></tr>
             ${f.zmluva_cislo ? `<tr><td>Zmluva č.:</td><td class="n">${esc(f.zmluva_cislo)}</td></tr>` : '<tr><td>Objednávka č.:</td><td class="n">zo dňa:</td></tr>'}
-            ${dobropis ? `<tr><td>K faktúre (interné č.):</td><td class="n">${esc(f.povodna_cislo || 'pôvodná faktúra zmluvy')}</td></tr>` : ''}
-            <tr><td class="ph">Interné číslo (aplikácia):</td><td class="n ph">${f.cislo ? esc(f.cislo) : 'pridelí sa pri vystavení'}</td></tr></table></div>
+            ${dobropis ? `<tr><td>Pôvodný doklad:</td><td class="n">${esc(f.povodna_cislo || dash)}</td></tr>` : ''}
+            ${cisloPohody ? '' : `<tr><td class="ph">Číslo faktúry:</td><td class="n ph">${f.cislo ? esc(f.cislo) : 'pridelí sa pri vystavení'}</td></tr>`}</table></div>
         </div>
         <div class="inv-row">
           <div class="inv-cell inv-bank"><table>
@@ -63,6 +66,7 @@
             <div class="pay"><span>Forma úhrady:</span><span>príkazom</span></div></div>
           <div class="inv-cell"><span class="lbl">Konečný príjemca:</span></div>
         </div>
+        ${text ? `<div class="inv-text">${esc(text)}</div>` : ''}
         <div class="inv-items"><table>
           <thead><tr><th>Označenie dodávky</th><th class="n">Množstvo</th><th>MJ</th><th class="n">Cena/MJ</th><th class="n">%DPH</th><th class="n">DPH</th><th class="n">€ Celkom</th></tr></thead>
           <tbody>${polozky.map((p) => `<tr><td class="itext">${esc(p.popis)}</td><td class="n">${num(p.mnozstvo)}</td><td>${esc(p.jednotka)}</td>

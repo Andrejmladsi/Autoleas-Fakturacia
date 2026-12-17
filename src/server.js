@@ -26,7 +26,7 @@ const POLIA_ODBERATEL = ['typ', 'nazov', 'meno', 'priezvisko', 'ico', 'dic', 'ic
 const REZIMY_DPH = ['standard', 'prenesenie_eu', 'mimo_eu'];
 // Rok výroby, palivo, stav ani sadzba sa pri aute nezadávajú (cena patrí k prenájmu alebo zmluve).
 const POLIA_AUTO = ['vin', 'ecv', 'znacka', 'model'];
-const POLIA_PRENAJOM = ['auto_id', 'odberatel_id', 'datum_od', 'datum_do', 'denna_sadzba', 'cena_typ', 'suma_spolu', 'poznamka', 'rezim_dph'];
+const POLIA_PRENAJOM = ['auto_id', 'odberatel_id', 'datum_od', 'datum_do', 'denna_sadzba', 'cena_typ', 'suma_spolu', 'poznamka', 'rezim_dph', 'splatnost_dni'];
 // Cena krátkodobého prenájmu: denná sadzba alebo dohodnutá celková suma (obe bez DPH)
 function overCenuPrenajmu(p) {
   if (p.cena_typ === 'spolu') {
@@ -292,6 +292,8 @@ trasa('POST', '/api/zmluvy', async (_, b) => {
     p_vozidla: vozidla,
   });
   if (rezim !== 'standard') await db.uprav('zmluvy', `id=eq.${id}`, { rezim_dph: rezim });
+  const splatnost = vyber(b, ['splatnost_dni']).splatnost_dni;
+  if (splatnost != null) await db.uprav('zmluvy', `id=eq.${id}`, { splatnost_dni: splatnost });
   return db.jeden('v_zmluvy', `id=eq.${id}`);
 });
 // Režim DPH zmluvy sa dá zmeniť, kým zmluva nemá faktúry (stráži databáza)
@@ -311,7 +313,7 @@ trasa('GET', '/api/adresy', (_, __, q) => registre.hladajAdresu(q.get('q')));
 trasa('GET', '/api/vies', async (_, __, q) => {
   return registre.overIcDph(String(q.get('ic_dph') || ''));
 });
-trasa('PUT', '/api/zmluvy/:id', (p, b) => db.uprav('zmluvy', `id=eq.${cislo(p.id)}`, vyber(b, ['cislo', 'poznamka'])));
+trasa('PUT', '/api/zmluvy/:id', (p, b) => db.uprav('zmluvy', `id=eq.${cislo(p.id)}`, vyber(b, ['cislo', 'poznamka', 'splatnost_dni'])));
 trasa('DELETE', '/api/zmluvy/:id', async (p) => {
   await db.funkcia('zmaz_zmluvu', { p_zmluva_id: cislo(p.id) });
   return { ok: true };
@@ -415,13 +417,17 @@ async function navrhDavky(mesiac) {
   ]);
   const sadzbaSk = Number(n.dph_sadzba);
   const zmIds = [...new Set(polozky.map((x) => x.zmluva_id))];
-  const rezimy = Object.fromEntries((zmIds.length ? await db.vyber('zmluvy', `id=in.(${zmIds.join(',')})&select=id,rezim_dph`) : []).map((z) => [z.id, z.rezim_dph]));
+  const zmluvyInfo = zmIds.length ? await db.vyber('zmluvy', `id=in.(${zmIds.join(',')})&select=id,rezim_dph,splatnost_dni,fakturacia`) : [];
+  const rezimy = Object.fromEntries(zmluvyInfo.map((z) => [z.id, z.rezim_dph]));
+  const splatnostZmluvy = Object.fromEntries(zmluvyInfo.map((z) => [z.id, z.splatnost_dni]));
   const sadzbaPre = (zid) => (rezimy[zid] && rezimy[zid] !== 'standard' ? 0 : sadzbaSk);
   const ods = [...new Set(polozky.map((x) => x.odberatel_id))];
   const odberatelia = ods.length ? await db.vyber('odberatelia', `id=in.(${ods.join(',')})`) : [];
   const dodavatel = Object.fromEntries(Object.entries(n).filter(([k]) => k.startsWith('dodavatel_')));
   const d = dnes();
-  const splatnost = (() => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + Number(n.splatnost_dni)); return x.toISOString().slice(0, 10); })();
+  const splatnost = (dni) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + Number(dni ?? n.splatnost_dni)); return x.toISOString().slice(0, 10); };
+  // Zmeškaná položka (po lehote) sa pripočíta k najbližšej faktúre tej istej zmluvy; bez nej čaká na ďalšiu dávku.
+  const sVcasnou = new Set(polozky.filter((x) => !x.po_lehote && Number(x.rozdiel) > 0).map((x) => x.zmluva_id));
   const doklady = new Map();
   for (const x of polozky) {
     const dobropis = Number(x.rozdiel) < 0;
@@ -435,16 +441,21 @@ async function navrhDavky(mesiac) {
     const doc = doklady.get(kluc);
     const zaklad = r2(x.rozdiel), dph = dphZo(zaklad, sadzbaPre(x.zmluva_id));
     const pol = { ...x, zaklad, dph, spolu: r2(zaklad + dph) };
-    (x.po_lehote ? doc.blokovane : doc.polozky).push(pol);
+    if (x.po_lehote && sVcasnou.has(x.zmluva_id)) pol.pripocitana = true;
+    (x.po_lehote && !pol.pripocitana ? doc.blokovane : doc.polozky).push(pol);
   }
   const zoznam = [...doklady.values()].map((doc) => {
     const sucet = (k) => r2(doc.polozky.reduce((s, p) => s + p[k], 0));
     const o = odberatelia.find((x) => x.id === doc.polozky.concat(doc.blokovane)[0].odberatel_id) || {};
-    const dodania = doc.polozky.map((p) => p.datum_dodania).sort();
+    // jedna faktúra = jeden dátum dodania podľa posledného mesiaca (vopred = najskorší začiatok, inak posledný deň)
+    const posledny = doc.polozky.map((p) => p.mesiac).sort().pop();
+    const zPosledneho = doc.polozky.filter((p) => p.mesiac === posledny).map((p) => p.datum_dodania).sort();
+    const dodania = doc.typ === 'faktura' && doc.fakturacia === 'vopred' ? zPosledneho.slice(0, 1) : doc.polozky.map((p) => p.datum_dodania).sort();
+    for (const p of doc.polozky) if (p.pripocitana) p.popis += ` – nevyfakturované včas, pripočítané k faktúre za ${posledny.slice(5, 7)}/${posledny.slice(0, 4)}`;
     const sadzba = sadzbaPre(doc.zmluva_id), rezim_dph = rezimy[doc.zmluva_id] || 'standard';
     const faktura = {
       cislo: null, typ: doc.typ, zmluva_cislo: doc.zmluva_cislo, datum_vystavenia: d,
-      datum_dodania: dodania.length ? dodania[dodania.length - 1] : null, datum_splatnosti: splatnost,
+      datum_dodania: dodania.length ? dodania[dodania.length - 1] : null, datum_splatnosti: splatnost(splatnostZmluvy[doc.zmluva_id]),
       zaklad: sucet('zaklad'), dph_sadzba: sadzba, rezim_dph, dph: dphZo(sucet('zaklad'), sadzba),
       spolu: r2(sucet('zaklad') + dphZo(sucet('zaklad'), sadzba)), stav: 'navrh',
       efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
@@ -571,6 +582,9 @@ trasa('PUT', '/api/nastavenia', async (_, b) => {
     if (kluc === 'dph_sadzba' && !(Number(h) >= 0 && Number(h) <= 100)) throw new ChybaDb('Sadzba DPH musí byť číslo od 0 do 100.');
     if (kluc === 'splatnost_dni' && !(Number.isInteger(Number(h)) && Number(h) >= 0 && Number(h) <= 365)) throw new ChybaDb('Splatnosť musí byť celý počet dní (0 – 365).');
     if (kluc === 'pohoda_prepojit_adresar' && !['ano', 'nie'].includes(h)) throw new ChybaDb('Prepojenie s adresárom: áno alebo nie.');
+    if (kluc === 'cislo_prefix' && !/^[A-Z]{1,6}$/.test(h)) throw new ChybaDb('Predpona číselného radu: 1 až 6 veľkých písmen bez diakritiky (napr. VF).');
+    if (kluc === 'cislo_od_rok' && !/^20\d\d$/.test(h)) throw new ChybaDb('Rok číselného radu musí byť štvorciferný (napr. 2026).');
+    if (kluc === 'cislo_od' && !(/^\d{1,6}$/.test(h) && Number(h) >= 1)) throw new ChybaDb('Prvé číslo v roku: celé číslo od 1 do 999999 (napr. 1734 pre VF26001734).');
     if (kluc === 'lehota_fakturacie_dni' && !(Number.isInteger(Number(h)) && Number(h) >= 0 && Number(h) <= 15)) throw new ChybaDb('Lehota na vystavenie faktúry môže byť najviac 15 dní (§ 73 zákona o DPH).');
     await db.uprav('nastavenia', `kluc=eq.${encodeURIComponent(kluc)}`, { hodnota: h });
   }
@@ -600,7 +614,7 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
     navrh: true,
     upozornenia,
     faktura: {
-      cislo: null, datum_vystavenia: d, datum_dodania: r.datum_do, datum_splatnosti: posun(d, Number(n.splatnost_dni)),
+      cislo: null, datum_vystavenia: d, datum_dodania: r.datum_do, datum_splatnosti: posun(d, Number(r.splatnost_dni ?? n.splatnost_dni)),
       zaklad, dph_sadzba: sadzba, rezim_dph: r.rezim_dph || 'standard', dph, spolu: Math.round((zaklad + dph) * 100) / 100, stav: 'navrh',
       vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
     },

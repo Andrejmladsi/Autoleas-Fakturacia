@@ -129,6 +129,7 @@ async function novaZmluva() {
   let odberatelia, nastavenia;
   try { [odberatelia, nastavenia] = await Promise.all([api('/odberatelia'), api('/nastavenia')]); } catch (e) { return hlasenie(e.message, 'chyba'); }
   const sadzba = Number(nastavenia.dph_sadzba || 23);
+  predvolenaSplatnost = Number(nastavenia.splatnost_dni || 14);
   const odbMoznosti = (zvoleny = '') => moznostiOdberatelov(odberatelia, zvoleny);
   const telo = `
     <div class="riadok">
@@ -144,7 +145,7 @@ async function novaZmluva() {
         <option value="vopred">Vopred – začiatkom mesiaca za aktuálny mesiac</option>
         <option value="pozadu">Pozadu – za uplynulý mesiac</option></select></div>
     </div>
-    ${poleRezimuDph()}
+    <div class="riadok">${poleRezimuDph()}${poleSplatnosti()}</div>
     <div class="pole"><label>Autá na zmluve * <span class="tlmene" id="zm-volne"></span></label>
       <div class="zm-ceny-prepinac">Mesačné ceny zadávam:
         <label><input type="radio" name="zm-cena-typ" value="bez" checked> bez DPH</label>
@@ -302,6 +303,7 @@ async function detailZmluvy(id) {
       <div><div class="tlmene">Fakturácia</div>${stitok(FAKTURACIA[z.fakturacia])}</div>
       <div><div class="tlmene">DPH</div>${stitok([REZIM_KRATKO[z.rezim_dph || 'standard'], (z.rezim_dph || 'standard') === 'standard' ? 's-sivy' : 's-modry'])}
         ${d.faktury.some((f) => f.stav !== 'stornovana') ? '' : '<button class="male" id="zm-rezim" style="margin-left:4px">Zmeniť</button>'}</div>
+      <div><div class="tlmene">Splatnosť</div><b>${z.splatnost_dni != null ? `${z.splatnost_dni} dní` : 'predvolená'}</b> <button class="male" id="zm-splatnost" style="margin-left:4px">Zmeniť</button></div>
       <div><div class="tlmene">Mesačne</div><b>${eur(z.mesacne_spolu)}</b> <span class="tlmene">bez DPH</span></div>
       <div><div class="tlmene">Stav</div>${stavZmluvy(z)}</div>
     </div>
@@ -341,12 +343,12 @@ async function detailZmluvy(id) {
         <td>${r.obdobie_od ? `${datum(r.obdobie_od)} – ${datum(r.obdobie_do)}` : '—'}</td><td class="cislo">${r.cely_mesiac ? 'celý' : r.dni}</td>
         <td class="cislo">${eur(r.narok)}</td><td class="cislo">${eur(r.vyfakturovane)}</td>
         <td class="cislo" style="${Number(r.rozdiel) ? 'font-weight:700' : ''}">${Number(r.rozdiel) ? eur(r.rozdiel) : '—'}</td>
-        <td>${Number(r.rozdiel) === 0 ? stitok(DRUH.vyfakturovane) : r.po_lehote ? stitok(['Po lehote', 's-cerveny']) : `${druhRiadku(r)} <span class="tlmene">v dávke</span>`}</td></tr>`).join('')
+        <td>${Number(r.rozdiel) === 0 ? stitok(DRUH.vyfakturovane) : r.po_lehote ? stitok(['Zmeškané, pripočíta sa k ďalšej faktúre', 's-oranzovy']) : `${druhRiadku(r)} <span class="tlmene">v dávke</span>`}</td></tr>`).join('')
         || '<tr><td colspan="8" class="prazdne">Zatiaľ nie je čo fakturovať.</td></tr>'}</tbody>
     </table></div>
     <h3>Faktúry a dobropisy</h3>
     ${d.faktury.length ? `<div class="tabulka-obal"><table>
-      <thead><tr><th>Interné č.</th><th>Druh</th><th>Obdobie</th><th>Vystavená</th><th class="cislo">Spolu</th><th>Stav</th></tr></thead>
+      <thead><tr><th>Číslo</th><th>Druh</th><th>Obdobie</th><th>Vystavená</th><th class="cislo">Spolu</th><th>Stav</th></tr></thead>
       <tbody>${d.faktury.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
         <td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad"><b>${esc(f.cislo)}</b></a></td>
         <td>${f.typ === 'dobropis' ? stitok(['Dobropis', 's-cerveny']) + (f.povodna_cislo ? `<div class="tlmene">k ${esc(f.povodna_cislo)}</div>` : '') : 'Faktúra'}</td>
@@ -372,6 +374,16 @@ async function detailZmluvy(id) {
     b.onclick = () => formDodatok(d, b.dataset.dodatok, otvorene);
   });
   const obnov = () => { el.remove(); detailZmluvy(z.id); if (['#zmluvy', '#davka', '#prehlad', ''].includes(location.hash)) zobraz(); };
+  $('#zm-splatnost', el).onclick = async () => {
+    if (!pracuje()) return;
+    try { predvolenaSplatnost = Number((await api('/nastavenia')).splatnost_dni || 14); } catch { /* ostane posledná známa */ }
+    const ok = await okno({ nadpis: `Splatnosť faktúr – zmluva ${z.cislo}`, telo: poleSplatnosti(z.splatnost_dni) + '<p class="tlmene">Zmena platí pre faktúry vystavené odteraz. Vystavené faktúry sa nemenia.</p>',
+      tlacidla: [{ text: 'Späť' }, { text: 'Uložiť', trieda: 'hlavne', akcia: async (ctx) => {
+        await api(`/zmluvy/${z.id}`, { method: 'PUT', body: { splatnost_dni: $('[name=splatnost_dni]', ctx.el).value } });
+        ctx.zavri(true);
+      } }] });
+    if (ok) { hlasenie('Splatnosť zmluvy bola zmenená.', 'ok'); obnov(); }
+  };
   const bRezim = $('#zm-rezim', el);
   if (bRezim) bRezim.onclick = async () => {
     if (!pracuje()) return;
@@ -571,9 +583,9 @@ stranky.davka = async () => {
       pomoc: 'Fakturovať je možné aj tak, ale zmluvu treba čo najskôr doplniť. Kliknite na číslo zmluvy, priložte PDF a zaškrtnite podpis.',
     }) : ''}
     ${blokovane.length ? upozornenie({ typ: 'cervena',
-      text: `<b>${blokovane.length === 1 ? '1 položka sa nevystaví' : `${blokovane.length} ${blokovane.length < 5 ? 'položky sa nevystavia' : 'položiek sa nevystaví'}`}</b> <span class="upoz-pozn">· uplynula lehota 15 dní od dodania</span>`,
+      text: `<b>${blokovane.length === 1 ? '1 zmeškaná položka čaká' : `${blokovane.length} zmeškané položky čakajú`} na najbližšiu faktúru</b> <span class="upoz-pozn">· uplynula lehota 15 dní od dodania</span>`,
       polozky: blokovane.map((b) => `<b>${esc(b.zmluva_cislo)}</b> ${esc(b.auto)} <span class="tlmene">· ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)}</span>`),
-      pomoc: 'Podľa § 73 zákona o DPH sa faktúra vystavuje do 15 dní od dodania. Tieto položky treba riešiť s účtovníčkou.',
+      pomoc: 'So starým dátumom sa už nevystavuje. Položka sa pripočíta k najbližšej faktúre tej istej zmluvy (faktúra za dva mesiace, uvedené v texte). Zmluvu fakturovanú vopred môžete vyfakturovať aj v dávke za budúci mesiac.',
     }) : ''}
     <div class="karta">
       <div class="nv-toolbar"><h2 style="margin:0">Navrhnuté doklady (${pripravene.length})</h2><span class="spacer"></span>
@@ -591,8 +603,8 @@ stranky.davka = async () => {
           <tbody>${x.polozky.map((p) => `<tr>
             <td>${esc(p.auto)}<div class="tlmene">${esc(p.ecv || '')}</div></td>
             <td>${mesiacKratko(p.mesiac)}<div class="tlmene">${p.obdobie_od ? `${datum(p.obdobie_od)} – ${datum(p.obdobie_do)}` : 'auto už nebolo prenajaté'}</div></td>
-            <td>${druhRiadku(p)}</td>
-            <td class="dv-preco">${p.dodatok_popis ? `Dodatok č. ${p.dodatok_poradie}: ${esc(p.dodatok_popis)}` : p.cely_mesiac ? 'Mesačný nájom podľa zmluvy' : `${p.dni} dní × ${eur(p.denna)} (cena/30)`}</td>
+            <td>${druhRiadku(p)}${p.pripocitana ? `<div>${stitok(['Zmeškaná, pripočítaná', 's-oranzovy'])}</div>` : ''}</td>
+            <td class="dv-preco">${p.dodatok_popis ? `Dodatok č. ${p.dodatok_poradie}: ${esc(p.dodatok_popis)}` : p.cely_mesiac ? 'Mesačný nájom podľa zmluvy' : `${eur(p.mesacna_cena)} × ${Math.min(p.dni, 30)} dní / 30`}</td>
             <td class="cislo">${eur(p.narok)}</td><td class="cislo">${eur(p.vyfakturovane)}</td><td class="cislo"><b>${eur(p.zaklad)}</b></td></tr>`).join('')}</tbody></table>
           ${x.polozky.some((p) => p.fakturovat_do && p.fakturovat_do <= pridajDni(dnesD, 3)) ? `<div class="pohoda-chyby">⚠ Lehota na vystavenie končí ${datum(x.polozky.map((p) => p.fakturovat_do).filter(Boolean).sort()[0])}</div>` : ''}
         </div>`).join('')

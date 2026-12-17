@@ -151,11 +151,13 @@ Ukážka na prezentáciu (asi 10 minút):
 
 Dôležité:
 
-- Aplikácia **neposiela číselný rad ani predkontáciu**. Číslo faktúry a variabilný symbol pridelí POHODA z predvoleného číselného radu,
-  predkontáciu, účet a stredisko doplní podľa svojich nastavení. Číselné rady Autoleasu sa doplnia neskôr.
-- V aplikácii má faktúra iba **interné číslo** (napr. 20260001), ktoré sa do POHODY zapíše do internej poznámky.
-- V nastaveniach sa dá zmeniť členenie DPH (predvolené `UD`), kód pre kontrolný výkaz (`A1` pre platiteľov DPH, `D2` pre ostatných),
-  konštantný symbol (predvolene prázdny) a či sa má odberateľ prepojiť s adresárom POHODY.
+- Faktúra má v aplikácii aj v POHODE **rovnaké číslo** z radu „Vystavené faktúry – Prenájom vozidiel“ (napr. `VF26001734`).
+  Číslo ide do XML ako `numberRequested` s kontrolou duplicity, variabilný symbol = číslice z čísla (`26001734`).
+  V Nastaveniach treba pri prechode zadať **Prvé číslo v roku** (číslo, ktoré by v POHODE nasledovalo).
+- Do XML ide aj predkontácia (`311100/602210`), bankový účet (`TB`), konštantný symbol (`0308`) a podľa nastavení stredisko, činnosť a zákazka.
+  Dobropis má číslo pôvodnej faktúry v texte aj v poli Pôvodný doklad (`originalDocumentNumber`).
+- V nastaveniach sa dá zmeniť členenie DPH (predvolené `UD`), kód pre kontrolný výkaz (`A1` pre platiteľov DPH, `D2` pre ostatných)
+  a či sa má odberateľ prepojiť s adresárom POHODY.
 - XML súbor sa dá skontrolovať voči oficiálnym schémam POHODY: pretiahnite ho myšou na `validovat-xml.bat`.
   Platná schéma ešte neznamená úspešný import, preto prvý import skúste na **kópii účtovnej jednotky**.
 - Ak faktúru stornujete až po exporte, aplikácia na to upozorní a storno treba urobiť aj v POHODE.
@@ -187,14 +189,16 @@ Dôležité:
 | Splatnosť | 14 dní od vystavenia (dá sa zmeniť v nastaveniach). *(predpoklad)* |
 | Zmluvy: obsadenosť auta | Auto je na zmluve od – do vrátane. Nemôže byť naraz na dvoch zmluvách ani krátkodobo prenajaté. |
 | Zmluvy: spôsob fakturácie | Podľa zmluvy **vopred** (začiatkom mesiaca za aktuálny mesiac) alebo **pozadu** (za uplynulý mesiac). |
-| Zmluvy: výpočet | Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = počet dní × (mesačná cena / 30), denná cena zaokrúhlená na centy, najviac mesačná cena. *(predpoklad, zaokrúhľovanie doladíme)* |
+| Zmluvy: výpočet | Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = mesačná cena / 30 × počet dní (najviac 30) bez ohľadu na dĺžku mesiaca, zaokrúhľuje sa až výsledná suma. Vrátenie 30. v 31-dňovom mesiaci = bez dobropisu. *(potvrdené účtovníčkou)* |
 | Zmluvy: dodatky | Termín, autá a ceny sa menia iba dodatkom. Pri výmene sa pôvodné auto počíta do dňa pred výmenou, nové od dňa výmeny. Predĺženie môže platiť pre celú zmluvu alebo iba pre jedno auto; dni navyše vyfakturuje najbližšia dávka ako doúčtovanie. *(predpoklad)* |
 | Prenájom: vrátenie | Faktúra sa dá vystaviť až po zapísaní vrátenia auta so skutočným dňom. Neskoré vrátenie = dni navyše za rovnakú dennú sadzbu. Auto nemôže byť vrátené v budúcnosti. *(predpoklad)* |
 | Prenájom: predĺženie | Predĺženie skontroluje, či auto nemá ďalšiu rezerváciu. Ak je prenájom už vyfakturovaný, dni navyše sa zapíšu ako nadväzujúci prenájom so samostatnou faktúrou. *(predpoklad)* |
 | Zmluvy: dávka | Pre každé auto a mesiac sa porovná nárok s tým, čo už bolo vyfakturované (faktúry mínus dobropisy, bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = dobropis. Ten istý mesiac sa nedá vyfakturovať dvakrát. |
 | Zmluvy: podpis | Podpísanú zmluvu je možné označiť iba s priloženým PDF (najviac 10 MB, ukladá sa v databáze). Dávka na zmluvy bez podpisu upozorní, fakturáciu nezablokuje. *(predpoklad)* |
-| Zmluvy: dátumy | Dátum dodania = posledný deň fakturovaného obdobia (§ 19 ods. 3 zákona o DPH), faktúru vopred možno vystaviť skôr. Neskôr ako 15 dní po dodaní sa položka nevystaví a dávka na ňu upozorní. Dobropis má dátum dodania dnešný. *(predpoklad pri dobropise)* |
-| Číslovanie | Oficiálne číslo a variabilný symbol pridelí POHODA pri importe. Aplikácia používa interné číslo `RRRRNNNN` (napr. 20260001). |
+| Zmluvy: dátumy | Dátum dodania: vopred = prvý deň prenájmu v mesiaci, za uplynulý mesiac = posledný deň prenájmu v mesiaci. Dobropis má dátum dodania dnešný. *(predpoklad pri dobropise)* |
+| Zmluvy: zmeškaný mesiac | Položka po lehote 15 dní sa nevystaví so starým dátumom, ale pripočíta sa k najbližšej faktúre tej istej zmluvy (faktúra za 2 mesiace, uvedené v texte). |
+| Splatnosť | Predvolená z Nastavení (14 dní), pri zmluve a krátkodobom prenájme sa dá nastaviť iná. Iba údaj do XML. |
+| Číslovanie | Číslo z radu `VF` + rok + 6 číslic (napr. `VF26001734`), rovnaké v aplikácii aj v POHODE, každý rok od začiatku. Dobropisy v rovnakom rade. *(predpoklad pri dobropisoch)* |
 | Export do POHODY | Každá faktúra sa dá exportovať iba raz. Stornovanú faktúru exportovať nejde. Každý export sa uloží a dá sa stiahnuť znova. |
 | Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba stornovať s dôvodom. Číslo stornovanej faktúry zostáva obsadené. |
 | Uchovanie údajov | Faktúra si uloží údaje odberateľa, dodávateľa a auta v čase vystavenia, takže neskoršia zmena v evidencii ju nezmení. |

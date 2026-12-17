@@ -125,8 +125,17 @@ insert into public.nastavenia (kluc, hodnota) values
   ('dph_sadzba',         '23'),
   ('splatnost_dni',      '14'),
   ('lehota_fakturacie_dni', '15'),
-  -- Nastavenia pre export do POHODY. Číselný rad ani predkontácia sa zatiaľ neposielajú:
-  -- číslo faktúry a predkontáciu určí POHODA podľa nastavení účtovnej jednotky Autoleas.
+  -- Číselný rad (verzia 15, podľa účtovníčky): VF + rok (2 číslice) + 6 číslic, napr. VF26001734.
+  -- Faktúra má v aplikácii rovnaké číslo ako v POHODE (posiela sa v XML). cislo_od = prvé číslo v roku cislo_od_rok.
+  ('cislo_prefix',       'VF'),
+  ('cislo_od_rok',       to_char(current_date, 'YYYY')),
+  ('cislo_od',           '1'),
+  -- Nastavenia pre export do POHODY (skratky musia existovať v číselníkoch POHODY)
+  ('pohoda_predkontacia', '311100/602210'),
+  ('pohoda_ucet',         'TB'),
+  ('pohoda_stredisko',    ''),
+  ('pohoda_cinnost',      ''),
+  ('pohoda_zakazka',      ''),
   ('pohoda_clenenie_dph',      'UD'),
   ('pohoda_kvdph_platca',      'A1'),
   ('pohoda_kvdph_neplatca',    'D2'),
@@ -136,7 +145,10 @@ insert into public.nastavenia (kluc, hodnota) values
   ('pohoda_konst_symbol',      ''),
   ('pohoda_prepojit_adresar',  'nie')
 on conflict (kluc) do nothing;
-delete from public.nastavenia where kluc in ('ciselny_rad', 'pohoda_predkontacia', 'pohoda_bankovy_ucet', 'pohoda_stredisko');
+delete from public.nastavenia where kluc in ('ciselny_rad', 'pohoda_bankovy_ucet');
+-- jednorazovo (verzia 15): konštantný symbol 0308 podľa vzorovej faktúry z POHODY, ak ešte nebol vyplnený
+with prvy as (insert into public.nastavenia (kluc, hodnota) values ('_migracia_v15', '1') on conflict (kluc) do nothing returning 1)
+update public.nastavenia set hodnota = '0308' where kluc = 'pohoda_konst_symbol' and hodnota = '' and exists (select 1 from prvy);
 
 -- ---------- Odberatelia ----------------------------------------------
 create table if not exists public.odberatelia (
@@ -416,6 +428,13 @@ create index if not exists ix_prilohy_zmluva on public.zmluvy_prilohy(zmluva_id)
 -- mimo_eu       = dlhodobý nájom firme mimo EÚ: miesto dodania mimo SR (§ 15 ods. 1), bez DPH
 -- Dlhodobý nájom zahraničnej FYZICKEJ osobe sa zdaňuje v jej štáte (§ 16 ods. 2) – aplikácia ho nepodporuje.
 alter table public.zmluvy   add column if not exists rezim_dph text not null default 'standard';
+-- Splatnosť podľa zmluvy / prenájmu (verzia 15). Prázdne = predvolená z Nastavení (14 dní).
+alter table public.zmluvy   add column if not exists splatnost_dni int;
+alter table public.prenajmy add column if not exists splatnost_dni int;
+alter table public.zmluvy   drop constraint if exists zmluvy_splatnost_check;
+alter table public.zmluvy   add constraint zmluvy_splatnost_check check (splatnost_dni is null or splatnost_dni between 0 and 365);
+alter table public.prenajmy drop constraint if exists prenajmy_splatnost_check;
+alter table public.prenajmy add constraint prenajmy_splatnost_check check (splatnost_dni is null or splatnost_dni between 0 and 365);
 alter table public.prenajmy add column if not exists rezim_dph text not null default 'standard';
 alter table public.zmluvy   drop constraint if exists zmluvy_rezim_dph_check;
 alter table public.zmluvy   add constraint zmluvy_rezim_dph_check check (rezim_dph in ('standard','prenesenie_eu','mimo_eu'));
@@ -798,6 +817,24 @@ create trigger trg_kontrola_useku before insert or update on public.zmluvy_vozid
 
 -- Vnútorná funkcia (aplikácia ju nevolá priamo): vystaví faktúru k zadanému dátumu.
 -- Používa ju iba príprava ukážkových dát, aby vznikla história faktúr do minulosti.
+-- Ďalšie číslo faktúry v číselnom rade POHODY (verzia 15): VF + rok (2 číslice) + 6 číslic, napr. VF26001734.
+-- Volajúci musí držať zámok pg_advisory_xact_lock(424242, rok).
+create or replace function public._dalsie_cislo_faktury(p_rok int, out cislo text, out poradie int)
+language plpgsql set search_path = public as $$
+declare v_n jsonb;
+begin
+  select jsonb_object_agg(kluc, hodnota) into v_n from public.nastavenia where kluc in ('cislo_prefix', 'cislo_od', 'cislo_od_rok');
+  select coalesce(max(f.poradie), 0) + 1 into poradie from public.faktury f where f.rok = p_rok;
+  if p_rok::text = coalesce(v_n ->> 'cislo_od_rok', '') and coalesce(v_n ->> 'cislo_od', '') ~ '^\d+$' then
+    poradie := greatest(poradie, (v_n ->> 'cislo_od')::int);
+  end if;
+  cislo := coalesce(nullif(trim(v_n ->> 'cislo_prefix'), ''), 'VF') || lpad((p_rok % 100)::text, 2, '0') || lpad(poradie::text, 6, '0');
+  if exists (select 1 from public.faktury f where f.cislo = _dalsie_cislo_faktury.cislo) then
+    raise exception 'Číslo faktúry % je už obsadené. Skontrolujte číselný rad v Nastaveniach.', cislo;
+  end if;
+end $$;
+revoke all on function public._dalsie_cislo_faktury(int) from public, anon, authenticated;
+
 create or replace function public._vystav_fakturu(p_prenajom_id bigint, p_datum date, p_pouzivatel_id bigint)
 returns bigint language plpgsql set search_path = public as $$
 declare
@@ -839,7 +876,7 @@ begin
 
   select jsonb_object_agg(kluc, hodnota) into v_n from public.nastavenia;
   v_dph_sadzba := (v_n ->> 'dph_sadzba')::numeric;
-  v_splatnost  := (v_n ->> 'splatnost_dni')::int;
+  v_splatnost  := coalesce(v_p.splatnost_dni, (v_n ->> 'splatnost_dni')::int);
   v_lehota     := coalesce((v_n ->> 'lehota_fakturacie_dni')::int, 15);
 
   -- PRAVIDLO (§ 73 zákona o DPH): faktúru treba vyhotoviť najneskôr do 15 dní od dodania.
@@ -853,8 +890,7 @@ begin
 
   -- poradové číslo v rámci roka (zámok zabráni dvom rovnakým číslam naraz)
   perform pg_advisory_xact_lock(424242, v_rok);
-  select coalesce(max(poradie), 0) + 1 into v_poradie from public.faktury where rok = v_rok;
-  v_cislo := v_rok::text || lpad(v_poradie::text, 4, '0');
+  select c.cislo, c.poradie into v_cislo, v_poradie from public._dalsie_cislo_faktury(v_rok) c;
 
   -- režim DPH: kontrola znova pri vystavení (mohlo sa zmeniť vrátenie alebo údaje odberateľa)
   if v_p.rezim_dph <> 'standard' then
@@ -1123,8 +1159,9 @@ end $$;
 -- (faktúry mínus dobropisy, bez stornovaných). Rozdiel sa vystaví:
 --   kladný  -> faktúra (bežný mesiac, pomerná časť alebo doúčtovanie),
 --   záporný -> dobropis (napr. skoršie vrátenie po fakturácii vopred).
--- Celý kalendárny mesiac = mesačná cena. Časť mesiaca = počet dní × (mesačná cena / 30),
--- denná cena zaokrúhlená na centy, najviac mesačná cena. (zaokrúhľovanie: predpoklad)
+-- Celý kalendárny mesiac = mesačná cena. Časť mesiaca = mesačná cena × počet dní / 30 bez ohľadu na dĺžku
+-- mesiaca, zaokrúhľuje sa až výsledná suma, najviac 30 dní (= mesačná cena). Potvrdené účtovníčkou 17.12.2026:
+-- auto vrátené 30. v mesiaci s 31 dňami = celý mesiac, dobropis za jeden deň sa nevystavuje.
 -- =====================================================================
 
 create or replace function public.narok_useku(p_od date, p_do date, p_cena numeric, p_mesiac date)
@@ -1142,7 +1179,7 @@ language sql immutable as $$
          round(p_cena / 30, 2),
          case when o.od > o.dd then 0::numeric
               when o.od = o.zac and o.dd = o.kon then p_cena
-              else least(round(p_cena / 30, 2) * (o.dd - o.od + 1), p_cena) end
+              else round(p_cena * least(o.dd - o.od + 1, 30) / 30, 2) end
     from o;
 $$;
 
@@ -1206,9 +1243,10 @@ language sql stable set search_path = public as $$
               when r.rozdiel < 0 then 'dobropis'
               else 'vyfakturovane' end as druh,
          r.dodatok_poradie, r.dodatok_popis,
-         case when r.rozdiel < 0 then p_den else r.obdobie_do end as datum_dodania,
-         case when r.rozdiel > 0 then r.obdobie_do + par.lehota end as fakturovat_do,
-         (r.rozdiel > 0 and p_den - r.obdobie_do > par.lehota) as po_lehote
+         -- dátum dodania (účtovníčka 17.12.2026): vopred = prvý deň nájmu v mesiaci, za uplynulý mesiac = posledný
+         case when r.rozdiel < 0 then p_den when r.fakturacia = 'vopred' then r.obdobie_od else r.obdobie_do end as datum_dodania,
+         case when r.rozdiel > 0 then (case when r.fakturacia = 'vopred' then r.obdobie_od else r.obdobie_do end) + par.lehota end as fakturovat_do,
+         (r.rozdiel > 0 and p_den - (case when r.fakturacia = 'vopred' then r.obdobie_od else r.obdobie_do end) > par.lehota) as po_lehote
     from r, par
    where not (r.narok = 0 and r.vyfakturovane = 0)
    order by r.zmluva_cislo, r.mesiac, r.usek_id;
@@ -1230,8 +1268,11 @@ language sql stable set search_path = public as $$
            format('nájom vozidla %s, EČV %s, VIN %s, obdobie %s', x.auto, coalesce(x.ecv, '—'), x.vin,
              case when x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura' then to_char(x.mesiac, 'MM/YYYY')
                   else to_char(x.obdobie_od, 'DD.MM.YYYY') || ' – ' || to_char(x.obdobie_do, 'DD.MM.YYYY') end) as zaklad_textu,
-           (x.druh = 'faktura' and not x.cely_mesiac and x.narok = x.dni * x.denna) as po_dnoch,
-           case when x.dodatok_poradie is not null then format(', dodatok č. %s', x.dodatok_poradie) else '' end as dodatok_text
+           (x.druh = 'faktura' and not x.cely_mesiac and x.dni > 0) as po_dnoch,
+           case when x.dodatok_poradie is not null then format(', dodatok č. %s', x.dodatok_poradie) else '' end as dodatok_text,
+           -- číslo pôvodnej faktúry za to isté auto a mesiac (dobropis a doúčtovanie ho majú v texte)
+           (select string_agg(distinct f.cislo, ', ') from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
+             where pf.usek_id = x.usek_id and pf.mesiac = x.mesiac and f.typ = 'faktura' and f.stav <> 'stornovana') as povodna
       from public.navrh_fakturacie(p_mesiac, p_den, p_zmluva_id) x
      where x.rozdiel <> 0
   )
@@ -1244,13 +1285,15 @@ language sql stable set search_path = public as $$
                 upper(left(n.zaklad_textu, 1)) || substr(n.zaklad_textu, 2)
                 || case when n.po_dnoch then format(' (%s dní × %s €/30)', n.dni, replace(n.mesacna_cena::text, '.', ',')) else '' end
               else
-                case n.druh when 'dobropis' then 'Dobropis – ' else 'Doúčtovanie – ' end || n.zaklad_textu
+                case n.druh when 'dobropis' then 'Dobropis' else 'Doúčtovanie' end
+                || case when n.povodna is not null then ' k faktúre ' || n.povodna else '' end || ' – ' || n.zaklad_textu
                 || format(' (opravený nárok: %s)', case when n.cely_mesiac then 'celý mesiac' when n.dni = 0 then '0 dní'
                    else n.dni || ' dní, ' || to_char(n.obdobie_od, 'DD.MM.') || '–' || to_char(n.obdobie_do, 'DD.MM.') end)
          end || n.dodatok_text,
-         case when n.po_dnoch then n.dni when n.druh = 'dobropis' then -1 else 1 end::numeric,
-         case when n.po_dnoch then 'deň' when n.druh = 'faktura' then 'mes.' else 'ks' end,
-         case when n.po_dnoch then n.denna else abs(n.rozdiel) end
+         -- suma = mesačná × dni / 30 zaokrúhlená až na konci, preto 1 ks za vypočítanú sumu (nie dni × denná cena)
+         case when n.druh = 'dobropis' then -1 else 1 end::numeric,
+         case when n.druh = 'faktura' and not n.po_dnoch then 'mes.' else 'ks' end,
+         abs(n.rozdiel)
     from n
    order by n.zmluva_cislo, (n.rozdiel < 0), n.mesiac, n.usek_id;
 $$;
@@ -1284,10 +1327,14 @@ begin
   if to_regclass('pg_temp._navrh') is not null then drop table pg_temp._navrh; end if;
   create temp table _navrh on commit drop as
     select * from public.polozky_navrhu(p_mesiac, p_den)
-     where not po_lehote and (p_zmluvy is null or zmluva_id = any(p_zmluvy));
+     where p_zmluvy is null or zmluva_id = any(p_zmluvy);
+  -- Zmeškaná položka (po lehote 15 dní) sa nevystavuje so starým dátumom, ale pripočíta sa k najbližšej
+  -- faktúre tej istej zmluvy (účtovníčka 17.12.2026). Bez ďalšej faktúry čaká na ďalšiu dávku.
+  delete from _navrh x where x.po_lehote
+     and not exists (select 1 from _navrh y where y.zmluva_id = x.zmluva_id and not y.po_lehote and y.rozdiel > 0);
 
   if not exists (select 1 from _navrh) then
-    raise exception 'V tejto dávke nie je čo fakturovať. Všetko je už vyfakturované (alebo uplynula lehota 15 dní).';
+    raise exception 'V tejto dávke nie je čo fakturovať. Všetko je už vyfakturované.';
   end if;
 
   insert into public.fakturacne_davky (mesiac, kedy, pouzivatel_id)
@@ -1298,13 +1345,17 @@ begin
   -- jeden doklad na zmluvu a druh (faktúra / dobropis)
   for v_doc in
     select x.zmluva_id, x.zmluva_cislo, x.odberatel_id, (x.rozdiel < 0) as dobropis,
-           max(x.datum_dodania) as dodanie, max(x.mesiac) as obdobie,
+           -- jedna faktúra = jeden dátum dodania: podľa posledného fakturovaného mesiaca
+           -- (vopred = najskorší začiatok nájmu v ňom, za uplynulý mesiac = posledný deň), dobropis = dnes
+           case when (x.rozdiel < 0) or z.fakturacia <> 'vopred' then max(x.datum_dodania)
+                else (array_agg(x.datum_dodania order by x.mesiac desc, x.datum_dodania asc))[1] end as dodanie,
+           max(x.mesiac) as obdobie, coalesce(z.splatnost_dni, v_splatnost) as splatnost,
            sum(x.rozdiel) as zaklad, z.rezim_dph, z.datum_od as z_od, z.datum_do as z_do,
            case when z.rezim_dph = 'standard' then v_sadzba else 0 end as sadzba,
            -- DPH zo súčtu základov v sadzbe (ako POHODA „Zaokrúhliť súčet DPH v každej sadzbe“ a EN 16931)
            round(sum(x.rozdiel) * case when z.rezim_dph = 'standard' then v_sadzba else 0 end / 100, 2) as dph
       from _navrh x join public.zmluvy z on z.id = x.zmluva_id
-     group by x.zmluva_id, x.zmluva_cislo, x.odberatel_id, (x.rozdiel < 0), z.rezim_dph, z.datum_od, z.datum_do
+     group by x.zmluva_id, x.zmluva_cislo, x.odberatel_id, (x.rozdiel < 0), z.rezim_dph, z.datum_od, z.datum_do, z.fakturacia, z.splatnost_dni
      order by x.zmluva_cislo, (x.rozdiel < 0)
   loop
     select * into v_o from public.odberatelia where id = v_doc.odberatel_id;
@@ -1316,15 +1367,14 @@ begin
         raise exception 'Zmluva %: %', v_doc.zmluva_cislo, sqlerrm;
       end;
     end if;
-    select coalesce(max(poradie), 0) + 1 into v_poradie from public.faktury where rok = v_rok;
-    v_cislo := v_rok::text || lpad(v_poradie::text, 4, '0');
+    select c.cislo, c.poradie into v_cislo, v_poradie from public._dalsie_cislo_faktury(v_rok) c;
 
     insert into public.faktury (cislo, rok, poradie, typ, zmluva_id, obdobie, davka_id, odberatel_id, datum_vystavenia,
          datum_dodania, datum_splatnosti, zaklad, dph_sadzba, dph, spolu,
          odberatel_udaje, dodavatel_udaje, efaktura, vystavil_id, vystavene_kedy, povodna_faktura_id, rezim_dph)
     values (v_cislo, v_rok, v_poradie, case when v_doc.dobropis then 'dobropis' else 'faktura' end,
          v_doc.zmluva_id, v_doc.obdobie, v_davka, v_doc.odberatel_id, p_den,
-         v_doc.dodanie, p_den + v_splatnost, v_doc.zaklad, v_doc.sadzba, v_doc.dph, v_doc.zaklad + v_doc.dph,
+         v_doc.dodanie, p_den + v_doc.splatnost, v_doc.zaklad, v_doc.sadzba, v_doc.dph, v_doc.zaklad + v_doc.dph,
          to_jsonb(v_o) - 'vytvorene' - 'efaktura_overene' - 'zdroj_udajov',
          (select jsonb_object_agg(kluc, hodnota) from public.nastavenia where kluc like 'dodavatel_%'),
          (v_o.typ = 'firma' and v_o.efaktura = 'prijima' and v_o.peppol_id is not null),
@@ -1345,7 +1395,8 @@ begin
       v_dph := round(v_zak * v_doc.sadzba / 100, 2);
       insert into public.polozky_faktury (faktura_id, popis, mnozstvo, jednotka, cena_jednotkova, zaklad, dph, spolu,
                                           usek_id, mesiac, obdobie_od, obdobie_do)
-      values (v_fid, v_r.popis, v_r.mnozstvo, v_r.jednotka, v_r.cena_jednotkova, v_zak, v_dph, v_zak + v_dph,
+      values (v_fid, v_r.popis || case when v_r.po_lehote then format(' – nevyfakturované včas, pripočítané k faktúre za %s', to_char(v_doc.obdobie, 'MM/YYYY')) else '' end,
+              v_r.mnozstvo, v_r.jednotka, v_r.cena_jednotkova, v_zak, v_dph, v_zak + v_dph,
               v_r.usek_id, v_r.mesiac, v_r.obdobie_od, v_r.obdobie_do);
     end loop;
 
