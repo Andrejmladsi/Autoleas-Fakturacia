@@ -50,6 +50,7 @@ declare
   u3 bigint := (select id from public.pouzivatelia order by id offset 2 limit 1);
   m date := date_trunc('month', current_date::timestamp)::date;   -- prvý deň tohto mesiaca
   z1 bigint; z2 bigint; z3 bigint; z4 bigint; z5 bigint; z6 bigint; z7 bigint; z8 bigint; z9 bigint;
+  z10 bigint; z11 bigint; z12 bigint; z13 bigint; z14 bigint; z15 bigint;
 begin
   -- počas prípravy dát sa jednotlivé kroky nezapisujú do histórie
   perform set_config('app.bez_historie', '1', true);
@@ -75,6 +76,13 @@ begin
   -- zahraničná firma z EÚ (dlhodobý nájom bez DPH – prenesenie daňovej povinnosti); IČ DPH je vymyslené, vo VIES neoverené
   insert into public.odberatelia (typ, nazov, ic_dph, ulica, mesto, psc, krajina, email, register, zdroj_udajov) values
     ('firma', 'Doprava Morava s.r.o.', 'CZ99000113', 'Hlavní 113', 'Brno', '602 00', 'CZ', 'fakturace@dopravamorava.example', 'IČO 99000113 (fiktívne)', 'ukážkové dáta');
+
+  -- ďalší odberatelia pre ukážku (verzia 23): e-faktúra sa neposiela / preveriť, rakúska firma, fyzická osoba
+  insert into public.odberatelia (typ, nazov, meno, priezvisko, ico, dic, ic_dph, ulica, mesto, psc, krajina, email, register, zdroj_udajov) values
+    ('firma', 'Slovenská informačná služba (DEMO)', null, null, '50000114', '2120000114', null, 'Tajná 1', 'Bratislava', '811 01', 'SK', 'podatelna@sis-demo.example', 'fiktívne', 'ukážkové dáta'),
+    ('firma', 'Ministerstvo obrany SR (DEMO)', null, null, '50000115', '2120000115', null, 'Kutuzovova 8', 'Bratislava', '832 47', 'SK', 'podatelna@mo-demo.example', 'fiktívne', 'ukážkové dáta'),
+    ('firma', 'Alpen Logistik GmbH', null, null, null, null, 'ATU99000116', 'Mariahilfer Straße 116', 'Wien', '1060', 'AT', 'office@alpenlogistik.example', 'FN 99000116 (fiktívne)', 'ukážkové dáta'),
+    ('osoba', '-', 'Ján', 'Testovací', null, null, null, 'Hlavná 7', 'Trenčín', '911 01', 'SK', 'jan.testovaci@example.com', null, 'ručne');
 
   -- VIN sú vymyslené (17 znakov, bez písmen I, O, Q)
   insert into public.auta (vin, ecv, znacka, model, rok, palivo, denna_sadzba, stav) values
@@ -103,7 +111,17 @@ begin
     ('TMAJ381AAS0000122', 'BL122BB', 'Hyundai',    'Tucson',         2025, 'hybrid', 60.00, 'aktivne'),
     ('U5YH5819AS0000123', 'BL123BB', 'Kia',        'Ceed SW',        2025, 'benzín', 40.00, 'aktivne'),
     ('SB1ZS3JE0S0000124', 'BL124BB', 'Toyota',     'RAV4',           2025, 'hybrid', 72.00, 'aktivne'),
-    ('WF0XXXTTGXS000125', 'BL125BB', 'Ford',       'Transit',        2025, 'diesel', 75.00, 'aktivne');
+    ('WF0XXXTTGXS000125', 'BL125BB', 'Ford',       'Transit',        2025, 'diesel', 75.00, 'aktivne'),
+    -- ďalšie autá na zmluvy (verzia 23)
+    ('TMBJJ7NX0S0000126', 'BL126BB', 'Škoda',      'Octavia Combi',  2025, 'diesel', 48.00, 'aktivne'),
+    ('TMBJJ7NX0S0000127', 'BL127BB', 'Škoda',      'Octavia Combi',  2025, 'diesel', 48.00, 'aktivne'),
+    ('WVWZZZCDZS0000128', 'BL128BB', 'Volkswagen', 'Passat Variant', 2025, 'diesel', 62.00, 'aktivne'),
+    ('SB1ZS3JE0S0000129', 'BL129BB', 'Toyota',     'Corolla',        2025, 'hybrid', 44.00, 'aktivne'),
+    ('TMBLJ9NS0S0000130', 'BL130BB', 'Škoda',      'Kodiaq',         2025, 'diesel', 79.00, 'aktivne'),
+    ('TMBLJ9NS0S0000131', 'BL131BB', 'Škoda',      'Kodiaq',         2025, 'diesel', 79.00, 'aktivne'),
+    ('WBA8E1105S0000132', 'BL132BB', 'BMW',        '320d Touring',   2025, 'diesel', 89.00, 'aktivne'),
+    ('VF1FL000X6S000133', 'BL133BB', 'Renault',    'Trafic',         2025, 'diesel', 66.00, 'aktivne'),
+    ('WF0XXXTTGXS000134', 'BL134BB', 'Ford',       'Transit Custom', 2025, 'diesel', 70.00, 'aktivne');
 
   -- ZMLUVY (dlhodobý nájom). Mesiace sa počítajú od dnešného dňa.
   z1 := public._vytvor_zmluvu('ZML-2026-001', 3,  (m - interval '3 months')::date, null, 'vopred', 'Dve dodávky na rozvoz', '[{"auto_id":15,"mesacna_cena":690},{"auto_id":16,"mesacna_cena":690}]', u1);
@@ -111,7 +129,23 @@ begin
   z3 := public._vytvor_zmluvu('ZML-2026-003', 1,  (m - interval '3 months')::date, null, 'vopred', 'Autá pre stavbyvedúcich', '[{"auto_id":18,"mesacna_cena":780},{"auto_id":19,"mesacna_cena":650}]', u3);
   z4 := public._vytvor_zmluvu('ZML-2026-004', 7,  (m - interval '2 months')::date, null, 'pozadu', 'Fakturácia za uplynulý mesiac', '[{"auto_id":21,"mesacna_cena":450}]', u3);
   z6 := public._vytvor_zmluvu('ZML-2026-005', 2,  (m - interval '1 month')::date, m + 19, 'vopred', 'Sezónna zmluva, koniec dohodnutý vopred', '[{"auto_id":23,"mesacna_cena":420}]', u1);
-  update public.zmluvy set vytvorene = (datum_od - 6) + time '10:15' where id in (z1, z2, z3, z4, z6);
+  -- Ďalšie varianty zmlúv na ukážku (verzia 23)
+  -- 010: rakúska firma, dve autá, mesiac od začiatku zmluvy (12. – 11.) fakturovaný po skončení, bez DPH (prenesenie), splatnosť 30 dní
+  z10 := public._vytvor_zmluvu('ZML-2026-010', 16, (m - interval '2 months')::date + 11, null, 'pozadu', 'Rakúska firma – obdobie od 12. do 11., bez DPH',
+    '[{"auto_id":26,"mesacna_cena":540},{"auto_id":27,"mesacna_cena":540}]', u1);
+  update public.zmluvy set obdobie = 'od_zaciatku', rezim_dph = 'prenesenie_eu', splatnost_dni = 30 where id = z10;
+  -- 011: fyzická osoba, splatnosť 7 dní, PDF priložené, ale podpis ešte nie je označený
+  z11 := public._vytvor_zmluvu('ZML-2026-011', 17, (m - interval '1 month')::date, null, 'vopred', 'Fyzická osoba, splatnosť 7 dní', '[{"auto_id":29,"mesacna_cena":390}]', u2);
+  update public.zmluvy set splatnost_dni = 7 where id = z11;
+  -- 013: ministerstvo (e-faktúru preveriť), dve autá; jedno auto sa vráti skôr (zmluva pokračuje s druhým)
+  z13 := public._vytvor_zmluvu('ZML-2026-013', 15, (m - interval '2 months')::date, null, 'vopred', 'Štátna inštitúcia – preveriť e-faktúru',
+    '[{"auto_id":30,"mesacna_cena":820},{"auto_id":31,"mesacna_cena":820}]', u3);
+  -- 014: jedno auto na dobu neurčitú, vráti sa skôr (predčasne ukončená zmluva s protokolom)
+  z14 := public._vytvor_zmluvu('ZML-2026-014', 7, (m - interval '2 months')::date, null, 'vopred', 'Hotel – auto pre recepciu', '[{"auto_id":32,"mesacna_cena":890}]', u1);
+  -- 015: dve dodávky s koncom zmluvy; jedna sa predĺži, druhej sa zmení cena
+  z15 := public._vytvor_zmluvu('ZML-2026-015', 3, (m - interval '1 month')::date, (m + interval '1 month - 1 day')::date, 'vopred', 'Sezónne dodávky',
+    '[{"auto_id":33,"mesacna_cena":660},{"auto_id":34,"mesacna_cena":700}]', u2);
+  update public.zmluvy set vytvorene = (datum_od - 6) + time '10:15' where id in (z1, z2, z3, z4, z6, z10, z11, z13, z14, z15);
 
   -- prenájmy: (auto, odberateľ, začiatok = dnes + posun, počet dní, poznámka, zrušený?)
   insert into public.prenajmy (auto_id, odberatel_id, datum_od, datum_do, denna_sadzba, poznamka, stav, vytvoril_id)
@@ -182,7 +216,7 @@ begin
     if r.druh = 1 then
       v_fid := public._vystav_fakturu(r.id, r.dt, case when r.id % 3 = 0 then u2 else u1 end);
     else
-      perform public._vystav_davku(r.dt, r.dt, u2, array[z1, z2, z3, z4, z6]);
+      perform public._vystav_davku(r.dt, r.dt, u2, array[z1, z2, z3, z4, z6, z10, z11, z13, z14, z15]);
     end if;
   end loop;
 
@@ -202,15 +236,25 @@ begin
   z7 := public._vytvor_zmluvu('ZML-2026-007', 6,  m + 2, m + 16, 'vopred', 'Krátka zmluva, vráti sa 17.', '[{"auto_id":24,"mesacna_cena":610}]', u1);
   z8 := public._vytvor_zmluvu('ZML-2026-008', 11, (m + interval '1 month')::date, null, 'vopred', 'Začína budúci mesiac', '[{"auto_id":24,"mesacna_cena":640}]', u1);
   -- dlhodobý nájom českej firme bez DPH (prenesenie daňovej povinnosti), fakturuje sa v dávke
-  z9 := public._vytvor_zmluvu('ZML-2026-009', 13, m, null, 'vopred', 'Zahraničná firma (CZ), bez DPH – prenesenie daňovej povinnosti', '[{"auto_id":25,"mesacna_cena":700}]', u1);
+  z9 := public._vytvor_zmluvu('ZML-2026-009', 13, greatest(m, d - 10), null, 'vopred', 'Zahraničná firma (CZ), bez DPH – prenesenie daňovej povinnosti', '[{"auto_id":25,"mesacna_cena":700}]', u1);
   update public.zmluvy set rezim_dph = 'prenesenie_eu' where id = z9;
-  update public.zmluvy set vytvorene = now() - interval '4 days' where id in (z5, z7, z8, z9);
+  -- 012: tajná služba – e-faktúra sa NEPOSIELA (výrazné upozornenie v dávke)
+  z12 := public._vytvor_zmluvu('ZML-2026-012', 14, greatest(m, d - 10), null, 'vopred', 'E-faktúra sa neposiela (§ 85o), faktúra poštou', '[{"auto_id":28,"mesacna_cena":750}]', u2);
+  update public.zmluvy set vytvorene = now() - interval '4 days' where id in (z5, z7, z8, z9, z12);
 
   -- Dodatky po poslednej dávke: z nich vzniknú dobropisy a doúčtovania v aktuálnej dávke
   perform public._pridaj_dodatok(z2, 'skorsie_vratenie', m + 16, null, null, null, 'Zákazník ukončil projekt skôr', u3, now() - interval '3 days');
   perform public._pridaj_dodatok(z3, 'vymena_vozidla', m + 9,
     (select id from public.zmluvy_vozidla where zmluva_id = z3 and auto_id = 19), 20, 890, 'Zákazník chcel väčšie auto', u1, now() - interval '2 days');
   perform public._pridaj_dodatok(z6, 'predlzenie', (m + interval '3 months - 1 day')::date, null, null, null, 'Predĺženie o 2 mesiace', u1, now() - interval '1 day');
+  -- ďalšie zmeny (verzia 23)
+  perform public._pridaj_dodatok(z14, 'skorsie_vratenie', m + 9, null, null, null, 'Hotel zatvorený na rekonštrukciu, auto vrátené', u2, now() - interval '2 days');
+  perform public._pridaj_dodatok(z13, 'skorsie_vratenie', m + 5,
+    (select id from public.zmluvy_vozidla where zmluva_id = z13 and auto_id = 31), null, null, 'Jedno auto už nepotrebujú', u3, now() - interval '3 days');
+  perform public._pridaj_dodatok(z15, 'predlzenie', (m + interval '3 months - 1 day')::date,
+    (select id from public.zmluvy_vozidla where zmluva_id = z15 and auto_id = 33), null, null, 'Predĺženie jednej dodávky o 2 mesiace', u2, now() - interval '1 day');
+  perform public._pridaj_dodatok(z15, 'zmena_ceny', m + 14,
+    (select id from public.zmluvy_vozidla where zmluva_id = z15 and auto_id = 34), null, 640, 'Zľava za vernosť', u1, now() - interval '1 day');
 
   -- Priložené PDF zmlúv a stav podpisu (ZML-002 a 007 čakajú na podpis zákazníka, ZML-006 nemá ani PDF)
   insert into public.zmluvy_prilohy (zmluva_id, nazov_suboru, velkost, obsah, nahral_id, nahrane)
@@ -220,9 +264,16 @@ begin
          'Cislo zmluvy: ' || z.cislo, 'Prenajimatel: Autoleas s.r.o. (DEMO)',
          'Najomca: ' || translate((select nazov from public.odberatelia where id = z.odberatel_id), 'áäčďéíĺľňóôŕšťúýžÁČĎÉÍĽŇÓŠŤÚÝŽ', 'aacdeillnoorstuyzACDEILNOSTUYZ'),
          'Platnost od: ' || to_char(z.datum_od, 'DD.MM.YYYY'), '', 'Tento dokument sluzi iba na ukazku aplikacie.']) as b64) x
-   where z.id in (z1, z2, z3, z4, z6, z7);
+   where z.id in (z1, z2, z3, z4, z6, z7, z10, z11, z12, z13, z14, z15);
   update public.zmluvy set podpisana = true, podpisana_kedy = vytvorene + interval '2 days', podpisana_oznacil_id = u2
-   where id in (z1, z3, z4, z6);
+   where id in (z1, z3, z4, z6, z10, z12, z13, z14, z15);
+  -- protokol o vrátení vozidla pri predčasne ukončenej zmluve 014
+  insert into public.zmluvy_prilohy (zmluva_id, dodatok_id, nazov_suboru, velkost, obsah, nahral_id, nahrane)
+  select z14, dd.id, 'Protokol o vrateni BL132BB.pdf', length(decode(x.b64, 'base64')), x.b64, u2, dd.vytvorene + interval '10 minutes'
+    from public.dodatky dd
+    cross join lateral (select public._demo_pdf(array['PROTOKOL O VRATENI VOZIDLA - fiktivny dokument', 'Zmluva: ZML-2026-014',
+         'Vozidlo: BMW 320d Touring, BL 132BB', 'Datum vratenia: ' || to_char(dd.ucinnost, 'DD.MM.YYYY'), '', 'Tento dokument sluzi iba na ukazku aplikacie.']) as b64) x
+   where dd.zmluva_id = z14 and dd.typ = 'skorsie_vratenie';
 
   -- história: kto a kedy vystavil a označil úhradu (ukážka)
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
