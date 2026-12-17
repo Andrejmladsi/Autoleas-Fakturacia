@@ -900,7 +900,7 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
     <input type="hidden" name="typ" value="${typ}">
     ${typ === 'osoba' ? osoba : zahr ? zahranicna : firma}
     ${pole('ulica', 'Ulica a číslo *')}
-    <div class="riadok3">${pole('mesto', 'Mesto / obec *')}${pole('psc', 'PSČ *')}${zahr ? '' : pole('krajina', 'Krajina', 'text', 'maxlength="2" placeholder="SK"')}</div>
+    <div class="riadok3">${pole('mesto', 'Mesto / obec *')}${pole('psc', zahr ? 'PSČ (nepovinné)' : 'PSČ *')}${zahr ? '' : pole('krajina', 'Krajina', 'text', 'maxlength="2" placeholder="SK"')}</div>
     ${zahr ? '<p class="tlmene">Zahraničnej firme sa krátkodobý nájom (do 30 dní) fakturuje so slovenskou DPH. Bez DPH (prenesenie daňovej povinnosti) sa dá fakturovať až nájom dlhší ako 30 dní a pri firme z EÚ iba s platným IČ DPH overeným vo VIES.</p>' : ''}
     <div class="riadok">${pole('email', 'E-mail', 'email')}${pole('telefon', 'Telefón')}</div>
     ${typ === 'firma' ? `<label class="zaskrtnutie"><input type="checkbox" id="efaktura-preverit" ${o.efaktura_preverit ? 'checked' : ''}> Pri fakturácii upozorniť, že treba preveriť, či sa má poslať e-faktúra</label>
@@ -923,7 +923,7 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
           d.ic_dph = (d.ic_dph || '').replace(/[\s.-]/g, '').toUpperCase();
           d.ic_dph_overene = vies && vies.platne && vies.ic_dph === d.ic_dph ? vies.overene : (d.ic_dph && d.ic_dph === (o.ic_dph || '') ? o.ic_dph_overene || null : null);
         } else if (typ === 'firma' && (!d.ico.trim() || !d.nazov.trim())) throw new Error('Vyplňte IČO a obchodné meno (najjednoduchšie cez Vyhľadať v registri).');
-        if (!d.ulica.trim() || !d.mesto.trim() || !d.psc.trim()) throw new Error('Vyplňte adresu (ulica, mesto, PSČ).');
+        if (!d.ulica.trim() || !d.mesto.trim() || (!zahr && !d.psc.trim())) throw new Error(zahr ? 'Vyplňte adresu (ulica a mesto).' : 'Vyplňte adresu (ulica, mesto, PSČ).');
         if (overenie && overenie.efaktura) d.efaktura = overenie.efaktura.stav;
         if (typ === 'firma') d.efaktura_preverit = $('#efaktura-preverit', ctx.el).checked;
         d.zdroj_udajov = overenie ? (overenie.zdroje || []).join(', ') : (o.zdroj_udajov || 'ručne');
@@ -949,7 +949,7 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
           // adresa z VIES rozdelená na ulicu, mesto a PSČ (doplní sa iba do prázdnych polí, účtovník ju môže upraviť)
           const a = vies.adresa_casti || {};
           const doplnene = ['ulica', 'mesto', 'psc'].filter((pole) => { const i = $(`[name=${pole}]`, el); if (i && !i.value.trim() && a[pole]) { i.value = a[pole]; return true; } return false; });
-          if (vies.adresa) box.insertAdjacentHTML('beforeend', `<div class="tlmene" style="margin:-4px 0 8px">${doplnene.length ? 'Adresa z VIES je doplnená nižšie – skontrolujte ju, formát sa v krajinách líši.' : ''}${!a.psc ? ' VIES neuviedol PSČ, doplňte ho ručne.' : ''}</div>`);
+          if (vies.adresa) box.insertAdjacentHTML('beforeend', `<div class="tlmene" style="margin:-4px 0 8px">${doplnene.length ? 'Adresa z VIES je doplnená nižšie – skontrolujte ju, formát sa v krajinách líši.' : ''}</div>`);
         } else box.innerHTML = `<div class="chyba-box">${esc(vies.chyba || 'IČ DPH nie je platné (VIES). Bez DPH sa takejto firme fakturovať nedá.')}</div>`;
       } catch (e) { $('#vysledok-vies', el).innerHTML = `<div class="chyba-box">${esc(e.message)}</div>`; }
       finally { btnVies.disabled = false; btnVies.textContent = 'Overiť vo VIES'; }

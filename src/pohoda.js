@@ -49,7 +49,8 @@ function skontroluj(f, polozky, n) {
     if (rezim === 'prenesenie_eu') upozornenia.push('Bez DPH – prenesenie daňovej povinnosti: patrí do súhrnného výkazu (nie do KV DPH).');
     if (rezim === 'mimo_eu') upozornenia.push('Bez DPH – odberateľ mimo EÚ: nepatrí do súhrnného výkazu ani KV DPH.');
   }
-  if (!o.ulica || !o.mesto || !o.psc) chyby.push('Odberateľovi chýba adresa.');
+  // PSČ je povinné iba pri slovenskom odberateľovi (zahraničné adresy ho nemusia mať, napr. Írsko)
+  if (!o.ulica || !o.mesto || (!o.psc && (o.krajina || 'SK') === 'SK')) chyby.push('Odberateľovi chýba adresa.');
   const zakaz = efakturaZakaz(o);
   if (zakaz) upozornenia.push(zakaz.zakaz ? `POZOR, E-FAKTÚRA SA NEPOSIELA – ${zakaz.text}` : `Preveriť e-faktúru – ${zakaz.text}`);
   if (zahranicny && rezim === 'standard') upozornenia.push('Zahraničný odberateľ so slovenskou DPH (krátkodobý nájom alebo fyzická osoba).');
@@ -136,7 +137,7 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
     else L.push(`            <typ:company>${esc(skrat(o.nazov, LIMITY.firma))}</typ:company>`);
     L.push(`            <typ:city>${esc(skrat(o.mesto, LIMITY.mesto))}</typ:city>`);
     L.push(`            <typ:street>${esc(skrat(o.ulica, LIMITY.ulica))}</typ:street>`);
-    L.push(`            <typ:zip>${esc(skrat(o.psc, LIMITY.psc))}</typ:zip>`);
+    if (o.psc) L.push(`            <typ:zip>${esc(skrat(o.psc, LIMITY.psc))}</typ:zip>`);
     if (o.ico) L.push(`            <typ:ico>${esc(o.ico)}</typ:ico>`);
     if (o.dic) L.push(`            <typ:dic>${esc(o.dic)}</typ:dic>`);
     if (o.ic_dph) L.push(`            <typ:icDph>${esc(o.ic_dph)}</typ:icDph>`);
