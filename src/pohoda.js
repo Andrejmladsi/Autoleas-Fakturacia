@@ -25,6 +25,13 @@ const TEXT_REZIMU = {
   mimo_eu: 'Služba nepodlieha DPH v SR, miesto dodania je mimo SR podľa § 15 ods. 1 zákona č. 222/2004 Z. z. o DPH.',
 };
 
+// Dátum pred 15 dňami (YYYY-MM-DD, miestny čas): staršie dodanie sa už nesmie exportovať.
+function pred15dnami() {
+  const d = new Date(); d.setDate(d.getDate() - 15);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 // Kontroly pred exportom. Vráti { chyby: [...], upozornenia: [...] } pre jednu faktúru.
 function skontroluj(f, polozky, n) {
   const chyby = [], upozornenia = [];
@@ -32,6 +39,9 @@ function skontroluj(f, polozky, n) {
   if (f.stav === 'stornovana') chyby.push('Faktúra je stornovaná.');
   if (f.pohoda_export_id) chyby.push(`Faktúra už bola exportovaná (dávka ${f.pohoda_davka}).`);
   else if (f.stav !== 'stornovana' && !f.skontrolovana_kedy) chyby.push('Ešte nie je skontrolovaná v náhľade.');
+  if (!f.pohoda_export_id && String(f.datum_dodania).slice(0, 10) < pred15dnami()) {
+    chyby.push(`Dátum dodania ${sk(f.datum_dodania)} je viac ako 15 dní pred dneškom (§ 73 zákona o DPH). Do POHODY ju už nie je možné poslať.`);
+  }
   if (f.typ === 'dobropis') {
     if (!(Number(f.zaklad) < 0)) chyby.push('Dobropis musí mať záporný základ dane.');
     if (!f.povodna_cislo) upozornenia.push('Dobropis nemá číslo pôvodnej faktúry.');

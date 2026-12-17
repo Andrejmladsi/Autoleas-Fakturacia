@@ -37,6 +37,56 @@ begin
   return encode(convert_to(v_pdf, 'LATIN1'), 'base64');
 end $$;
 
+-- Ukážkové dáta: staršie faktúry sú už skontrolované a exportované do POHODY v deň vystavenia
+-- (e-faktúra sa odosiela v deň vystavenia). Bez toho by v exporte viseli faktúry s dodaním staršie ako 15 dní.
+-- Exportujú sa faktúry s dodaním pred p_do. p_len_stare = true: iba faktúry, ktoré sa už exportovať nedajú (dodanie viac ako 15 dní pred dneškom).
+create or replace function public._demo_oznac_exportovane(p_do date, p_uid bigint, p_od_id bigint default 0, p_len_stare boolean default false)
+returns int language plpgsql security definer set search_path = public as $$
+declare
+  r record;
+  v_exp bigint;
+  v_meno text := (select meno from public.pouzivatelia where id = p_uid);
+  v_pocet int := 0;
+begin
+  perform set_config('app.bez_historie', '1', true);
+  for r in
+    select datum_vystavenia as dt, array_agg(id order by id) as ids, count(*) as n, sum(spolu) as suma
+      from public.faktury
+     where pohoda_export_id is null and stav <> 'stornovana' and id > coalesce(p_od_id, 0)
+       and case when p_len_stare then datum_dodania < current_date - 15 else datum_dodania < p_do end
+     group by datum_vystavenia order by datum_vystavenia
+  loop
+    update public.faktury set skontrolovana_kedy = coalesce(skontrolovana_kedy, r.dt + time '09:00'),
+           skontroloval_id = coalesce(skontroloval_id, p_uid)
+     where id = any(r.ids) and skontrolovana_kedy is null;
+    insert into public.pohoda_exporty (davka, nazov_suboru, kedy, pouzivatel_id, pocet, suma, xml)
+    values ('UKAZKA-' || to_char(r.dt, 'YYYYMMDD') || '-' || substr(md5(random()::text), 1, 4),
+            'ukazkovy export ' || to_char(r.dt, 'DD.MM.YYYY') || '.xml',
+            case when p_len_stare then now() else r.dt + time '10:00' end, p_uid, r.n, r.suma,
+            '<!-- Ukážkové dáta: tieto faktúry sú považované za už prenesené do POHODY, skutočné XML neexistuje. -->')
+    returning id into v_exp;
+    update public.faktury set pohoda_export_id = v_exp where id = any(r.ids);
+    insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
+    select case when p_len_stare then now() else r.dt + time '10:00' end, p_uid, v_meno, 'faktury', f.id, 'export do POHODY',
+           case when p_len_stare then format('Faktúra %s označená ako už prenesená do POHODY (ukážkové dáta, dodanie viac ako 15 dní)', f.cislo)
+                else format('Faktúra %s exportovaná do POHODY (ukážkové dáta)', f.cislo) end
+      from public.faktury f where f.id = any(r.ids);
+    v_pocet := v_pocet + r.n;
+  end loop;
+  perform set_config('app.bez_historie', '0', true);
+  return v_pocet;
+end $$;
+
+-- Tlačidlo v Nastaveniach: staré ukážkové faktúry, ktoré sa už nedajú exportovať, označí ako prenesené do POHODY.
+create or replace function public.uzavriet_stare_ukazkove()
+returns text language plpgsql security definer set search_path = public as $$
+declare v_n int;
+begin
+  v_n := public._demo_oznac_exportovane(current_date, public.aktualny_pouzivatel_id(), 0, true);
+  return case when v_n = 0 then 'Žiadne staré faktúry na uzavretie nie sú.'
+              else format('%s starých faktúr bolo označených ako už prenesené do POHODY.', v_n) end;
+end $$;
+
 create or replace function public.naplnit_demo_data() returns text
 language plpgsql
 security definer -- beží s právami vlastníka (potrebné na vynulovanie číslovania)
@@ -285,13 +335,16 @@ begin
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   values (now(), null, 'systém', 'system', null, 'ukážkové dáta', 'Databáza bola naplnená ukážkovými dátami.');
 
-  -- staršie faktúry (pred týmto mesiacom) už účtovník skontroloval v náhľade, novšie čakajú na kontrolu
-  update public.faktury set skontrolovana_kedy = date_trunc('month', current_date) + time '09:00', skontroloval_id = u3
-   where stav <> 'stornovana' and datum_vystavenia < date_trunc('month', current_date);
+  -- faktúry s dodaním pred viac ako 10 dňami sú už v POHODE (exportované v deň vystavenia),
+  -- novšie čakajú na export; vystavené za posledný týždeň ešte aj na kontrolu
+  update public.faktury set skontrolovana_kedy = datum_vystavenia + time '09:00', skontroloval_id = u3
+   where stav <> 'stornovana' and datum_vystavenia < current_date - 7;
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   select f.skontrolovana_kedy, f.skontroloval_id, pu.meno, 'faktury', f.id, 'kontrola',
          format('Faktúra %s skontrolovaná v náhľade, pripravená na export do POHODY', f.cislo)
     from public.faktury f join public.pouzivatelia pu on pu.id = f.skontroloval_id;
+  perform public._demo_oznac_exportovane(current_date - 10, u3);
+  perform set_config('app.bez_historie', '1', true);
 
   perform set_config('app.bez_historie', '0', true);
 
@@ -417,9 +470,8 @@ begin
          'Datum vratenia: ' || to_char(dd.ucinnost, 'DD.MM.YYYY'), '', 'Tento dokument sluzi iba na ukazku aplikacie.']) as b64) x
    where dd.zmluva_id = z14 and dd.typ = 'skorsie_vratenie';
 
-  -- staršie faktúry týchto zmlúv sú skontrolované (pripravené na export do POHODY)
-  update public.faktury set skontrolovana_kedy = now(), skontroloval_id = u
-   where id > coalesce(v_pred, 0) and datum_vystavenia < m;
+  -- staršie faktúry týchto zmlúv sú už skontrolované a v POHODE (exportované v deň vystavenia)
+  perform public._demo_oznac_exportovane(current_date - 10, u, coalesce(v_pred, 0));
 
   return format('Doplnených 6 ukážkových zmlúv (%s) a %s faktúr. Vaše dáta ostali bez zmeny.',
     (select string_agg(cislo, ', ' order by cislo) from public.zmluvy where id in (z10, z11, z12, z13, z14, z15)),
@@ -432,10 +484,13 @@ begin
     execute 'revoke execute on function public.naplnit_demo_data() from anon, authenticated, public';
     execute 'revoke execute on function public.doplnit_ukazkove_zmluvy() from anon, authenticated, public';
     execute 'revoke execute on function public._demo_pdf(text[]) from anon, authenticated, public';
+    execute 'revoke execute on function public._demo_oznac_exportovane(date, bigint, bigint, boolean) from anon, authenticated, public';
+    execute 'revoke execute on function public.uzavriet_stare_ukazkove() from anon, authenticated, public';
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     execute 'grant execute on function public.naplnit_demo_data() to service_role';
     execute 'grant execute on function public.doplnit_ukazkove_zmluvy() to service_role';
+    execute 'grant execute on function public.uzavriet_stare_ukazkove() to service_role';
   end if;
 end $$;
 

@@ -767,6 +767,9 @@ trasa('POST', '/api/demo-doplnit', async () => {
   return { sprava };
 });
 
+// Staré ukážkové faktúry, ktoré sa už nedajú exportovať (dodanie > 15 dní), označí ako prenesené do POHODY
+trasa('POST', '/api/demo-uzavriet-stare', async () => ({ sprava: await db.funkcia('uzavriet_stare_ukazkove') }));
+
 // ---------------------------------------------------------------------
 // HTTP server
 // ---------------------------------------------------------------------

@@ -1131,6 +1131,9 @@ begin
   if not found then raise exception 'Faktúra neexistuje.'; end if;
   if v_f.stav = 'stornovana' then raise exception 'Faktúra je stornovaná.'; end if;
   if v_f.pohoda_export_id is not null then raise exception 'Faktúra % už bola exportovaná do POHODY.', v_f.cislo; end if;
+  if p_skontrolovana and v_f.datum_dodania < current_date - 15 then
+    raise exception 'Faktúra % má dátum dodania %, to je viac ako 15 dní pred dneškom (§ 73 zákona o DPH). Do POHODY ju už nie je možné poslať.', v_f.cislo, to_char(v_f.datum_dodania, 'DD.MM.YYYY');
+  end if;
   if p_skontrolovana and v_f.skontrolovana_kedy is not null then return; end if;
   if not p_skontrolovana and v_f.skontrolovana_kedy is null then return; end if;
   update public.faktury
@@ -1164,6 +1167,12 @@ begin
   select string_agg(cislo, ', ') into v_zle from public.faktury where id = any(p_faktury) and skontrolovana_kedy is null;
   if v_zle is not null then
     raise exception 'Faktúry % ešte nie sú skontrolované. Najprv ich skontrolujte v Náhľade faktúr a označte ako skontrolované.', v_zle;
+  end if;
+  -- PRAVIDLO: export (= odoslanie e-faktúry) najneskôr 15 dní po dátume dodania (§ 73 zákona o DPH)
+  select string_agg(cislo || ' (dodanie ' || to_char(datum_dodania, 'DD.MM.YYYY') || ')', ', ') into v_zle
+    from public.faktury where id = any(p_faktury) and datum_dodania < current_date - 15;
+  if v_zle is not null then
+    raise exception 'Faktúry % majú dátum dodania viac ako 15 dní pred dneškom (§ 73 zákona o DPH). Do POHODY ich už nie je možné poslať.', v_zle;
   end if;
   insert into public.pohoda_exporty (davka, nazov_suboru, pouzivatel_id, pocet, suma, xml)
   values (p_davka, p_nazov, v_uid, array_length(p_faktury, 1),
