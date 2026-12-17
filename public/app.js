@@ -1690,3 +1690,49 @@ async function zobraz() {
 }
 window.addEventListener('hashchange', zobraz);
 zobraz();
+
+// ---------- Nahrávanie PDF pretiahnutím myšou (drag and drop) ----------
+// Každé pole na PDF sa zmení na plochu, kam sa dá súbor pretiahnuť; kliknutím sa otvorí výber súboru ako doteraz.
+// Pretiahnutý súbor sa vloží do poľa a spustí sa rovnaká akcia ako pri výbere kliknutím.
+function pripravDropZony(koren = document) {
+  koren.querySelectorAll('input[type=file][accept*="pdf"]:not([data-drop])').forEach((inp) => {
+    inp.dataset.drop = '1';
+    let zona = inp.closest('label');
+    if (zona) {
+      zona.classList.add('drop-zona', 'drop-male');
+      zona.insertAdjacentHTML('beforeend', '<span class="drop-hint">alebo pretiahnite PDF sem</span>');
+    } else {
+      // viditeľné pole vo formulári: nahradí sa veľkou plochou
+      zona = document.createElement('label');
+      zona.className = 'drop-zona drop-velka';
+      zona.innerHTML = '<span class="drop-ikona">📄</span><span class="drop-text"><b>Pretiahnite PDF sem</b> alebo kliknite a vyberte súbor</span>';
+      inp.parentNode.insertBefore(zona, inp);
+      zona.appendChild(inp);
+      inp.hidden = true;
+      inp.addEventListener('change', () => {
+        const f = inp.files && inp.files[0];
+        zona.querySelector('.drop-text').innerHTML = f ? `📎 <b>${esc(f.name)}</b> <span class="tlmene">– vybrané, uloží sa tlačidlom Uložiť</span>` : '<b>Pretiahnite PDF sem</b> alebo kliknite a vyberte súbor';
+        zona.classList.toggle('drop-vybrane', Boolean(f));
+      });
+    }
+    const nad = (e) => { e.preventDefault(); e.stopPropagation(); zona.classList.add('drop-nad'); };
+    zona.addEventListener('dragenter', nad);
+    zona.addEventListener('dragover', nad);
+    zona.addEventListener('dragleave', (e) => { if (!zona.contains(e.relatedTarget)) zona.classList.remove('drop-nad'); });
+    zona.addEventListener('drop', (e) => {
+      e.preventDefault(); e.stopPropagation(); zona.classList.remove('drop-nad');
+      const subory = [...(e.dataTransfer && e.dataTransfer.files || [])];
+      if (!subory.length) return;
+      const pdf = subory.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+      if (!pdf.length) return hlasenie('Pretiahnite súbor vo formáte PDF.', 'chyba');
+      const dt = new DataTransfer();
+      (inp.multiple ? pdf : pdf.slice(0, 1)).forEach((f) => dt.items.add(f));
+      inp.files = dt.files;
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  });
+}
+// polia vznikajú v oknách a stránkach priebežne
+new MutationObserver(() => pripravDropZony()).observe(document.body, { childList: true, subtree: true });
+// súbor pustený mimo plochy nesmie otvoriť PDF v prehliadači (a zavrieť tak aplikáciu)
+['dragover', 'drop'].forEach((t) => window.addEventListener(t, (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); }));

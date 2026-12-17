@@ -341,3 +341,12 @@ label.neulozene { padding: 2px 8px; }
 .predcasne-banner { background: var(--oranzova-bg); border: 1px solid #fcd34d; color: #7c4a03; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13.5px; }
 .zmeskana-co { margin: 4px 0 2px; font-size: 13px; line-height: 1.5; }
 .zmeskana-co button { margin-left: 6px; }
+
+/* Nahrávanie PDF pretiahnutím (verzia 26) */
+.drop-zona { transition: background .15s, border-color .15s; }
+label.drop-male { border-style: dashed !important; border-width: 1.5px !important; border-color: #9db5ec !important; background: #f6f9ff; display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 14px !important; }
+.drop-hint { font-size: 11.5px; font-weight: 400; color: var(--text-2); }
+label.drop-velka { display: flex; align-items: center; gap: 12px; border: 2px dashed #9db5ec; border-radius: 12px; background: #f6f9ff; padding: 18px 16px; cursor: pointer; font-weight: 400; color: var(--text); margin: 0; }
+.drop-ikona { font-size: 24px; }
+label.drop-zona.drop-nad { background: var(--modra-svetla); border-color: var(--modra, #2563eb) !important; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+label.drop-velka.drop-vybrane { border-color: #86d4a9; background: var(--zelena-bg); }
