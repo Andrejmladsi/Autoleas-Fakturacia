@@ -1545,8 +1545,9 @@ begin
   if jsonb_typeof(p_vozidla) <> 'array' or jsonb_array_length(p_vozidla) = 0 then raise exception 'Pridajte na zmluvu aspoň jedno auto.'; end if;
   if v_cislo is null then
     perform pg_advisory_xact_lock(424244, v_rok);
-    select format('ZML-%s-%s', v_rok, lpad((count(*) + 1)::text, 3, '0')) into v_cislo
-      from public.zmluvy where cislo like format('ZML-%s-%%', v_rok);
+    -- ďalšie číslo za najvyšším použitým (po zmazaní zmluvy by počet mohol trafiť existujúce číslo)
+    select format('ZML-%s-%s', v_rok, lpad((coalesce(max(substring(cislo from '(\d+)$')::int), 0) + 1)::text, 3, '0')) into v_cislo
+      from public.zmluvy where cislo ~ format('^ZML-%s-\d+$', v_rok);
   end if;
   if exists (select 1 from public.zmluvy where cislo = v_cislo) then raise exception 'Zmluva s číslom % už existuje.', v_cislo; end if;
 

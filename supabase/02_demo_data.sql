@@ -311,14 +311,142 @@ begin
     (select count(*) from public.prenajmy), (select count(*) from public.zmluvy), (select count(*) from public.faktury));
 end $$;
 
+-- Doplnenie 6 ukážkových zmlúv (verzia 24) BEZ mazania existujúcich dát.
+-- Odberateľov a autá použije, ak už existujú (podľa IČO / IČ DPH / VIN), čísla zmlúv a faktúr pokračujú
+-- v rade, EČV sa pri kolízii zmení. Opakované spustenie nič nepridá.
+create or replace function public.doplnit_ukazkove_zmluvy() returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  d date := current_date;
+  m date := date_trunc('month', current_date::timestamp)::date;
+  u bigint := public.aktualny_pouzivatel_id();
+  o_sis bigint; o_mo bigint; o_at bigint; o_fo bigint; o_hotel bigint; o_kurier bigint;
+  a bigint[] := '{}';
+  v record;
+  v_ecv text; v_n int; v_id bigint;
+  z10 bigint; z11 bigint; z12 bigint; z13 bigint; z14 bigint; z15 bigint;
+  r record;
+  v_pred bigint;
+begin
+  if u is null then raise exception 'Vyberte, kto pracuje (vľavo dole „Pracuje“).'; end if;
+  if exists (select 1 from public.auta where vin = 'TMBJJ7NX0S0000126') then
+    return 'Ukážkové zmluvy už v databáze sú, nič sa nepridalo.';
+  end if;
+  select max(id) into v_pred from public.faktury;
+
+  -- odberatelia (ak už existujú, použijú sa)
+  select id into o_sis from public.odberatelia where ico = '50000114';
+  if o_sis is null then insert into public.odberatelia (typ, nazov, ico, dic, ulica, mesto, psc, krajina, email, register, zdroj_udajov)
+    values ('firma', 'Slovenská informačná služba (DEMO)', '50000114', '2120000114', 'Tajná 1', 'Bratislava', '811 01', 'SK', 'podatelna@sis-demo.example', 'fiktívne', 'ukážkové dáta') returning id into o_sis; end if;
+  select id into o_mo from public.odberatelia where ico = '50000115';
+  if o_mo is null then insert into public.odberatelia (typ, nazov, ico, dic, ulica, mesto, psc, krajina, email, register, zdroj_udajov)
+    values ('firma', 'Ministerstvo obrany SR (DEMO)', '50000115', '2120000115', 'Kutuzovova 8', 'Bratislava', '832 47', 'SK', 'podatelna@mo-demo.example', 'fiktívne', 'ukážkové dáta') returning id into o_mo; end if;
+  select id into o_at from public.odberatelia where ic_dph = 'ATU99000116' limit 1;
+  if o_at is null then insert into public.odberatelia (typ, nazov, ic_dph, ulica, mesto, psc, krajina, email, register, zdroj_udajov)
+    values ('firma', 'Alpen Logistik GmbH', 'ATU99000116', 'Mariahilfer Straße 116', 'Wien', '1060', 'AT', 'office@alpenlogistik.example', 'FN 99000116 (fiktívne)', 'ukážkové dáta') returning id into o_at; end if;
+  select id into o_fo from public.odberatelia where typ = 'osoba' and meno = 'Ján' and priezvisko = 'Testovací' limit 1;
+  if o_fo is null then insert into public.odberatelia (typ, nazov, meno, priezvisko, ulica, mesto, psc, krajina, email, zdroj_udajov)
+    values ('osoba', '-', 'Ján', 'Testovací', 'Hlavná 7', 'Trenčín', '911 01', 'SK', 'jan.testovaci@example.com', 'ručne') returning id into o_fo; end if;
+  select id into o_hotel from public.odberatelia where ico = '50000107';
+  if o_hotel is null then insert into public.odberatelia (typ, nazov, ico, dic, ic_dph, ulica, mesto, psc, krajina, email, zdroj_udajov)
+    values ('firma', 'Hotel Pod Hradom s.r.o.', '50000107', '2120000107', 'SK2120000107', 'Hradná 1', 'Trenčín', '911 01', 'SK', 'recepcia@podhradom.example', 'ukážkové dáta') returning id into o_hotel; end if;
+  select id into o_kurier from public.odberatelia where ico = '50000103';
+  if o_kurier is null then insert into public.odberatelia (typ, nazov, ico, dic, ic_dph, ulica, mesto, psc, krajina, email, zdroj_udajov)
+    values ('firma', 'Kuriér Expres SK s.r.o.', '50000103', '2120000103', 'SK2120000103', 'Logistická 88', 'Senec', '903 01', 'SK', 'office@kurierexpres.example', 'ukážkové dáta') returning id into o_kurier; end if;
+
+  -- autá (EČV sa pri kolízii s existujúcim autom posunie: BL 126BB → BL 126BC …)
+  for v in select * from (values
+      (1, 'TMBJJ7NX0S0000126', 'BL126BB', 'Škoda', 'Octavia Combi'), (2, 'TMBJJ7NX0S0000127', 'BL127BB', 'Škoda', 'Octavia Combi'),
+      (3, 'WVWZZZCDZS0000128', 'BL128BB', 'Volkswagen', 'Passat Variant'), (4, 'SB1ZS3JE0S0000129', 'BL129BB', 'Toyota', 'Corolla'),
+      (5, 'TMBLJ9NS0S0000130', 'BL130BB', 'Škoda', 'Kodiaq'), (6, 'TMBLJ9NS0S0000131', 'BL131BB', 'Škoda', 'Kodiaq'),
+      (7, 'WBA8E1105S0000132', 'BL132BB', 'BMW', '320d Touring'), (8, 'VF1FL000X6S000133', 'BL133BB', 'Renault', 'Trafic'),
+      (9, 'WF0XXXTTGXS000134', 'BL134BB', 'Ford', 'Transit Custom')) x(n, vin, ecv, znacka, model) order by n
+  loop
+    select id into v_id from public.auta where vin = v.vin;
+    if v_id is null then
+      v_ecv := v.ecv; v_n := 0;
+      while exists (select 1 from public.auta where replace(ecv, ' ', '') = v_ecv) loop
+        v_n := v_n + 1; v_ecv := left(v.ecv, 6) || chr(ascii('B') + v_n);
+      end loop;
+      insert into public.auta (vin, ecv, znacka, model, stav) values (v.vin, v_ecv, v.znacka, v.model, 'aktivne') returning id into v_id;
+    end if;
+    a := a || v_id;
+  end loop;
+
+  -- zmluvy (čísla pokračujú v rade ZML-rok-…)
+  z10 := public._vytvor_zmluvu(null, o_at, (m - interval '2 months')::date + 11, null, 'pozadu', 'Ukážka: rakúska firma – obdobie od 12. do 11., bez DPH',
+    jsonb_build_array(jsonb_build_object('auto_id', a[1], 'mesacna_cena', 540), jsonb_build_object('auto_id', a[2], 'mesacna_cena', 540)), u);
+  update public.zmluvy set obdobie = 'od_zaciatku', rezim_dph = 'prenesenie_eu', splatnost_dni = 30 where id = z10;
+  z11 := public._vytvor_zmluvu(null, o_fo, (m - interval '1 month')::date, null, 'vopred', 'Ukážka: fyzická osoba, splatnosť 7 dní',
+    jsonb_build_array(jsonb_build_object('auto_id', a[4], 'mesacna_cena', 390)), u);
+  update public.zmluvy set splatnost_dni = 7 where id = z11;
+  z13 := public._vytvor_zmluvu(null, o_mo, (m - interval '2 months')::date, null, 'vopred', 'Ukážka: štátna inštitúcia – preveriť e-faktúru',
+    jsonb_build_array(jsonb_build_object('auto_id', a[5], 'mesacna_cena', 820), jsonb_build_object('auto_id', a[6], 'mesacna_cena', 820)), u);
+  z14 := public._vytvor_zmluvu(null, o_hotel, (m - interval '2 months')::date, null, 'vopred', 'Ukážka: hotel – auto pre recepciu',
+    jsonb_build_array(jsonb_build_object('auto_id', a[7], 'mesacna_cena', 890)), u);
+  z15 := public._vytvor_zmluvu(null, o_kurier, (m - interval '1 month')::date, (m + interval '1 month - 1 day')::date, 'vopred', 'Ukážka: sezónne dodávky',
+    jsonb_build_array(jsonb_build_object('auto_id', a[8], 'mesacna_cena', 660), jsonb_build_object('auto_id', a[9], 'mesacna_cena', 700)), u);
+  perform set_config('app.dodatok', '1', true);
+  update public.zmluvy set vytvorene = (datum_od - 6) + time '10:15' where id in (z10, z11, z13, z14, z15);
+  perform set_config('app.dodatok', '0', true);
+
+  -- staršie mesačné dávky iba pre tieto zmluvy (1. deň posledných mesiacov)
+  for r in select g::date as dt from generate_series((m - interval '2 months'), m, interval '1 month') g order by 1 loop
+    perform public._vystav_davku(r.dt, r.dt, u, array[z10, z11, z13, z14, z15]);
+  end loop;
+
+  z12 := public._vytvor_zmluvu(null, o_sis, greatest(m, d - 10), null, 'vopred', 'Ukážka: e-faktúra sa neposiela (§ 85o), faktúra poštou',
+    jsonb_build_array(jsonb_build_object('auto_id', a[3], 'mesacna_cena', 750)), u);
+  perform set_config('app.dodatok', '1', true);
+  update public.zmluvy set vytvorene = now() - interval '4 days' where id = z12;
+  perform set_config('app.dodatok', '0', true);
+
+  -- zmeny po poslednej dávke (z nich vzniknú dobropisy a doúčtovania v aktuálnej dávke)
+  perform public._pridaj_dodatok(z14, 'skorsie_vratenie', least(m + 9, d), null, null, null, 'Hotel zatvorený na rekonštrukciu, auto vrátené', u, now() - interval '2 days');
+  perform public._pridaj_dodatok(z13, 'skorsie_vratenie', least(m + 5, d),
+    (select id from public.zmluvy_vozidla where zmluva_id = z13 and auto_id = a[6]), null, null, 'Jedno auto už nepotrebujú', u, now() - interval '3 days');
+  perform public._pridaj_dodatok(z15, 'predlzenie', (m + interval '3 months - 1 day')::date,
+    (select id from public.zmluvy_vozidla where zmluva_id = z15 and auto_id = a[8]), null, null, 'Predĺženie jednej dodávky o 2 mesiace', u, now() - interval '1 day');
+  perform public._pridaj_dodatok(z15, 'zmena_ceny', greatest(m + 14, (m - interval '1 month')::date + 1),
+    (select id from public.zmluvy_vozidla where zmluva_id = z15 and auto_id = a[9]), null, 640, 'Zľava za vernosť', u, now() - interval '1 day');
+
+  -- PDF zmlúv (fiktívne) a podpis; 011 čaká na označenie podpisu
+  insert into public.zmluvy_prilohy (zmluva_id, nazov_suboru, velkost, obsah, nahral_id, nahrane)
+  select z.id, z.cislo || '.pdf', length(decode(x.b64, 'base64')), x.b64, u, z.vytvorene + interval '1 hour'
+    from public.zmluvy z
+    cross join lateral (select public._demo_pdf(array['UKAZKOVA ZMLUVA O NAJME VOZIDIEL - fiktivny dokument', 'Cislo zmluvy: ' || z.cislo,
+         'Prenajimatel: Autoleas s.r.o. (DEMO)', 'Platnost od: ' || to_char(z.datum_od, 'DD.MM.YYYY'), '', 'Tento dokument sluzi iba na ukazku aplikacie.']) as b64) x
+   where z.id in (z10, z11, z12, z13, z14, z15);
+  perform set_config('app.dodatok', '1', true);   -- ukážkový podpis sa zapíše priamo (bez zaškrtnutia v detaile)
+  update public.zmluvy set podpisana = true, podpisana_kedy = vytvorene + interval '2 days', podpisana_oznacil_id = u
+   where id in (z10, z12, z13, z14, z15);
+  perform set_config('app.dodatok', '0', true);
+  insert into public.zmluvy_prilohy (zmluva_id, dodatok_id, nazov_suboru, velkost, obsah, nahral_id, nahrane)
+  select z14, dd.id, 'Protokol o vrateni vozidla.pdf', length(decode(x.b64, 'base64')), x.b64, u, dd.vytvorene + interval '10 minutes'
+    from public.dodatky dd
+    cross join lateral (select public._demo_pdf(array['PROTOKOL O VRATENI VOZIDLA - fiktivny dokument',
+         'Datum vratenia: ' || to_char(dd.ucinnost, 'DD.MM.YYYY'), '', 'Tento dokument sluzi iba na ukazku aplikacie.']) as b64) x
+   where dd.zmluva_id = z14 and dd.typ = 'skorsie_vratenie';
+
+  -- staršie faktúry týchto zmlúv sú skontrolované (pripravené na export do POHODY)
+  update public.faktury set skontrolovana_kedy = now(), skontroloval_id = u
+   where id > coalesce(v_pred, 0) and datum_vystavenia < m;
+
+  return format('Doplnených 6 ukážkových zmlúv (%s) a %s faktúr. Vaše dáta ostali bez zmeny.',
+    (select string_agg(cislo, ', ' order by cislo) from public.zmluvy where id in (z10, z11, z12, z13, z14, z15)),
+    (select count(*) from public.faktury where id > coalesce(v_pred, 0)));
+end $$;
+
 do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'anon') then
     execute 'revoke execute on function public.naplnit_demo_data() from anon, authenticated, public';
+    execute 'revoke execute on function public.doplnit_ukazkove_zmluvy() from anon, authenticated, public';
     execute 'revoke execute on function public._demo_pdf(text[]) from anon, authenticated, public';
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     execute 'grant execute on function public.naplnit_demo_data() to service_role';
+    execute 'grant execute on function public.doplnit_ukazkove_zmluvy() to service_role';
   end if;
 end $$;
 

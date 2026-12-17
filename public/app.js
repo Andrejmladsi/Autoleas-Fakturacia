@@ -1546,7 +1546,9 @@ stranky.nastavenia = async () => {
           </ol>
         </div>
         <div class="karta" style="margin-top:16px"><h2>Ukážkové dáta</h2>
-          <p class="tlmene">Zmaže všetky údaje v databáze a vloží znova fiktívne ukážkové dáta s dátumami podľa dnešného dňa. Hodí sa pred prezentáciou.</p>
+          <p><b>Doplniť ukážkové zmluvy</b> – pridá 6 ukážkových zmlúv (zahraničná firma, fyzická osoba, SIS, ministerstvo, predčasne ukončená, predĺženie a zmena ceny) aj s ich faktúrami. <b>Nič nezmaže</b>, vaše údaje ostanú. Opakované kliknutie už nič nepridá.</p>
+          <button class="hlavne" id="doplnit-demo">Doplniť ukážkové zmluvy</button>
+          <p class="tlmene" style="margin-top:18px"><b>Obnoviť ukážkové dáta</b> – zmaže všetky údaje v databáze (aj tie, ktoré ste zadali sami) a vloží znova fiktívne ukážkové dáta s dátumami podľa dnešného dňa.</p>
           <button class="nebezpecne" id="reset">Obnoviť ukážkové dáta</button>
         </div>
       </div>
@@ -1559,6 +1561,11 @@ stranky.nastavenia = async () => {
   ['cislo_prefix', 'cislo_od_rok', 'cislo_od'].forEach((k) => $(`#form-nast [name="${k}"]`).addEventListener('input', ukazkaCisla));
   ukazkaCisla();
   $('#ulozit').onclick = () => akcia(() => api('/nastavenia', { method: 'PUT', body: formData($('#form-nast')) }), 'Nastavenia boli uložené.');
+  $('#doplnit-demo').onclick = async () => {
+    if (!pracuje()) return;
+    if (!(await potvrd('Doplniť ukážkové zmluvy', 'Pridá sa 6 ukážkových zmlúv aj s odberateľmi, autami, dodatkami a faktúrami. Existujúce údaje sa <b>nezmažú ani nezmenia</b>. Pokračovať?', 'Áno, doplniť'))) return;
+    try { const r = await api('/demo-doplnit', { method: 'POST' }); hlasenie(r.sprava, 'ok'); } catch (e) { hlasenie(e.message, 'chyba'); }
+  };
   $('#reset').onclick = async () => {
     if (await potvrd('Obnoviť ukážkové dáta', 'Všetky odberatelia, autá, prenájmy a faktúry sa <b>zmažú</b> a nahradia ukážkovými. Pokračovať?', 'Áno, obnoviť', 'nebezpecne')) {
       try { const r = await api('/demo-reset', { method: 'POST' }); hlasenie(r.sprava, 'ok'); location.hash = '#prehlad'; zobraz(); } catch (e) { hlasenie(e.message, 'chyba'); }

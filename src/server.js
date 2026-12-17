@@ -766,6 +766,13 @@ trasa('POST', '/api/demo-reset', async () => {
   return { sprava };
 });
 
+// Doplní 6 ukážkových zmlúv bez mazania existujúcich dát (opakované kliknutie nič nepridá)
+trasa('POST', '/api/demo-doplnit', async () => {
+  const sprava = await db.funkcia('doplnit_ukazkove_zmluvy');
+  presunPdfDoUloziska().catch((e) => console.error('  Presun PDF do úložiska:', e.message));
+  return { sprava };
+});
+
 // ---------------------------------------------------------------------
 // HTTP server
 // ---------------------------------------------------------------------
