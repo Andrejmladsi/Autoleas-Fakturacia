@@ -12,6 +12,7 @@ const { db, konfiguracia, ChybaDb, kontext } = require('./supabase');
 const registre = require('./registre');
 const pohoda = require('./pohoda');
 const { vytvorZip } = require('./zip');
+const { efakturaZakaz } = require('../public/efaktura-zakaz.js');
 const { aktualizujDatabazu } = require('./migracie');
 let stavMigracii = { stav: 'nenastavene', sprava: '' };
 
@@ -22,7 +23,7 @@ const VEREJNE = path.join(KOREN, 'public');
 // Pomocné funkcie
 // ---------------------------------------------------------------------
 const POLIA_ODBERATEL = ['typ', 'nazov', 'meno', 'priezvisko', 'ico', 'dic', 'ic_dph', 'ulica', 'mesto', 'psc', 'krajina',
-  'email', 'telefon', 'register', 'peppol_id', 'efaktura', 'zdroj_udajov', 'ic_dph_overene'];
+  'email', 'telefon', 'register', 'peppol_id', 'efaktura', 'zdroj_udajov', 'ic_dph_overene', 'efaktura_preverit'];
 const REZIMY_DPH = ['standard', 'prenesenie_eu', 'mimo_eu'];
 // Rok výroby, palivo, stav ani sadzba sa pri aute nezadávajú (cena patrí k prenájmu alebo zmluve).
 const POLIA_AUTO = ['vin', 'ecv', 'znacka', 'model'];
@@ -458,9 +459,9 @@ async function navrhDavky(mesiac) {
       datum_dodania: dodania.length ? dodania[dodania.length - 1] : null, datum_splatnosti: splatnost(splatnostZmluvy[doc.zmluva_id]),
       zaklad: sucet('zaklad'), dph_sadzba: sadzba, rezim_dph, dph: dphZo(sucet('zaklad'), sadzba),
       spolu: r2(sucet('zaklad') + dphZo(sucet('zaklad'), sadzba)), stav: 'navrh',
-      efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
+      efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id) && !efakturaZakaz(o),
     };
-    return { ...doc, faktura, nahlad: { navrh: true, faktura, polozky: doc.polozky, odberatel: o, dodavatel,
+    return { ...doc, faktura, efaktura_zakaz: efakturaZakaz(o), nahlad: { navrh: true, faktura, polozky: doc.polozky, odberatel: o, dodavatel,
       nastavenia: { pohoda_konst_symbol: n.pohoda_konst_symbol } } };
   });
   return zoznam;
@@ -616,7 +617,7 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
     faktura: {
       cislo: null, datum_vystavenia: d, datum_dodania: r.datum_do, datum_splatnosti: posun(d, Number(r.splatnost_dni ?? n.splatnost_dni)),
       zaklad, dph_sadzba: sadzba, rezim_dph: r.rezim_dph || 'standard', dph, spolu: Math.round((zaklad + dph) * 100) / 100, stav: 'navrh',
-      vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id),
+      vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id) && !efakturaZakaz(o),
     },
     polozky: [{
       popis: `Prenájom vozidla ${a.znacka} ${a.model}, EČV ${ecv}, VIN ${a.vin}, obdobie ${fmt(r.datum_od)} – ${fmt(r.datum_do)}${spolu ? ` (${dni} ${dni === 1 ? 'deň' : dni <= 4 ? 'dni' : 'dní'}, dohodnutá suma)` : ''}`,

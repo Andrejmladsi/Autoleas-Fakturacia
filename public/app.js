@@ -377,6 +377,7 @@ async function vystavFakturu(prenajomId) {
     const p = okno({
       nadpis: 'Vystaviť faktúru – náhľad',
       telo: `
+        ${upozornenieZakazu(nahlad.odberatel)}
         ${nahlad.upozornenia.length ? `<div class="chyba-box">${nahlad.upozornenia.map(esc).join('<br>')}</div>` : ''}
         <div class="mriezka" style="grid-template-columns: 1fr 300px; align-items:start">
           <div class="inv-paper"><div class="nahlad-mini">${window.vykresliFakturu(nahlad, { navrh: true })}</div></div>
@@ -724,6 +725,17 @@ stranky.faktury = async () => {
 };
 
 // ---------- Odberatelia ----------
+// Štítok pri odberateľovi, ktorému sa e-faktúra nesmie vyhotoviť alebo ju treba preveriť (§ 85o ods. 2 zákona o DPH)
+function stitokZakazu(o, blok = true) {
+  const z = window.efakturaZakaz && window.efakturaZakaz(o);
+  if (!z) return '';
+  return `<span class="stitok s-cerveny" title="${esc(z.text)}">${z.zakaz ? 'E-faktúra zakázaná' : 'E-faktúru preveriť'}</span>${blok ? '<br>' : ' '}`;
+}
+// Výrazné upozornenie (dávka, náhľad, vystavenie faktúry)
+function upozornenieZakazu(o) {
+  const z = window.efakturaZakaz && window.efakturaZakaz(o);
+  return z ? `<div class="zakaz-efaktury"><b>${z.zakaz ? 'Pozor: e-faktúru tomuto odberateľovi vystaviť nesmiete.' : 'Pozor: e-faktúru treba preveriť.'}</b> ${esc(z.text)}</div>` : '';
+}
 stranky.odberatelia = async () => {
   const zoznam = zorad(await api('/odberatelia'), 'odberatelia', ZORADENIE_ODBERATELOV);
   obsah.innerHTML = `
@@ -736,7 +748,7 @@ stranky.odberatelia = async () => {
         <td><b>${esc(o.nazov)}</b><div class="tlmene">${o.typ === 'osoba' ? 'Fyzická osoba' : o.krajina !== 'SK' ? `Zahraničná firma (${esc(o.krajina)})` : 'Firma / živnostník'}${o.email ? ' · ' + esc(o.email) : ''}</div></td>
         <td>${o.ico ? esc(o.ico) : '—'}<div class="tlmene">${esc(o.dic || '')}</div></td><td>${esc(o.ic_dph || '—')}${o.ic_dph_overene ? `<div class="tlmene">VIES ${datum(o.ic_dph_overene)}</div>` : ''}</td>
         <td class="nowrap">${esc(o.ulica || '')}<div class="tlmene">${esc(o.psc || '')} ${esc(o.mesto || '')}${o.krajina && o.krajina !== 'SK' ? ', ' + esc(o.krajina) : ''}</div></td>
-        <td>${o.typ === 'osoba' ? '<span class="tlmene">netreba (PDF)</span>' : o.krajina !== 'SK' ? '<span class="tlmene">mimo SR</span>' : `${stitok(EFAKTURA[o.efaktura])}${o.peppol_id ? `<div class="tlmene">${esc(o.peppol_id)}</div>` : ''}${o.efaktura_overene ? `<div class="tlmene">overené ${datum(o.efaktura_overene)}</div>` : ''}`}</td>
+        <td>${stitokZakazu(o)}${o.typ === 'osoba' ? '<span class="tlmene">netreba (PDF)</span>' : o.krajina !== 'SK' ? '<span class="tlmene">mimo SR</span>' : `${stitok(EFAKTURA[o.efaktura])}${o.peppol_id ? `<div class="tlmene">${esc(o.peppol_id)}</div>` : ''}${o.efaktura_overene ? `<div class="tlmene">overené ${datum(o.efaktura_overene)}</div>` : ''}`}</td>
         <td class="akcie">${o.typ === 'firma' && o.krajina === 'SK' ? `<button class="male" data-overit="${o.id}" title="Overiť, či prijíma e-faktúry (Peppol)">Overiť</button> ` : ''}<button class="male" data-upravit="${o.id}">Upraviť</button> <button class="male" data-historia="${o.id}">História</button> <button class="male nebezpecne" data-zmazat="${o.id}">Zmazať</button></td>
       </tr>`).join('') || '<tr><td colspan="6" class="prazdne">Zatiaľ žiadni odberatelia.</td></tr>'}</tbody>
     </table></div>`;
@@ -870,6 +882,8 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
     <div class="riadok3">${pole('mesto', 'Mesto / obec *')}${pole('psc', 'PSČ *')}${zahr ? '' : pole('krajina', 'Krajina', 'text', 'maxlength="2" placeholder="SK"')}</div>
     ${zahr ? '<p class="tlmene">Zahraničnej firme sa krátkodobý nájom (do 30 dní) fakturuje so slovenskou DPH. Bez DPH (prenesenie daňovej povinnosti) sa dá fakturovať až nájom dlhší ako 30 dní a pri firme z EÚ iba s platným IČ DPH overeným vo VIES.</p>' : ''}
     <div class="riadok">${pole('email', 'E-mail', 'email')}${pole('telefon', 'Telefón')}</div>
+    ${typ === 'firma' ? `<label class="zaskrtnutie"><input type="checkbox" id="efaktura-preverit" ${o.efaktura_preverit ? 'checked' : ''}> Preveriť pred vystavením: e-faktúra môže byť zakázaná (napr. plnenie súvisí s utajovanými skutočnosťami)</label>
+      <p class="tlmene">Slovenskej informačnej službe a Vojenskému spravodajstvu sa e-faktúra vystaviť nesmie (§ 85o ods. 2 zákona o DPH). Tých aplikácia rozpozná podľa názvu sama, rovnako Ministerstvo obrany SR.</p>` : ''}
     ${typ === 'osoba' ? '<p class="tlmene">Fyzickej osobe (nepodnikateľovi) sa e-faktúra neposiela, faktúra sa jej dáva ako PDF alebo na papieri. Ukladáme iba údaje potrebné na faktúru.</p>' : ''}`;
 
   const promise = okno({
@@ -890,6 +904,7 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
         } else if (typ === 'firma' && (!d.ico.trim() || !d.nazov.trim())) throw new Error('Vyplňte IČO a obchodné meno (najjednoduchšie cez Vyhľadať v registri).');
         if (!d.ulica.trim() || !d.mesto.trim() || !d.psc.trim()) throw new Error('Vyplňte adresu (ulica, mesto, PSČ).');
         if (overenie && overenie.efaktura) d.efaktura = overenie.efaktura.stav;
+        if (typ === 'firma') d.efaktura_preverit = $('#efaktura-preverit', ctx.el).checked;
         d.zdroj_udajov = overenie ? (overenie.zdroje || []).join(', ') : (o.zdroj_udajov || 'ručne');
         const ulozeny = await api(o.id ? `/odberatelia/${o.id}` : '/odberatelia', { method: o.id ? 'PUT' : 'POST', body: d });
         ctx.zavri(ulozeny || true); hlasenie('Odberateľ bol uložený.', 'ok'); if (!vnorene) zobraz();
@@ -1060,7 +1075,7 @@ stranky.nahlad = async () => {
   const bK = $('#nv-kontrola'); if (bK) bK.onclick = () => kontrola(true);
   const bZ = $('#nv-zrusit-kontrolu'); if (bZ) bZ.onclick = () => kontrola(false);
   const data = await api(`/faktury/${nahladId}`);
-  $('#nv-harok').innerHTML = window.vykresliFakturu(data);
+  $('#nv-harok').innerHTML = upozornenieZakazu(data.faktura.odberatel_udaje || data.odberatel) + window.vykresliFakturu(data);
 };
 
 // ---------- Export do POHODY ----------
@@ -1329,6 +1344,7 @@ stranky.nastavenia = async () => {
             <li>Faktúra si uchováva údaje odberateľa a dodávateľa z času vystavenia. Neskoršia zmena adresy ju nezmení.</li>
             <li>Každá zmena, vystavenie, storno a export do POHODY sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>
             <li>Odberateľa alebo auto s históriou prenájmov nie je možné zmazať.</li>
+            <li><b>Zákaz e-faktúry</b> (§ 85o ods. 2 zákona o DPH): Slovenskej informačnej službe a Vojenskému spravodajstvu sa e-faktúra vystaviť nesmie, ani pri plnení súvisiacom s utajovanou skutočnosťou. Aplikácia faktúry neposiela, ale takéhoto odberateľa (podľa názvu, Ministerstvo obrany SR aj podľa IČO, ostatných podľa ručného označenia v karte odberateľa) výrazne označí v dávke, pri vystavení, v náhľade aj pri exporte.</li>
           </ol>
           <h2 style="margin-top:16px">Zmluvy a mesačná fakturácia</h2>
           <ol class="pravidla">

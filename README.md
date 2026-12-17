@@ -199,6 +199,7 @@ Dôležité:
 | Zmluvy: zmeškaný mesiac | Položka po lehote 15 dní sa nevystaví so starým dátumom, ale pripočíta sa k najbližšej faktúre tej istej zmluvy (faktúra za 2 mesiace, uvedené v texte). |
 | Splatnosť | Predvolená z Nastavení (14 dní), pri zmluve a krátkodobom prenájme sa dá nastaviť iná. Iba údaj do XML. |
 | Číslovanie | Číslo z radu `VF` + rok + 6 číslic (napr. `VF26001734`), rovnaké v aplikácii aj v POHODE, každý rok od začiatku. Dobropisy v rovnakom rade. *(predpoklad pri dobropisoch)* |
+| Zákaz e-faktúry | SIS a Vojenskému spravodajstvu sa e-faktúra nesmie vystaviť, ani pri plnení s utajovanou skutočnosťou (§ 85o ods. 2 zákona o DPH). Aplikácia ich rozpozná podľa názvu (MO SR aj podľa IČO 30845572), ostatných podľa označenia „Preveriť“ v karte odberateľa, a upozorní v dávke, pri vystavení, v náhľade a pri exporte. |
 | Export do POHODY | Každá faktúra sa dá exportovať iba raz. Stornovanú faktúru exportovať nejde. Každý export sa uloží a dá sa stiahnuť znova. |
 | Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba stornovať s dôvodom. Číslo stornovanej faktúry zostáva obsadené. |
 | Uchovanie údajov | Faktúra si uloží údaje odberateľa, dodávateľa a auta v čase vystavenia, takže neskoršia zmena v evidencii ju nezmení. |

@@ -442,6 +442,15 @@ alter table public.prenajmy drop constraint if exists prenajmy_rezim_dph_check;
 alter table public.prenajmy add constraint prenajmy_rezim_dph_check check (rezim_dph in ('standard','prenesenie_eu','mimo_eu'));
 -- IČ DPH zahraničnej firmy overené vo VIES (kedy)
 alter table public.odberatelia add column if not exists ic_dph_overene timestamptz;
+-- Verzia 16: odberateľ, ktorému sa e-faktúra nesmie vyhotoviť alebo ju treba preveriť (§ 85o ods. 2 zákona o DPH).
+-- Ručné označenie (napr. plnenie súvisí s utajovanou skutočnosťou). SIS, Vojenské spravodajstvo a MO SR sa rozpoznajú podľa názvu/IČO.
+alter table public.odberatelia add column if not exists efaktura_preverit boolean not null default false;
+-- true = e-faktúra je zakázaná alebo ju treba preveriť; rovnaké pravidlo je v public/efaktura-zakaz.js
+create or replace function public.efaktura_zakaz(p_nazov text, p_ico text, p_preverit boolean)
+returns boolean language sql immutable set search_path = public as $$
+  select coalesce(p_preverit, false) or coalesce(p_ico, '') = '30845572'
+      or translate(lower(coalesce(p_nazov, '')), 'áäčďéíĺľňóôŕšťúýž', 'aacdeillnoorstuyz') ~ '(informacna\s+sluzba|vojenske\s+spravodajstvo|ministerstvo\s+obrany)'
+$$;
 alter table public.faktury  add column if not exists rezim_dph text not null default 'standard';
 -- Krátkodobý prenájom: cena za deň (den) alebo celková dohodnutá suma (spolu), vždy bez DPH (verzia 11).
 -- Pri celkovej sume sa denná sadzba dopočíta len pre informáciu (suma / dni).
@@ -913,7 +922,8 @@ begin
        p_datum, v_p.datum_do, p_datum + v_splatnost, v_zaklad, v_dph_sadzba, v_dph, v_zaklad + v_dph,
        to_jsonb(v_o) - 'vytvorene' - 'efaktura_overene' - 'zdroj_udajov',
        (select jsonb_object_agg(kluc, hodnota) from public.nastavenia where kluc like 'dodavatel_%'),
-       (v_o.typ = 'firma' and v_o.efaktura = 'prijima' and v_o.peppol_id is not null),
+       (v_o.typ = 'firma' and v_o.efaktura = 'prijima' and v_o.peppol_id is not null
+        and not public.efaktura_zakaz(v_o.nazov, v_o.ico, v_o.efaktura_preverit)),
        p_pouzivatel_id,
        case when p_datum = current_date then now() else p_datum + time '10:00' end, v_p.rezim_dph)
   returning id into v_id;
@@ -1377,7 +1387,8 @@ begin
          v_doc.dodanie, p_den + v_doc.splatnost, v_doc.zaklad, v_doc.sadzba, v_doc.dph, v_doc.zaklad + v_doc.dph,
          to_jsonb(v_o) - 'vytvorene' - 'efaktura_overene' - 'zdroj_udajov',
          (select jsonb_object_agg(kluc, hodnota) from public.nastavenia where kluc like 'dodavatel_%'),
-         (v_o.typ = 'firma' and v_o.efaktura = 'prijima' and v_o.peppol_id is not null),
+         (v_o.typ = 'firma' and v_o.efaktura = 'prijima' and v_o.peppol_id is not null
+          and not public.efaktura_zakaz(v_o.nazov, v_o.ico, v_o.efaktura_preverit)),
          p_pouzivatel_id,
          case when p_den = current_date then now() else p_den + time '08:00' end,
          case when v_doc.dobropis then (

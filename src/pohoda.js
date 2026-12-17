@@ -3,6 +3,7 @@
 // POHODY (priečinok schemas/, version_2). Import do POHODY: Súbor › Dátová komunikácia › XML import.
 const crypto = require('node:crypto');
 const { textFaktury } = require('../public/text-faktury.js');
+const { efakturaZakaz } = require('../public/efaktura-zakaz.js');
 
 const NS = {
   dat: 'http://www.stormware.cz/schema/version_2/data.xsd',
@@ -49,6 +50,8 @@ function skontroluj(f, polozky, n) {
     if (rezim === 'mimo_eu') upozornenia.push('Bez DPH – odberateľ mimo EÚ: nepatrí do súhrnného výkazu ani KV DPH.');
   }
   if (!o.ulica || !o.mesto || !o.psc) chyby.push('Odberateľovi chýba adresa.');
+  const zakaz = efakturaZakaz(o);
+  if (zakaz) upozornenia.push(`E-FAKTÚRA – PREVERIŤ: ${zakaz.text}`);
   if (zahranicny && rezim === 'standard') upozornenia.push('Zahraničný odberateľ so slovenskou DPH (krátkodobý nájom alebo fyzická osoba).');
   if (!/^\d{8}$/.test((f.dodavatel_udaje || {}).dodavatel_ico || '')) chyby.push('V nastaveniach chýba platné IČO vašej firmy (dodávateľa).');
   return { chyby, upozornenia };
