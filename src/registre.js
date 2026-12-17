@@ -91,12 +91,31 @@ const PSC_KRAJINY = {
   DK: '\\d{4}', HU: '\\d{4}', LU: '(?:L-)?\\d{4}', SI: '(?:SI-)?\\d{4}', DE: '\\d{5}', FR: '\\d{5}', IT: '\\d{5}',
   ES: '\\d{5}', FI: '\\d{5}', HR: '\\d{5}', EE: '\\d{5}', RO: '\\d{6}', XI: '[A-Z]{1,2}\\d[A-Z\\d]? ?\\d[A-Z]{2}',
 };
+const KRAJINY_NAZVY = new Set(['IRELAND', 'EIRE', 'REPUBLIC OF IRELAND', 'AUSTRIA', 'OSTERREICH', 'GERMANY', 'DEUTSCHLAND', 'CZECH REPUBLIC',
+  'CZECHIA', 'CESKA REPUBLIKA', 'CESKO', 'POLAND', 'POLSKA', 'HUNGARY', 'MAGYARORSZAG', 'FRANCE', 'ITALY', 'ITALIA', 'SPAIN', 'ESPANA',
+  'NETHERLANDS', 'THE NETHERLANDS', 'NEDERLAND', 'HOLLAND', 'BELGIUM', 'BELGIQUE', 'BELGIE', 'LUXEMBOURG', 'PORTUGAL', 'GREECE', 'HELLAS',
+  'SWEDEN', 'SVERIGE', 'DENMARK', 'DANMARK', 'FINLAND', 'SUOMI', 'ESTONIA', 'EESTI', 'LATVIA', 'LATVIJA', 'LITHUANIA', 'LIETUVA',
+  'SLOVENIA', 'SLOVENIJA', 'CROATIA', 'HRVATSKA', 'ROMANIA', 'BULGARIA', 'CYPRUS', 'MALTA', 'SLOVAKIA', 'SLOVENSKO',
+  'NORTHERN IRELAND', 'UNITED KINGDOM', 'UK', 'GREAT BRITAIN']);
 function rozdelAdresu(adresa, krajina) {
   const text = String(adresa || '').replace(/\r/g, '').trim();
   if (!text) return {};
   const cisti = (x) => String(x || '').replace(/\s+/g, ' ').replace(/^[\s,;-]+|[\s,;-]+$/g, '').trim();
   let casti = text.split('\n').map(cisti).filter(Boolean);
   if (casti.length === 1) casti = casti[0].split(',').map(cisti).filter(Boolean);
+  // názov krajiny (a pri Írsku grófstvo „CO. CORK“) na konci adresy nepatrí do mesta
+  const bezDiak = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[.\s]+/g, ' ').trim();
+  if (krajina === 'IE' && casti.length > 2) casti = casti.filter((c) => !/^(CO|COUNTY) /.test(bezDiak(c)));
+  while (casti.length > 1) {
+    const posl = bezDiak(casti[casti.length - 1]);
+    if (KRAJINY_NAZVY.has(posl) || posl === krajina || (krajina === 'IE' && /^(CO|COUNTY) /.test(posl))) casti.pop();
+    else {
+      // krajina za mestom v tom istom riadku: „1010 WIEN AUSTRIA“, „DUBLIN 4 IRELAND“
+      const m = [...KRAJINY_NAZVY].find((k) => posl.endsWith(' ' + k));
+      if (m) casti[casti.length - 1] = cisti(casti[casti.length - 1].slice(0, casti[casti.length - 1].length - m.length));
+      break;
+    }
+  }
   if (casti.length === 1) return { ulica: casti[0] };
   const vzor = new RegExp(`(?:^|[\\s,])(?:${krajina}-)?(${PSC_KRAJINY[krajina] || '\\d{4,6}'})(?=$|[\\s,])`, 'i');
   // PSČ hľadáme od posledného riadku (býva pri meste)
