@@ -622,10 +622,6 @@ trasa('GET', '/api/faktury/:id', async (p) => {
   return { faktura, polozky, odberatel: faktura.odberatel_udaje, dodavatel: faktura.dodavatel_udaje, historia,
     nastavenia: { pohoda_konst_symbol: n.pohoda_konst_symbol } };
 });
-trasa('POST', '/api/faktury/:id/stornovat', async (p, b) => {
-  await db.funkcia('stornuj_fakturu', { p_faktura_id: cislo(p.id), p_dovod: String(b.dovod || '') });
-  return { ok: true };
-});
 
 // História zmien
 trasa('GET', '/api/historia', (_, __, q) => {
@@ -722,17 +718,15 @@ async function nacitajNaExport(ids) {
   return { faktury, podla };
 }
 trasa('GET', '/api/pohoda', async () => {
-  const [n, { faktury, podla }, exporty, stornoPoExporte] = await Promise.all([
+  const [n, { faktury, podla }, exporty] = await Promise.all([
     nacitajNastavenia(),
     nacitajNaExport(),
     db.vyber('pohoda_exporty', 'select=id,davka,nazov_suboru,kedy,pocet,suma,pouzivatel_id&order=kedy.desc&limit=50'),
-    db.vyber('v_faktury', 'stav=eq.stornovana&pohoda_export_id=not.is.null&select=id,cislo,odberatel,pohoda_davka'),
   ]);
   const pouzivatelia = Object.fromEntries((await db.vyber('pouzivatelia')).map((u) => [u.id, u.meno]));
   return {
     faktury: faktury.map((f) => ({ ...f, kontrola: pohoda.skontroluj(f, podla[f.id] || [], n) })),
     exporty: exporty.map((e) => ({ ...e, pouzivatel: pouzivatelia[e.pouzivatel_id] || '—' })),
-    stornoPoExporte,
     nastavenia: Object.fromEntries(Object.entries(n).filter(([k]) => k.startsWith('pohoda_'))),
   };
 });

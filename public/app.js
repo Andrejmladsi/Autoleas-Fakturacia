@@ -411,7 +411,7 @@ async function vystavFakturu(prenajomId) {
               <tr><td>Spolu</td><td><b>${eur(f.spolu)}</b></td></tr>
               <tr><td>Vystavuje</td><td>${esc(menoPouzivatela())}</td></tr>
             </table>
-            <p class="tlmene">Faktúra dostane číslo z číselného radu Autoleas (rovnaké ako v POHODE), variabilný symbol sú číslice z čísla. Vystavenú faktúru už nie je možné upravovať, iba stornovať.</p>
+            <p class="tlmene">Faktúra dostane číslo z číselného radu Autoleas (rovnaké ako v POHODE), variabilný symbol sú číslice z čísla. Vystavenú faktúru už nie je možné upravovať ani stornovať. Opravy sa robia dobropisom.</p>
             <label class="zaskrtnutie"><input type="checkbox" id="vf-kontrola"> Faktúru som skontroloval(a) v náhľade</label>
             <p class="tlmene">Zaškrtnutie je potrebné iba pre <b>Vystaviť a stiahnuť XML</b>. Bez neho faktúru skontrolujete neskôr v Náhľade faktúr.</p>
           </div>
@@ -692,7 +692,6 @@ const STAVY_FAKTUR = {
   naexport: ['Na export do POHODY', (f) => f.stav !== 'stornovana' && !f.pohoda_davka],
   nekontrolovane: ['Čaká na kontrolu', (f) => f.stav !== 'stornovana' && !f.pohoda_davka && !f.skontrolovana_kedy],
   vpohode: ['V POHODE', (f) => f.stav !== 'stornovana' && f.pohoda_davka],
-  stornovane: ['Stornované', (f) => f.stav === 'stornovana'],
 };
 const ZORADENIE_FAKTUR = {
   datum_desc: ['najnovšie vystavené', (a, b) => porovnaj(b.datum_vystavenia, a.datum_vystavenia) || porovnaj(b.cislo, a.cislo)],
@@ -774,7 +773,7 @@ stranky.faktury = async () => {
     if (filterF.typ) ak.push(['typ', filterF.typ === 'dobropis' ? 'Dobropisy' : 'Faktúry']);
     if (filterF.vystavene) ak.push(['vystavene', 'Vystavené v ' + mText(filterF.vystavene)]);
     if (filterF.obdobie) ak.push(['obdobie', 'Za ' + mText(filterF.obdobie)]);
-    $('#f-aktivne').innerHTML = `<b>${riadky.length}</b> ${riadky.length === 1 ? 'doklad' : riadky.length >= 2 && riadky.length <= 4 ? 'doklady' : 'dokladov'} · spolu <b>${eur(sucet(riadky))}</b> s DPH <span class="tlmene">(bez stornovaných)</span>`
+    $('#f-aktivne').innerHTML = `<b>${riadky.length}</b> ${riadky.length === 1 ? 'doklad' : riadky.length >= 2 && riadky.length <= 4 ? 'doklady' : 'dokladov'} · spolu <b>${eur(sucet(riadky))}</b> s DPH`
       + (ak.length ? ' · ' + ak.map(([k, t]) => `<span class="h-cip">${esc(t)} <button data-zrus="${k}" title="Zrušiť filter">✕</button></span>`).join('') + ' <a href="#faktury" id="f-zrus">Zrušiť všetky filtre</a>' : '');
     obsah.querySelectorAll('[data-zrus]').forEach((b) => {
       b.onclick = () => {
@@ -796,7 +795,6 @@ stranky.faktury = async () => {
         <td><div class="stitky">${stavFaktury(f)}${f.pohoda_davka ? `<span class="tlmene nowrap">export ${datum(f.pohoda_export_kedy)}</span>` : ''}</div></td>
         <td class="akcie">
           <a class="tlacidlo male" style="padding:5px 10px;font-size:13px;border-radius:8px" href="#nahlad" data-nahlad="${f.id}">Náhľad</a>
-          ${f.stav === 'vystavena' ? `<button class="male nebezpecne" data-storno="${f.id}" data-cislo="${esc(f.cislo)}">Storno</button>` : ''}
         </td></tr>`;
     let telo;
     const skup = ZOSKUPENIE_FAKTUR[filterF.zoskupit][1];
@@ -809,7 +807,7 @@ stranky.faktury = async () => {
     }
     $('#f-tabulka').innerHTML = `<thead><tr><th>Číslo</th><th>Odberateľ</th><th>Zmluva / auto</th><th>Za mesiac</th><th>Vystavená</th><th class="cislo">Spolu s DPH</th><th>Stav</th><th></th></tr></thead>
       <tbody>${telo}</tbody>
-      ${riadky.length ? `<tfoot><tr><td colspan="5" class="tlmene">Spolu (bez stornovaných)</td><td class="cislo"><b>${eur(sucet(riadky))}</b></td><td colspan="2"></td></tr></tfoot>` : ''}`;
+      ${riadky.length ? `<tfoot><tr><td colspan="5" class="tlmene">Spolu</td><td class="cislo"><b>${eur(sucet(riadky))}</b></td><td colspan="2"></td></tr></tfoot>` : ''}`;
     pripojAkcieFaktur();
   };
   let cas;
@@ -823,22 +821,6 @@ stranky.faktury = async () => {
 };
 function pripojAkcieFaktur() {
   obsah.querySelectorAll('[data-nahlad]').forEach((a) => { a.onclick = () => { nahladId = a.dataset.nahlad; nahladFilter = 'vsetky'; }; });
-  obsah.querySelectorAll('[data-storno]').forEach((b) => {
-    b.onclick = async () => {
-      okno({
-        nadpis: `Stornovať faktúru ${b.dataset.cislo}`,
-        telo: `<p>Číslo faktúry zostane obsadené. Prenájom bude možné vyfakturovať znova s dnešným dátumom, pri zmluve sa suma objaví znova v najbližšej fakturačnej dávke.</p>
-          <div class="pole"><label>Dôvod storna *</label><textarea name="dovod" rows="2" placeholder="napr. nesprávna sadzba"></textarea></div>`,
-        tlacidla: [{ text: 'Späť' }, {
-          text: 'Stornovať', trieda: 'nebezpecne',
-          akcia: async (ctx) => {
-            await api(`/faktury/${b.dataset.storno}/stornovat`, { method: 'POST', body: formData(ctx.el) });
-            ctx.zavri(true); hlasenie(`Faktúra ${b.dataset.cislo} bola stornovaná.`, 'ok'); zobraz();
-          },
-        }],
-      });
-    };
-  });
 }
 
 // ---------- Odberatelia ----------
@@ -1227,7 +1209,6 @@ stranky.pohoda = async () => {
     </ul>`;
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Export do POHODY</h1><div class="podnadpis">Vybrané faktúry sa uložia do jedného XML súboru, ktorý sa do POHODY naimportuje jedným krokom.</div></div></div>
-    ${d.stornoPoExporte.length ? `<div class="chyba-box">Tieto faktúry boli stornované až po exporte do POHODY. V POHODE ich treba stornovať ručne: ${d.stornoPoExporte.map((f) => esc(f.cislo) + ' (' + esc(f.odberatel) + ')').join(', ')}.</div>` : ''}
     <div class="mriezka dve">
       <div class="karta">
         <div class="nv-toolbar"><h2 style="margin:0">Faktúry na export (${d.faktury.length})</h2><span class="spacer"></span>
@@ -1621,9 +1602,9 @@ stranky.nastavenia = async () => {
             <li>Krátkodobý prenájom má cenu <b>za deň</b> alebo <b>celkovú dohodnutú sumu</b> (zadať sa dá bez DPH aj s DPH). Pri dohodnutej sume sa pri predĺžení alebo neskorom vrátení zadáva cena za dni navyše (predvyplnené pomerne: suma / dni); pri skoršom vrátení sa dohodnutá suma nemení. <span class="predpoklad">PREDPOKLAD</span></li>
             <li>Pred exportom do POHODY musí účtovník každú faktúru <b>skontrolovať v náhľade</b> a označiť. Stiahnuť sa dajú iba skontrolované, kto a kedy kontroloval sa zapíše do histórie.</li>
             <li>Každá faktúra sa do POHODY exportuje iba raz. Stiahnutú dávku je možné stiahnuť znova v rovnakom znení.</li>
-            <li>Vystavenú faktúru nie je možné upraviť ani zmazať, iba stornovať s uvedením dôvodu. Číslo stornovanej faktúry zostáva obsadené.</li>
+            <li>Vystavenú faktúru nie je možné upraviť, zmazať ani stornovať. Chyba sa opravuje dobropisom (pri zmluvách ho navrhne fakturačná dávka).</li>
             <li>Faktúra si uchováva údaje odberateľa a dodávateľa z času vystavenia. Neskoršia zmena adresy ju nezmení.</li>
-            <li>Každá zmena, vystavenie, storno a export do POHODY sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>
+            <li>Každá zmena, vystavenie a export do POHODY sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>
             <li>Odberateľa alebo auto s históriou prenájmov nie je možné zmazať.</li>
             <li><b>Odberatelia bez e-faktúry</b> (§ 85o ods. 2 zákona o DPH): faktúra sa vystaví každému, nič sa neblokuje. Pri Slovenskej informačnej službe a Vojenskom spravodajstve aplikácia výrazne upozorní, že sa e-faktúra neposiela. Pri Ministerstve obrany SR (a odberateľoch označených v karte) menej výrazne upozorní, že treba preveriť, či sa má e-faktúra poslať. Upozornenie je v dávke, pri vystavení, v náhľade aj pri exporte.</li>
           </ol>

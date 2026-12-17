@@ -220,17 +220,6 @@ begin
     end if;
   end loop;
 
-  -- ukážka storna: posledná faktúra sa stornuje (chybná sadzba) a vystaví sa nová s dnešným dátumom
-  select id, prenajom_id, cislo into r from public.faktury where stav = 'vystavena' and prenajom_id is not null order by id desc limit 1;
-  if found then
-    update public.faktury set stav = 'stornovana' where id = r.id;
-    insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
-    values (now() - interval '2 hours', u2, (select meno from public.pouzivatelia where id = u2), 'faktury', r.id, 'storno',
-            format('Faktúra %s stornovaná. Dôvod: zákazník mal dohodnutú zľavnenú sadzbu', r.cislo));
-    update public.prenajmy set denna_sadzba = denna_sadzba - 5 where id = r.prenajom_id;
-    perform public._vystav_fakturu(r.prenajom_id, d, u2);
-  end if;
-
   -- Zmluvy uzavreté po poslednej dávke (zatiaľ nefakturované)
   z5 := public._vytvor_zmluvu('ZML-2026-006', 12, (m - interval '1 month')::date + 4, null, 'pozadu', 'Podpísaná neskôr, ešte nefakturovaná', '[{"auto_id":22,"mesacna_cena":560}]', u3);
   z7 := public._vytvor_zmluvu('ZML-2026-007', 6,  m + 2, m + 16, 'vopred', 'Krátka zmluva, vráti sa 17.', '[{"auto_id":24,"mesacna_cena":610}]', u1);

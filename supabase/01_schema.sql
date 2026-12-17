@@ -644,12 +644,12 @@ begin
     end if;
   end if;
 
-  -- PRAVIDLO: vyfakturovaný prenájom sa už nedá meniť (iba po stornovaní faktúry).
+  -- PRAVIDLO: vyfakturovaný prenájom sa už nedá meniť (faktúry sa nestornujú, opravuje sa dobropisom v POHODE).
   if tg_op = 'UPDATE' and exists (
        select 1 from public.faktury f where f.prenajom_id = new.id and f.stav <> 'stornovana')
      and (new.datum_od, new.datum_do, new.denna_sadzba, new.auto_id, new.odberatel_id, new.stav = 'zruseny', new.rezim_dph, new.cena_typ, new.suma_spolu)
          is distinct from (old.datum_od, old.datum_do, old.denna_sadzba, old.auto_id, old.odberatel_id, old.stav = 'zruseny', old.rezim_dph, old.cena_typ, old.suma_spolu) then
-    raise exception 'Prenájom je už vyfakturovaný. Najprv stornujte faktúru.';
+    raise exception 'Prenájom je už vyfakturovaný a nedá sa meniť. Opravu urobte dobropisom v POHODE.';
   end if;
 
   -- PRAVIDLO: režim DPH (bez DPH iba zahraničnej firme pri nájme dlhšom ako 30 dní).
@@ -1061,7 +1061,7 @@ begin
     v_popis := v_popis || format('. Prenájom bol už vyfakturovaný (%s), dni navyše sú v novom prenájme #%s.', v_fa, v_novy);
   else
     perform set_config('app.bez_historie', '', true);
-    raise exception 'Prenájom je už vyfakturovaný (faktúra %) do %. Ak auto vrátili skôr, najprv stornujte faktúru.', v_fa, to_char(v_p.datum_do, fd);
+    raise exception 'Prenájom je už vyfakturovaný (faktúra %) do %. Faktúry sa nestornujú, rozdiel za skoršie vrátenie riešte dobropisom v POHODE.', v_fa, to_char(v_p.datum_do, fd);
   end if;
   perform set_config('app.bez_historie', '', true);
   perform public.zapis_historiu('prenajmy', v_p.id, 'vrátenie', v_popis);
@@ -1113,18 +1113,8 @@ begin
   return coalesce(v_novy, v_p.id);
 end $$;
 
-create or replace function public.stornuj_fakturu(p_faktura_id bigint, p_dovod text default null)
-returns void language plpgsql set search_path = public as $$
-declare v_cislo text;
-begin
-  if length(trim(coalesce(p_dovod, ''))) < 3 then
-    raise exception 'Zadajte dôvod storna.';
-  end if;
-  update public.faktury set stav = 'stornovana' where id = p_faktura_id and stav = 'vystavena' returning cislo into v_cislo;
-  if not found then raise exception 'Stornovať je možné iba vystavenú faktúru (nie už stornovanú).'; end if;
-  perform public.zapis_historiu('faktury', p_faktura_id, 'storno', format('Faktúra %s stornovaná. Dôvod: %s', v_cislo, trim(p_dovod)));
-end $$;
-
+-- Faktúry sa nestornujú (Andrej 17.12.2026): funkcia storna bola odstránená. Staré stornované faktúry v databáze ostávajú len na čítanie.
+drop function if exists public.stornuj_fakturu(bigint, text);
 drop function if exists public.stornuj_fakturu(bigint);
 
 -- PRAVIDLO: pred exportom do POHODY musí účtovník faktúru skontrolovať v náhľade a označiť (zapíše sa kto a kedy).
