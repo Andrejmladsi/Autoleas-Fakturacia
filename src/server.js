@@ -471,7 +471,7 @@ async function navrhDavky(mesiac) {
   ]);
   const sadzbaSk = Number(n.dph_sadzba);
   const zmIds = [...new Set(polozky.map((x) => x.zmluva_id))];
-  const zmluvyInfo = zmIds.length ? await db.vyber('zmluvy', `id=in.(${zmIds.join(',')})&select=id,rezim_dph,splatnost_dni,fakturacia`) : [];
+  const zmluvyInfo = zmIds.length ? await db.vyber('zmluvy', `id=in.(${zmIds.join(',')})&select=id,rezim_dph,splatnost_dni,fakturacia,datum_do`) : [];
   const rezimy = Object.fromEntries(zmluvyInfo.map((z) => [z.id, z.rezim_dph]));
   const splatnostZmluvy = Object.fromEntries(zmluvyInfo.map((z) => [z.id, z.splatnost_dni]));
   const sadzbaPre = (zid) => (rezimy[zid] && rezimy[zid] !== 'standard' ? 0 : sadzbaSk);
@@ -496,6 +496,16 @@ async function navrhDavky(mesiac) {
     const zaklad = r2(x.rozdiel), dph = dphZo(zaklad, sadzbaPre(x.zmluva_id));
     const pol = { ...x, zaklad, dph, spolu: r2(zaklad + dph) };
     if (x.po_lehote && sVcasnou.has(x.zmluva_id)) pol.pripocitana = true;
+    if (x.po_lehote && !pol.pripocitana) {
+      // V ktorej dávke sa zmeškaná položka pripočíta: najbližšia faktúra zmluvy je v dávke za ďalší mesiac
+      // (vopred: faktúra za ďalší mesiac, za uplynulý mesiac: faktúra za tento mesiac). Ak zmluva skončí skôr, ďalšia faktúra nebude.
+      const zm = zmluvyInfo.find((z) => z.id === x.zmluva_id) || {};
+      const m = new Date(`${mesiac.slice(0, 7)}-01T12:00:00`);
+      const dalsiMesiac = new Date(m.getFullYear(), m.getMonth() + 1, 1, 12).toISOString().slice(0, 10);
+      const zaciatokDalsej = x.fakturacia === 'vopred' ? dalsiMesiac : `${mesiac.slice(0, 7)}-01`;
+      pol.dalsia_davka = !zm.datum_do || zm.datum_do >= zaciatokDalsej ? dalsiMesiac : null;
+      pol.dalsie_obdobie = zaciatokDalsej;
+    }
     (x.po_lehote && !pol.pripocitana ? doc.blokovane : doc.polozky).push(pol);
   }
   const zoznam = [...doklady.values()].map((doc) => {

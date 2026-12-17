@@ -756,9 +756,14 @@ stranky.davka = async () => {
       pomoc: 'Faktúru vystavte bežne. Pred odoslaním preverte, či sa má poslať ako e-faktúra.',
     }) : ''}
     ${blokovane.length ? upozornenie({ typ: 'cervena',
-      text: `<b>${blokovane.length === 1 ? '1 zmeškaná položka čaká' : `${blokovane.length} zmeškané položky čakajú`} na najbližšiu faktúru</b> <span class="upoz-pozn">· uplynula lehota 15 dní od dodania</span>`,
-      polozky: blokovane.map((b) => `<b>${esc(b.zmluva_cislo)}</b> ${esc(b.auto)} <span class="tlmene">· ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)}</span>`),
-      pomoc: 'So starým dátumom sa už nevystavuje. Položka sa pripočíta k najbližšej faktúre tej istej zmluvy (faktúra za dva mesiace, uvedené v texte). Zmluvu fakturovanú vopred môžete vyfakturovať aj v dávke za budúci mesiac.',
+      text: `<b>${blokovane.length === 1 ? '1 zmeškaná položka čaká' : `${blokovane.length} zmeškané položky čakajú`} na najbližšiu faktúru</b> <span class="upoz-pozn">· ${(() => { const m = [...new Set(blokovane.map((b) => b.dalsia_davka))]; return m.length === 1 && m[0] ? `pripočíta sa sama v dávke za ${mesiacText(m[0])}, teraz netreba nič robiť` : 'uplynula lehota 15 dní od dodania'; })()}</span>`,
+      polozky: blokovane.map((b) => `<a href="#davka" data-detail="${b.zmluva_id}" title="Otvoriť detail zmluvy"><b>${esc(b.zmluva_cislo)}</b></a> ${esc(b.odberatel)} · ${esc(b.auto)} ${esc(b.ecv || '')}
+        <span class="tlmene">· za ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)} bez DPH</span>
+        <div class="zmeskana-co">${b.dalsia_davka
+          ? `<b>Teraz netreba nič robiť.</b> Položka sa sama pridá k faktúre tejto zmluvy za ${mesiacKratko(b.dalsie_obdobie)} v <b>dávke za ${mesiacText(b.dalsia_davka)}</b> (jedna faktúra za ${mesiacKratko(b.mesiac)} aj ${mesiacKratko(b.dalsie_obdobie)}). Potom toto upozornenie zmizne.
+             ${b.dalsia_davka !== d.mesiac ? `<button class="male" data-mesiac="${b.dalsia_davka}">Pozrieť dávku za ${mesiacText(b.dalsia_davka)} →</button>` : ''}`
+          : '<b>Zmluva už ďalšiu faktúru mať nebude.</b> Dohodnite s účtovníčkou, ako túto sumu vyfakturovať (napr. ručne v POHODE).'}</div>`),
+      pomoc: 'Faktúra so starým dátumom dodania sa už vystaviť nedá (lehota 15 dní). Preto sa zmeškaná položka pripočíta k najbližšej faktúre tej istej zmluvy a v texte faktúry bude uvedené, za ktoré mesiace je.',
     }) : ''}
     <div class="karta">
       <div class="nv-toolbar"><h2 style="margin:0">Navrhnuté doklady (${pripravene.length})</h2><span class="spacer"></span>
