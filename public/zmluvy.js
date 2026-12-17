@@ -10,7 +10,7 @@ const mesiacKratko = (iso) => (iso ? `${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '
 const posunMesiac = (iso, n) => { const d = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
 const FAKTURACIA = { vopred: ['Vopred (začiatkom mesiaca)', 's-modry'], pozadu: ['Za uplynulý mesiac', 's-oranzovy'] };
 const FAKTURACIA_KRATKO = { vopred: ['Vopred', 's-modry'], pozadu: ['Za uplynulý mesiac', 's-oranzovy'] };
-const STAV_ZMLUVY = { aktivna: ['Aktívna', 's-zeleny'], pripravena: ['Začne ' , 's-modry'], ukoncena: ['Ukončená', 's-sivy'] };
+const STAV_ZMLUVY = { aktivna: ['Aktívna', 's-zeleny'], pripravena: ['Začne ' , 's-modry'], ukoncena: ['Ukončená', 's-sivy'], predcasne_ukoncena: ['Predčasne ukončená', 's-oranzovy'] };
 const DRUH = {
   faktura: ['Nájom', 's-modry'],
   douctovanie: ['Doúčtovanie', 's-oranzovy'],
@@ -58,6 +58,7 @@ stranky.zmluvy = async () => {
   const filtre = {
     aktivne: ['Aktívne', (z) => z.stav === 'aktivna'],
     pripravene: ['Začínajú neskôr', (z) => z.stav === 'pripravena'],
+    predcasne: ['Predčasne ukončené', (z) => z.stav === 'predcasne_ukoncena'],
     ukoncene: ['Ukončené', (z) => z.stav === 'ukoncena'],
     vsetky: ['Všetky', () => true],
   };
@@ -66,7 +67,7 @@ stranky.zmluvy = async () => {
     <div class="hlavicka"><div><h1>Zmluvy</h1><div class="podnadpis">Dlhodobý nájom s mesačnou fakturáciou. Zmeny sa robia dodatkami a premietnu sa do najbližšej fakturačnej dávky.</div></div>
       <div><button class="tl-zmena" id="zmena-vozidla">↩ Vrátenie / zmena vozidla</button> <button id="register-zmluv" title="Všetky PDF zmlúv v jednom ZIP súbore s jednotnými názvami">⬇ Stiahnuť register zmlúv</button> <a class="tlacidlo" href="#davka">Fakturačná dávka →</a> <button class="hlavne" id="nova">+ Nová zmluva</button></div></div>
     ${(() => {
-      const bez = vsetky.filter((z) => !z.podpisana && z.stav !== 'ukoncena');
+      const bez = vsetky.filter((z) => !z.podpisana && z.stav !== 'ukoncena' && z.stav !== 'predcasne_ukoncena');
       if (!bez.length) return '';
       return upozornenie({
         text: `<b>${bez.length === 1 ? '1 zmluva' : `${bez.length} ${bez.length < 5 ? 'zmluvy' : 'zmlúv'}`} bez podpísaného PDF</b>`,
@@ -80,8 +81,8 @@ stranky.zmluvy = async () => {
       <tbody>${riadky.map((z) => `<tr>
         <td><a href="#zmluvy" data-detail="${z.id}"><b>${esc(z.cislo)}</b></a>${z.pocet_dodatkov ? `<div class="tlmene">${z.pocet_dodatkov} ${z.pocet_dodatkov === 1 ? 'dodatok' : z.pocet_dodatkov < 5 ? 'dodatky' : 'dodatkov'}</div>` : ''}</td>
         <td><b class="vaha-500">${esc(z.odberatel)}</b>${z.poznamka ? `<div class="tlmene orez" style="max-width:220px" title="${esc(z.poznamka)}">${esc(z.poznamka)}</div>` : ''}</td>
-        <td class="nowrap">${esc(z.auta_text || '—')}<div class="tlmene">${z.pocet_aut} ${z.pocet_aut === 1 ? 'auto' : z.pocet_aut >= 2 && z.pocet_aut <= 4 ? 'autá' : 'áut'}</div></td>
-        <td class="nowrap">${datum(z.datum_od)}<div class="tlmene">${z.datum_do ? `do ${datum(z.datum_do)}` : 'na dobu neurčitú'}</div></td>
+        <td class="nowrap">${esc(z.auta_text || '—')}<div class="tlmene">${z.pocet_aut} ${z.pocet_aut === 1 ? 'auto' : z.pocet_aut >= 2 && z.pocet_aut <= 4 ? 'autá' : 'áut'}</div>${z.vratene_auta ? `<div class="vratene-auta" title="Tieto autá boli vrátené skôr, zmluva pokračuje s ostatnými">↩ vrátené: ${esc(z.vratene_auta)}</div>` : ''}</td>
+        <td class="nowrap">${datum(z.datum_od)}<div class="tlmene">${z.predcasne_ukoncena_k ? `<b style="color:var(--oranzova)">ukončená ${datum(z.predcasne_ukoncena_k)}</b>` : z.datum_do ? `do ${datum(z.datum_do)}` : 'na dobu neurčitú'}</div></td>
         <td>${stitok(FAKTURACIA_KRATKO[z.fakturacia])}<div class="tlmene nowrap">vyfakturované do ${z.vyfakturovane_do ? mesiacKratko(z.vyfakturovane_do) : '—'}</div></td>
         <td class="cislo">${eur(z.mesacne_spolu)}</td>
         <td><div class="stitky">${stavZmluvy(z)}${stavPodpisu(z)}</div></td>
@@ -303,7 +304,7 @@ async function detailZmluvy(id) {
   const vratenia = d.dodatky.filter((x) => x.typ === 'skorsie_vratenie');
   const otvorene = d.auta.filter((u) => !u.datum_do || u.datum_do >= dnesD || u.datum_do >= (z.datum_do || u.datum_do));
   const rozpis = d.rozpis.slice().reverse();
-  const telo = `
+  const telo = `${z.stav === 'predcasne_ukoncena' ? `<div class="predcasne-banner"><b>Zmluva je predčasne ukončená ${z.predcasne_ukoncena_k >= dnesD ? 'k' : ''} ${datum(z.predcasne_ukoncena_k)}</b> – všetky autá boli vrátené. Ďalšie mesiace sa už fakturovať nebudú; ak bol mesiac vyfakturovaný vopred, dávka pripraví dobropis za nevyužité dni.</div>` : ''}
     <div class="zm-hlavicka">
       <div><div class="tlmene">Odberateľ</div><b>${esc(z.odberatel)}</b></div>
       <div><div class="tlmene">Termín</div><b>${terminZmluvy(z)}</b></div>
@@ -393,7 +394,8 @@ async function detailZmluvy(id) {
       } }]),
       { text: 'Upraviť číslo a poznámku', akcia: async (ctx) => { ctx.zavri(true); upravZmluvu(z); } },
       { text: 'História', akcia: async () => oknoHistorie('zmluvy', z.id) },
-      { text: 'Zavrieť', trieda: 'hlavne' },
+      { text: 'Zavrieť' },
+      { text: 'Uložiť zmeny', trieda: 'hlavne', akcia: async () => ulozZmeny() },
     ],
   });
   const el = posledneOkno();
@@ -445,38 +447,70 @@ async function detailZmluvy(id) {
       obnovRezimDph(w, o, dni); $('[name=rezim_dph]', w).onchange = () => obnovRezimDph(w, o, dni);
     });
   }, 50));
-  $('#zm-podpis', el).onchange = async (e) => {
-    if (!pracuje()) { e.target.checked = !e.target.checked; return; }
-    try {
-      await api(`/zmluvy/${z.id}/podpis`, { method: 'POST', body: { podpisana: e.target.checked } });
-      hlasenie(e.target.checked ? `Zmluva ${z.cislo} je označená ako podpísaná.` : `Označenie podpisu zmluvy ${z.cislo} bolo zrušené.`, 'ok');
-      obnov();
-    } catch (err) { e.target.checked = !e.target.checked; hlasenie(err.message, 'chyba'); }
+  // Podpis a PDF sa neukladajú hneď: zmeny sa zapíšu až tlačidlom „Uložiť zmeny“ (Andrej 17.12.2026).
+  const zmeny = { podpis: null, podpisDodatkov: {}, pdfZmluvy: [], pdfDodatkov: {} };
+  const tlUlozit = [...el.querySelectorAll('.okno-pata button')].find((x) => x.textContent === 'Uložiť zmeny');
+  const info = document.createElement('span');
+  info.className = 'neulozene-info';
+  el.querySelector('.okno-pata').prepend(info);
+  el._neulozene = () => pocetZmien() > 0;
+  const pocetZmien = () => (zmeny.podpis !== null ? 1 : 0) + Object.keys(zmeny.podpisDodatkov).length + zmeny.pdfZmluvy.length
+    + Object.values(zmeny.pdfDodatkov).reduce((s2, x) => s2 + x.length, 0);
+  const oznacZmeny = () => {
+    const n = pocetZmien();
+    tlUlozit.disabled = !n;
+    info.textContent = n ? `Neuložené zmeny: ${n}` : 'Podpis a PDF sa uložia až tlačidlom Uložiť zmeny.';
+    info.classList.toggle('su-zmeny', Boolean(n));
+    el.classList.toggle('ma-neulozene', Boolean(n));
   };
-  $('#zm-pdf-novy', el).onchange = async (e) => {
-    if (!pracuje()) return;
-    try { await nahrajPdf(z.id, e.target.files[0]); hlasenie('PDF bolo priložené.', 'ok'); obnov(); } catch (err) { hlasenie(err.message, 'chyba'); }
+  const zoznamSuborov = (kam, subory) => {
+    let box = kam.querySelector('.cakajuce-pdf');
+    if (!box) { box = document.createElement('span'); box.className = 'cakajuce-pdf'; kam.appendChild(box); }
+    box.innerHTML = subory.map((f) => `<span class="neulozene">📎 ${esc(f.name)} – čaká na uloženie</span>`).join(' ');
+  };
+  $('#zm-podpis', el).onchange = (e) => {
+    zmeny.podpis = e.target.checked === Boolean(z.podpisana) ? null : e.target.checked;
+    e.target.closest('label').classList.toggle('neulozene', zmeny.podpis !== null);
+    oznacZmeny();
+  };
+  $('#zm-pdf-novy', el).onchange = (e) => {
+    zmeny.pdfZmluvy.push(...e.target.files); e.target.value = '';
+    zoznamSuborov(e.target.closest('.zm-pdf'), zmeny.pdfZmluvy); oznacZmeny();
   };
   el.querySelectorAll('[data-pdf-dodatku]').forEach((inp) => {
-    inp.onchange = async (e) => {
-      if (!pracuje()) return;
-      try { await nahrajPdf(z.id, e.target.files[0], inp.dataset.pdfDodatku); hlasenie('PDF bolo priložené.', 'ok'); obnov(); } catch (err) { hlasenie(err.message, 'chyba'); }
+    inp.onchange = (e) => {
+      const k = inp.dataset.pdfDodatku;
+      (zmeny.pdfDodatkov[k] = zmeny.pdfDodatkov[k] || []).push(...e.target.files); e.target.value = '';
+      zoznamSuborov(inp.closest('.zm-dodatok-pdf'), zmeny.pdfDodatkov[k]); oznacZmeny();
     };
   });
   el.querySelectorAll('[data-podpis-dodatku]').forEach((ch) => {
-    ch.onchange = async (e) => {
-      if (!pracuje()) { e.target.checked = !e.target.checked; return; }
-      try {
-        await api(`/dodatky/${ch.dataset.podpisDodatku}/podpis`, { method: 'POST', body: { podpisany: e.target.checked } });
-        hlasenie(e.target.checked ? 'Dodatok je označený ako podpísaný.' : 'Označenie podpisu dodatku bolo zrušené.', 'ok');
-        obnov();
-      } catch (err) { e.target.checked = !e.target.checked; hlasenie(err.message, 'chyba'); }
+    const povodne = ch.checked;
+    ch.onchange = (e) => {
+      if (e.target.checked === povodne) delete zmeny.podpisDodatkov[ch.dataset.podpisDodatku];
+      else zmeny.podpisDodatkov[ch.dataset.podpisDodatku] = e.target.checked;
+      e.target.closest('label').classList.toggle('neulozene', e.target.checked !== povodne);
+      oznacZmeny();
     };
   });
+  async function ulozZmeny() {
+    if (!pracuje()) return;
+    if (!pocetZmien()) return;
+    // najprv PDF (podpis sa dá označiť až s priloženým PDF), potom podpisy
+    for (const f of zmeny.pdfZmluvy) await nahrajPdf(z.id, f);
+    zmeny.pdfZmluvy = [];
+    for (const [id, subory] of Object.entries(zmeny.pdfDodatkov)) { for (const f of subory) await nahrajPdf(z.id, f, id); delete zmeny.pdfDodatkov[id]; }
+    if (zmeny.podpis !== null) { await api(`/zmluvy/${z.id}/podpis`, { method: 'POST', body: { podpisana: zmeny.podpis } }); zmeny.podpis = null; }
+    for (const [id, v] of Object.entries(zmeny.podpisDodatkov)) { await api(`/dodatky/${id}/podpis`, { method: 'POST', body: { podpisany: v } }); delete zmeny.podpisDodatkov[id]; }
+    hlasenie(`Zmeny zmluvy ${z.cislo} boli uložené.`, 'ok');
+    obnov();
+  }
+  oznacZmeny();
   el.querySelectorAll('[data-zmaz-pdf]').forEach((b) => {
     b.onclick = async () => {
       if (!pracuje()) return;
-      if (!(await potvrd('Zmazať PDF', 'Naozaj zmazať priložené PDF zmluvy?', 'Zmazať', 'nebezpecne'))) return;
+      if (pocetZmien()) return hlasenie('Najprv uložte alebo zrušte neuložené zmeny (tlačidlo Uložiť zmeny).', 'chyba');
+      if (!(await potvrd('Zmazať PDF', 'Naozaj zmazať priložené PDF?', 'Zmazať', 'nebezpecne'))) return;
       try { await api(`/prilohy/${b.dataset.zmazPdf}`, { method: 'DELETE' }); hlasenie('PDF bolo zmazané.', 'ok'); obnov(); } catch (err) { hlasenie(err.message, 'chyba'); }
     };
   });

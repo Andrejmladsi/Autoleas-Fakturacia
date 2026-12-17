@@ -330,3 +330,12 @@ button.tl-zmena:hover { background: #fde68a; }
 .zv-riadok[hidden] { display: none; }
 .zv-tlacidla { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .zv-tlacidla button { padding: 5px 10px; font-size: 13px; }
+
+/* Neuložené zmeny v detaile zmluvy (verzia 23) */
+.okno-pata .neulozene-info { margin-right: auto; font-size: 12.5px; color: var(--text-2); align-self: center; }
+.okno-pata .neulozene-info.su-zmeny { color: var(--oranzova); font-weight: 600; }
+.neulozene { background: var(--oranzova-bg); color: var(--oranzova); border-radius: 6px; padding: 1px 6px; font-size: 12.5px; }
+label.neulozene { padding: 2px 8px; }
+.cakajuce-pdf { display: inline-flex; gap: 6px; flex-wrap: wrap; margin-left: 6px; }
+.vratene-auta { font-size: 12px; color: var(--oranzova); font-weight: 600; margin-top: 2px; }
+.predcasne-banner { background: var(--oranzova-bg); border: 1px solid #fcd34d; color: #7c4a03; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13.5px; }

@@ -82,6 +82,40 @@ async function vies(dic) {
 }
 
 // IČ DPH z ľubovoľnej krajiny EÚ (napr. CZ12345678, DE123456789). Grécko má predponu EL.
+// Rozdelenie adresy z VIES na ulicu, mesto a PSČ. Formát sa v krajinách líši
+// (riadky alebo čiarky, PSČ pred/za mestom), preto je to najlepší odhad – účtovník ho môže upraviť.
+const PSC_KRAJINY = {
+  CZ: '\\d{3} ?\\d{2}', SK: '\\d{3} ?\\d{2}', SE: '\\d{3} ?\\d{2}', GR: '\\d{3} ?\\d{2}', EL: '\\d{3} ?\\d{2}',
+  PL: '\\d{2}-\\d{3}', PT: '\\d{4}-\\d{3}', NL: '\\d{4} ?[A-Z]{2}', IE: '[AC-FHKNPRTV-Y]\\d[\\dW] ?[0-9AC-FHKNPRTV-Y]{4}',
+  MT: '[A-Z]{3} ?\\d{4}', LV: 'LV-?\\d{4}', LT: 'LT-?\\d{5}', CY: '\\d{4}', AT: '\\d{4}', BE: '\\d{4}', BG: '\\d{4}',
+  DK: '\\d{4}', HU: '\\d{4}', LU: '(?:L-)?\\d{4}', SI: '(?:SI-)?\\d{4}', DE: '\\d{5}', FR: '\\d{5}', IT: '\\d{5}',
+  ES: '\\d{5}', FI: '\\d{5}', HR: '\\d{5}', EE: '\\d{5}', RO: '\\d{6}', XI: '[A-Z]{1,2}\\d[A-Z\\d]? ?\\d[A-Z]{2}',
+};
+function rozdelAdresu(adresa, krajina) {
+  const text = String(adresa || '').replace(/\r/g, '').trim();
+  if (!text) return {};
+  const cisti = (x) => String(x || '').replace(/\s+/g, ' ').replace(/^[\s,;-]+|[\s,;-]+$/g, '').trim();
+  let casti = text.split('\n').map(cisti).filter(Boolean);
+  if (casti.length === 1) casti = casti[0].split(',').map(cisti).filter(Boolean);
+  if (casti.length === 1) return { ulica: casti[0] };
+  const vzor = new RegExp(`(?:^|[\\s,])(?:${krajina}-)?(${PSC_KRAJINY[krajina] || '\\d{4,6}'})(?=$|[\\s,])`, 'i');
+  // PSČ hľadáme od posledného riadku (býva pri meste)
+  for (let i = casti.length - 1; i >= 1; i--) {
+    const m = casti[i].match(vzor);
+    if (!m) continue;
+    let mesto = cisti(casti[i].replace(m[0], ' '));
+    let ulica = casti.slice(0, i).join(', ');
+    // ak je za riadkom s PSČ ešte riadok, je to zvyčajne mesto (napr. IE: „DUBLIN 2“ za Eircode)
+    if (!mesto && i < casti.length - 1) mesto = casti[i + 1];
+    // PSČ samostatne na konci: mesto je predchádzajúca časť (HU „BUDAPEST\n1062“, IE „…, DUBLIN 18, D18 P521“)
+    if (!mesto && i >= 2) { mesto = casti[i - 1]; ulica = casti.slice(0, i - 1).join(', '); }
+    mesto = mesto.replace(/\s+\(?[A-Z]{2}\)?$/, (x) => (krajina === 'IT' ? '' : x)).trim(); // IT: provincia „RM“
+    return { ulica, mesto, psc: m[1].toUpperCase().replace(/^(LV|LT|L|SI)-?/, (x, k) => `${k}-`) };
+  }
+  // bez PSČ: posledná časť je mesto (napr. „…, BARROW STREET, DUBLIN 4“)
+  return { ulica: casti.slice(0, -1).join(', '), mesto: casti[casti.length - 1] };
+}
+
 async function overIcDph(icDph) {
   const t = String(icDph || '').replace(/[\s.-]/g, '').toUpperCase();
   const m = t.match(/^([A-Z]{2})([0-9A-Z]{2,13})$/);
@@ -96,6 +130,7 @@ async function overIcDph(icDph) {
     platne: Boolean(v.isValid), ic_dph: t, krajina: m[1] === 'EL' ? 'GR' : m[1],
     nazov: v.name && v.name !== '---' ? v.name : null,
     adresa: v.address && v.address !== '---' ? v.address : null,
+    ...(v.address && v.address !== '---' ? { adresa_casti: rozdelAdresu(v.address, m[1] === 'EL' ? 'GR' : m[1]) } : {}),
     overene: v.isValid ? new Date().toISOString() : null,
   };
 }
@@ -210,4 +245,4 @@ async function hladajAdresu(text) {
   return { adresy };
 }
 
-module.exports = { vyhladaj, overEfakturu, peppolId, overIcDph, hladajAdresu };
+module.exports = { vyhladaj, overEfakturu, peppolId, overIcDph, hladajAdresu, rozdelAdresu };

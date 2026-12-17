@@ -407,7 +407,7 @@ trasa('GET', '/api/register-zmluv', async () => {
     }
     if (!auta.length) auta.push('bez auta');
     const koniec = z.datum_do ? `do ${datumSk(z.datum_do)}` : 'neurčito';
-    const priecinok = z.stav === 'ukoncena' ? `${koren}/Ukončené zmluvy` : koren;
+    const priecinok = ['ukoncena', 'predcasne_ukoncena'].includes(z.stav) ? `${koren}/Ukončené zmluvy` : koren;
     const vsetky = pdf.map((x, i) => ({ id: x.id, pripona: pdf.length > 1 ? `, PDF ${i + 1} z ${pdf.length}` : '' }));
     for (const x of pdfDodatkov) {
       const rovnake = pdfDodatkov.filter((y) => y.dodatok_id === x.dodatok_id);

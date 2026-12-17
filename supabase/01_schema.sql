@@ -1307,7 +1307,11 @@ language sql stable set search_path = public as $$
     select z.id as zmluva_id, z.cislo as zmluva_cislo, z.odberatel_id, z.odberatel_nazov as odberatel, z.fakturacia,
            u.id as usek_id, u.auto_id, a.znacka || ' ' || a.model as auto, coalesce(u.ecv_v_case, a.ecv) as ecv, a.vin,
            u.mesacna_cena, mes.mesiac, n.obdobie_od, n.obdobie_do, n.dni, n.cely_mesiac, n.denna,
-           n.suma as narok, coalesce(fakt.suma, 0) as vyfakturovane, n.suma - coalesce(fakt.suma, 0) as rozdiel,
+           n.suma as narok, coalesce(fakt.suma, 0) as vyfakturovane,
+           -- Centový rozdiel zo zaokrúhlenia sa neopravuje: staršie faktúry sa počítali ako zaokrúhlená denná cena × dni
+           -- (napr. 33,33 × 16 = 533,28 namiesto 533,33). Skutočná zmena je vždy aspoň jeden deň (cena / 30).
+           case when fakt.suma is not null and abs(n.suma - fakt.suma) < least(0.16, u.mesacna_cena / 60)
+                then 0 else n.suma - coalesce(fakt.suma, 0) end as rozdiel,
            d.poradie as dodatok_poradie, d.popis as dodatok_popis, ob.koniec as koniec_obdobia, u.typ_obdobia
       from mes
       join u on u.id = mes.usek_id
@@ -1931,7 +1935,9 @@ select
      select auto_id from public.zmluvy_vozidla where current_date >= datum_od and (datum_do is null or current_date <= datum_do)) x) as auta_prenajate_dnes,
   (select count(distinct auto_id) from public.zmluvy_vozidla
      where current_date >= datum_od and (datum_do is null or current_date <= datum_do)) as auta_na_zmluvach_dnes,
-  (select count(*) from public.zmluvy where datum_od <= current_date and (datum_do is null or datum_do >= current_date)) as zmluvy_aktivne,
+  (select count(*) from public.zmluvy zz where datum_od <= current_date and (datum_do is null or datum_do >= current_date)
+     -- bez predčasne ukončených (posledné auto vrátené skôr)
+     and not exists (select 1 from public.dodatky d where d.zmluva_id = zz.id and d.typ = 'skorsie_vratenie' and d.ucinnost = zz.datum_do)) as zmluvy_aktivne,
   (select count(*) from public.zmluvy where not podpisana and (datum_do is null or datum_do >= current_date)) as zmluvy_bez_podpisu,
   (select count(*) from public.odberatelia) as odberatelia,
   (select count(*) from public.odberatelia where efaktura = 'prijima') as odberatelia_efaktura,
@@ -1951,8 +1957,16 @@ create view public.v_zmluvy with (security_invoker = true) as
 select z.*,
        o.nazov as odberatel, o.typ as odberatel_typ,
        case when z.datum_od > current_date then 'pripravena'
+            -- Predčasne ukončená (verzia 23): posledné auto zmluvy bolo vrátené skôr (zápis Vrátenie vozidla)
+            when pk.datum is not null then 'predcasne_ukoncena'
             when z.datum_do is not null and z.datum_do < current_date then 'ukoncena'
             else 'aktivna' end as stav,
+       pk.datum as predcasne_ukoncena_k,
+       -- autá vrátené skôr, zmluva pokračuje s ostatnými
+       (select string_agg(coalesce(u.ecv_v_case, a.ecv, a.vin) || ' (' || to_char(u.datum_do, 'DD.MM.YYYY') || ')', ', ' order by u.datum_do)
+          from public.zmluvy_vozidla u join public.auta a on a.id = u.auto_id
+          join public.dodatky d on d.id = u.zmena_dodatok_id and d.typ = 'skorsie_vratenie'
+         where u.zmluva_id = z.id and pk.datum is null) as vratene_auta,
        (select count(*) from public.zmluvy_vozidla u where u.zmluva_id = z.id
           and u.datum_od <= greatest(current_date, z.datum_od) and (u.datum_do is null or u.datum_do >= current_date)) as pocet_aut,
        (select coalesce(sum(u.mesacna_cena), 0) from public.zmluvy_vozidla u where u.zmluva_id = z.id
@@ -1969,7 +1983,14 @@ select z.*,
        pu.meno as vytvoril
   from public.zmluvy z
   join public.odberatelia o on o.id = z.odberatel_id
-  left join public.pouzivatelia pu on pu.id = z.vytvoril_id;
+  left join public.pouzivatelia pu on pu.id = z.vytvoril_id
+  left join lateral (
+    select max(u.datum_do) as datum from public.zmluvy_vozidla u
+     where u.zmluva_id = z.id
+    having count(*) > 0 and bool_and(u.datum_do is not null)
+       and max(u.datum_do) = max(u.datum_do) filter (where exists (
+             select 1 from public.dodatky d where d.id = u.zmena_dodatok_id and d.typ = 'skorsie_vratenie'))
+  ) pk on true;
 
 create view public.v_zmluvy_vozidla with (security_invoker = true) as
 select u.*, a.vin, a.ecv as ecv_teraz, a.znacka, a.model,

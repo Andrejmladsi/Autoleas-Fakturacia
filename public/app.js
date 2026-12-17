@@ -189,10 +189,27 @@ function okno({ nadpis, telo, tlacidla = [] }) {
       <div class="okno-pata"></div></div>`;
     const pata = $('.okno-pata', p);
     const zavri = (v) => { p.remove(); document.removeEventListener('keydown', klaves); resolve(v); };
-    const klaves = (e) => { if (e.key === 'Escape' && [...document.querySelectorAll('.prekrytie')].pop() === p) zavri(null); };
+    // Formulár so zmenenými údajmi sa nezavrie bez opýtania (údaje sa ukladajú iba tlačidlom Uložiť).
+    let zmenene = false;
+    const ukladaciForm = tlacidla.some((t) => t.akcia && t.trieda === 'hlavne');
+    p.addEventListener('input', (e) => { if (!e.target.closest('.hladat, .zv-hladat')) zmenene = true; });
+    p.addEventListener('change', (e) => { if (!e.target.closest('.hladat, .zv-hladat')) zmenene = true; });
+    p._neulozene = () => ukladaciForm && zmenene;
+    let pyta = false;
+    const zavriPouzivatel = async () => {
+      if (pyta) return;
+      if (p._neulozene()) {
+        pyta = true;
+        const ok = await potvrd('Neuložené zmeny', 'Zadané údaje ešte nie sú uložené. Zavrieť okno bez uloženia?', 'Zavrieť bez uloženia', 'nebezpecne');
+        pyta = false;
+        if (!ok) return;
+      }
+      zavri(null);
+    };
+    const klaves = (e) => { if (e.key === 'Escape' && [...document.querySelectorAll('.prekrytie')].pop() === p) zavriPouzivatel(); };
     document.addEventListener('keydown', klaves);
-    $('.zavriet', p).onclick = () => zavri(null);
-    p.addEventListener('mousedown', (e) => { if (e.target === p) zavri(null); });
+    $('.zavriet', p).onclick = () => zavriPouzivatel();
+    p.addEventListener('mousedown', (e) => { if (e.target === p) zavriPouzivatel(); });
     const ctx = {
       el: p,
       zavri,
@@ -203,7 +220,7 @@ function okno({ nadpis, telo, tlacidla = [] }) {
       b.textContent = t.text;
       if (t.trieda) b.className = t.trieda;
       b.onclick = async () => {
-        if (!t.akcia) return zavri(t.hodnota ?? null);
+        if (!t.akcia) return t.hodnota === undefined ? zavriPouzivatel() : zavri(t.hodnota);
         b.disabled = true;
         try { await t.akcia(ctx); } catch (e) { ctx.chyba(e.message); } finally { b.disabled = false; }
       };
@@ -603,7 +620,7 @@ async function novyPrenajom(existujuci) {
   };
   const promise = okno({
     nadpis: existujuci ? 'Upraviť krátkodobý prenájom' : 'Nový krátkodobý prenájom', telo,
-    tlacidla: [{ text: 'Zrušiť', hodnota: null }, { text: 'Uložiť prenájom', trieda: 'hlavne', akcia: ulozit }],
+    tlacidla: [{ text: 'Zrušiť' }, { text: 'Uložiť prenájom', trieda: 'hlavne', akcia: ulozit }],
   });
   const el = [...document.querySelectorAll('.prekrytie')].pop();
   const sel = $('[name=auto_id]', el), od = $('[name=datum_od]', el), doo = $('[name=datum_do]', el), sadzba = $('#pr-cena', el);
@@ -929,6 +946,10 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
           box.innerHTML = `<div class="vysledok-ok" style="margin-bottom:8px">${stitok(['Platné IČ DPH (VIES)', 's-zeleny'])} ${esc(vies.nazov || '')}${vies.adresa ? `<div class="tlmene">${esc(vies.adresa)}</div>` : ''}</div>`;
           const n = $('[name=nazov]', el); if (n && !n.value && vies.nazov) n.value = vies.nazov;
           const k = $('[name=krajina]', el); if (k && !k.value && vies.krajina) k.value = vies.krajina;
+          // adresa z VIES rozdelená na ulicu, mesto a PSČ (doplní sa iba do prázdnych polí, účtovník ju môže upraviť)
+          const a = vies.adresa_casti || {};
+          const doplnene = ['ulica', 'mesto', 'psc'].filter((pole) => { const i = $(`[name=${pole}]`, el); if (i && !i.value.trim() && a[pole]) { i.value = a[pole]; return true; } return false; });
+          if (vies.adresa) box.insertAdjacentHTML('beforeend', `<div class="tlmene" style="margin:-4px 0 8px">${doplnene.length ? 'Adresa z VIES je doplnená nižšie – skontrolujte ju, formát sa v krajinách líši.' : ''}${!a.psc ? ' VIES neuviedol PSČ, doplňte ho ručne.' : ''}</div>`);
         } else box.innerHTML = `<div class="chyba-box">${esc(vies.chyba || 'IČ DPH nie je platné (VIES). Bez DPH sa takejto firme fakturovať nedá.')}</div>`;
       } catch (e) { $('#vysledok-vies', el).innerHTML = `<div class="chyba-box">${esc(e.message)}</div>`; }
       finally { btnVies.disabled = false; btnVies.textContent = 'Overiť vo VIES'; }
@@ -1590,7 +1611,7 @@ if (ghl) {
   });
   ghl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(ghl._t); hladanyText = ghl.value.trim(); if (location.hash !== '#hladat') location.hash = '#hladat'; else zobraz(); } });
 }
-const STAV_ZMLUVY_TEXT = { aktivna: ['Aktívna', 's-zeleny'], pripravena: ['Začína neskôr', 's-modry'], ukoncena: ['Ukončená', 's-sivy'] };
+const STAV_ZMLUVY_TEXT = { aktivna: ['Aktívna', 's-zeleny'], pripravena: ['Začína neskôr', 's-modry'], ukoncena: ['Ukončená', 's-sivy'], predcasne_ukoncena: ['Predčasne ukončená', 's-oranzovy'] };
 function odkazFaktury(f) {
   return `<a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ' <span class="tlmene">(dobropis)</span>' : ''}${f.stav === 'stornovana' ? ' <span class="tlmene">(stornovaná)</span>' : ''}`;
 }
