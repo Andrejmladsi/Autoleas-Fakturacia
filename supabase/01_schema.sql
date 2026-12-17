@@ -646,7 +646,7 @@ begin
 
   -- PRAVIDLO: vyfakturovaný prenájom sa už nedá meniť (faktúry sa nestornujú, opravuje sa dobropisom v POHODE).
   if tg_op = 'UPDATE' and exists (
-       select 1 from public.faktury f where f.prenajom_id = new.id and f.stav <> 'stornovana')
+       select 1 from public.faktury f where f.prenajom_id = new.id and f.stav = 'vystavena')
      and (new.datum_od, new.datum_do, new.denna_sadzba, new.auto_id, new.odberatel_id, new.stav = 'zruseny', new.rezim_dph, new.cena_typ, new.suma_spolu)
          is distinct from (old.datum_od, old.datum_do, old.denna_sadzba, old.auto_id, old.odberatel_id, old.stav = 'zruseny', old.rezim_dph, old.cena_typ, old.suma_spolu) then
     raise exception 'Prenájom je už vyfakturovaný a nedá sa meniť. Opravu urobte dobropisom v POHODE.';
@@ -675,8 +675,8 @@ begin
   if tg_op = 'DELETE' then
     raise exception 'Faktúru nie je možné zmazať. Použite storno.';
   end if;
-  if (to_jsonb(new) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id')
-     is distinct from (to_jsonb(old) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id') then
+  if (to_jsonb(new) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id' - 'nahradena_fakturou_id')
+     is distinct from (to_jsonb(old) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id' - 'nahradena_fakturou_id') then
     raise exception 'Vystavenú faktúru nie je možné upravovať.';
   end if;
   if old.pohoda_export_id is not null and new.pohoda_export_id is distinct from old.pohoda_export_id then
@@ -684,6 +684,12 @@ begin
   end if;
   if old.stav = 'stornovana' and new.stav <> 'stornovana' then
     raise exception 'Stornovanú faktúru nie je možné obnoviť.';
+  end if;
+  if old.stav = 'nahradena' and (new.stav <> 'nahradena' or new.nahradena_fakturou_id is distinct from old.nahradena_fakturou_id) then
+    raise exception 'Nahradenú faktúru nie je možné obnoviť.';
+  end if;
+  if new.stav = 'nahradena' and old.stav <> 'nahradena' and (old.pohoda_export_id is not null or new.nahradena_fakturou_id is null) then
+    raise exception 'Nahradiť je možné iba faktúru, ktorá ešte nebola exportovaná do POHODY.';
   end if;
   return new;
 end $$;
@@ -891,9 +897,9 @@ begin
   if v_p.stav = 'zruseny' then raise exception 'Zrušený prenájom nie je možné fakturovať.'; end if;
 
   -- PRAVIDLO (dvojitá fakturácia): k prenájmu nesmie existovať platná faktúra.
-  if exists (select 1 from public.faktury where prenajom_id = p_prenajom_id and stav <> 'stornovana') then
+  if exists (select 1 from public.faktury where prenajom_id = p_prenajom_id and stav = 'vystavena') then
     raise exception 'K tomuto prenájmu už existuje faktúra %. Dvojitá fakturácia nie je povolená.',
-      (select cislo from public.faktury where prenajom_id = p_prenajom_id and stav <> 'stornovana');
+      (select cislo from public.faktury where prenajom_id = p_prenajom_id and stav = 'vystavena');
   end if;
 
   -- PRAVIDLO: faktúra sa vystavuje až po vrátení auta (dátum dodania = deň vrátenia).
@@ -1037,7 +1043,7 @@ begin
   if v_p.cena_typ = 'spolu' and p_datum > v_p.datum_do and (p_cena_navyse is null or p_cena_navyse < 0) then
     raise exception 'Prenájom je za dohodnutú sumu. Zadajte cenu za % navyše (bez DPH).', public._dni_text(p_datum - v_p.datum_do);
   end if;
-  select cislo into v_fa from public.faktury where prenajom_id = v_p.id and stav <> 'stornovana';
+  select cislo into v_fa from public.faktury where prenajom_id = v_p.id and stav = 'vystavena';
 
   v_popis := format('Auto vrátené %s (plánovaný návrat %s)', to_char(p_datum, fd), to_char(v_p.datum_do, fd))
           || case when p_datum > v_p.datum_do then ', o ' || public._dni_text(p_datum - v_p.datum_do) || ' neskôr'
@@ -1093,7 +1099,7 @@ begin
   if v_p.cena_typ = 'spolu' and (p_cena_navyse is null or p_cena_navyse < 0) then
     raise exception 'Prenájom je za dohodnutú sumu. Zadajte cenu za % navyše (bez DPH).', public._dni_text(p_datum - v_p.datum_do);
   end if;
-  select cislo into v_fa from public.faktury where prenajom_id = v_p.id and stav <> 'stornovana';
+  select cislo into v_fa from public.faktury where prenajom_id = v_p.id and stav = 'vystavena';
   v_popis := format('Predĺženie prenájmu do %s (pôvodne do %s, +%s)', to_char(p_datum, fd), to_char(v_p.datum_do, fd), public._dni_text(p_datum - v_p.datum_do))
           || case when v_p.cena_typ = 'spolu' then format(', za dni navyše %s € bez DPH', replace(p_cena_navyse::text, '.', ',')) else '' end
           || coalesce('. ' || nullif(trim(p_poznamka), ''), '');
@@ -1130,9 +1136,13 @@ begin
   select * into v_f from public.faktury where id = p_faktura_id for update;
   if not found then raise exception 'Faktúra neexistuje.'; end if;
   if v_f.stav = 'stornovana' then raise exception 'Faktúra je stornovaná.'; end if;
+  if v_f.stav = 'nahradena' then
+    raise exception 'Faktúra % bola nahradená faktúrou % (nebola včas odoslaná do POHODY).', v_f.cislo, (select cislo from public.faktury where id = v_f.nahradena_fakturou_id);
+  end if;
   if v_f.pohoda_export_id is not null then raise exception 'Faktúra % už bola exportovaná do POHODY.', v_f.cislo; end if;
   if p_skontrolovana and v_f.datum_dodania < current_date - 15 then
-    raise exception 'Faktúra % má dátum dodania %, to je viac ako 15 dní pred dneškom (§ 73 zákona o DPH). Do POHODY ju už nie je možné poslať.', v_f.cislo, to_char(v_f.datum_dodania, 'DD.MM.YYYY');
+    raise exception 'Faktúra % má dátum dodania %, to je viac ako 15 dní pred dneškom (§ 73 zákona o DPH). Do POHODY ju už nie je možné poslať.%', v_f.cislo, to_char(v_f.datum_dodania, 'DD.MM.YYYY'),
+      case when v_f.zmluva_id is not null then ' Jej suma sa pripočíta k najbližšej faktúre zmluvy vo fakturačnej dávke.' else '' end;
   end if;
   if p_skontrolovana and v_f.skontrolovana_kedy is not null then return; end if;
   if not p_skontrolovana and v_f.skontrolovana_kedy is null then return; end if;
@@ -1157,9 +1167,9 @@ declare
 begin
   if coalesce(array_length(p_faktury, 1), 0) = 0 then raise exception 'Vyberte aspoň jednu faktúru.'; end if;
   select string_agg(cislo, ', ') into v_zle from public.faktury
-   where id = any(p_faktury) and (pohoda_export_id is not null or stav = 'stornovana');
+   where id = any(p_faktury) and (pohoda_export_id is not null or stav <> 'vystavena');
   if v_zle is not null then
-    raise exception 'Faktúry % už boli exportované alebo sú stornované. Dvojitý export nie je povolený.', v_zle;
+    raise exception 'Faktúry % už boli exportované, nahradené alebo stornované. Dvojitý export nie je povolený.', v_zle;
   end if;
   if (select count(*) from public.faktury where id = any(p_faktury)) <> array_length(p_faktury, 1) then
     raise exception 'Niektorá z vybraných faktúr neexistuje.';
@@ -1287,9 +1297,12 @@ language sql stable set search_path = public as $$
   u as (select u.*, z.horizont, z.obdobie as typ_obdobia, z.datum_od as kotva
           from public.zmluvy_vozidla u join z on z.id = u.zmluva_id),
   fakt as (
+    -- Faktúra, ktorá sa nestihla odoslať do POHODY do 15 dní od dodania, sa nepočíta ako vyfakturovaná:
+    -- jej položky sa ako zmeškané pripočítajú k najbližšej faktúre zmluvy (Andrej 17.12.2026).
     select pf.usek_id, pf.mesiac, sum(pf.zaklad) as suma
-      from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
-     where f.stav <> 'stornovana' and pf.usek_id in (select id from u)
+      from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id, par
+     where f.stav = 'vystavena' and not (f.pohoda_export_id is null and f.datum_dodania < p_den - par.lehota)
+       and pf.usek_id in (select id from u)
      group by pf.usek_id, pf.mesiac
   ),
   mes as (
@@ -1363,7 +1376,7 @@ language sql stable set search_path = public as $$
            case when x.dodatok_poradie > 0 then format(', dodatok č. %s', x.dodatok_poradie) else '' end as dodatok_text,
            -- číslo pôvodnej faktúry za to isté auto a mesiac (dobropis a doúčtovanie ho majú v texte)
            (select string_agg(distinct f.cislo, ', ') from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
-             where pf.usek_id = x.usek_id and pf.mesiac = x.mesiac and f.typ = 'faktura' and f.stav <> 'stornovana') as povodna
+             where pf.usek_id = x.usek_id and pf.mesiac = x.mesiac and f.typ = 'faktura' and f.stav = 'vystavena') as povodna
       from public.navrh_fakturacie(p_mesiac, p_den, p_zmluva_id) x
       join public.zmluvy z on z.id = x.zmluva_id
       cross join lateral public.obdobie_mesiaca(z.obdobie, z.datum_od, x.mesiac) ob
@@ -1476,7 +1489,7 @@ begin
          case when p_den = current_date then now() else p_den + time '08:00' end,
          case when v_doc.dobropis then (
            select max(f.id) from public.faktury f join public.polozky_faktury pf on pf.faktura_id = f.id
-            where f.typ = 'faktura' and f.stav <> 'stornovana' and f.zmluva_id = v_doc.zmluva_id
+            where f.typ = 'faktura' and f.stav = 'vystavena' and f.zmluva_id = v_doc.zmluva_id
               and (pf.usek_id, pf.mesiac) in (select usek_id, mesiac from _navrh where zmluva_id = v_doc.zmluva_id and rozdiel < 0))
          end, v_doc.rezim_dph)
     returning id into v_fid;
@@ -1499,6 +1512,24 @@ begin
       format('%s %s na %s € (zmluva %s, %s, dávka č. %s)',
         case when v_doc.dobropis then 'Vystavený dobropis' else 'Vystavená faktúra' end, v_cislo,
         replace((select spolu from public.faktury where id = v_fid)::text, '.', ','), v_doc.zmluva_cislo, v_o.nazov, v_davka));
+  end loop;
+
+  -- Neodoslané faktúry po lehote, ktorých všetky položky boli teraz vyfakturované znova, sa označia ako nahradené.
+  for v_r in
+    select f.id, f.cislo, f.zmluva_id,
+           (select nf.id from public.faktury nf where nf.davka_id = v_davka and nf.zmluva_id = f.zmluva_id
+             order by (nf.typ = f.typ) desc, nf.id limit 1) as nova_id
+      from public.faktury f
+     where f.stav = 'vystavena' and f.pohoda_export_id is null and f.zmluva_id is not null
+       and f.datum_dodania < p_den - coalesce((v_n ->> 'lehota_fakturacie_dni')::int, 15)
+       and exists (select 1 from public.faktury nf where nf.davka_id = v_davka and nf.zmluva_id = f.zmluva_id)
+       and not exists (select 1 from public.polozky_faktury pf where pf.faktura_id = f.id
+                        and not exists (select 1 from _navrh x where x.usek_id = pf.usek_id and x.mesiac = pf.mesiac))
+  loop
+    update public.faktury set stav = 'nahradena', nahradena_fakturou_id = v_r.nova_id where id = v_r.id;
+    perform public.zapis_historiu('faktury', v_r.id, 'nahradenie',
+      format('Faktúra %s nebola včas odoslaná do POHODY (viac ako 15 dní od dodania). Do POHODY nepôjde, jej položky sa pripočítali k faktúre %s (dávka č. %s).',
+             v_r.cislo, (select cislo from public.faktury where id = v_r.nova_id), v_davka));
   end loop;
 
   update public.fakturacne_davky set pocet_faktur = v_pf, pocet_dobropisov = v_pd,
@@ -1884,7 +1915,10 @@ update public.faktury set stav = 'vystavena' where stav = 'uhradena';
 delete from public.historia where akcia = 'úhrada';
 select set_config('app.bez_historie', '', true);
 alter table public.faktury drop constraint if exists faktury_stav_check;
-alter table public.faktury add constraint faktury_stav_check check (stav in ('vystavena','stornovana'));
+-- 'nahradena' (verzia 30): faktúra zo zmluvy, ktorá sa nestihla odoslať do POHODY do 15 dní od dodania.
+-- Do POHODY nejde, jej položky sa pripočítali k najbližšej faktúre zmluvy (nahradena_fakturou_id).
+alter table public.faktury add constraint faktury_stav_check check (stav in ('vystavena','stornovana','nahradena'));
+alter table public.faktury add column if not exists nahradena_fakturou_id bigint references public.faktury(id);
 alter table public.faktury drop column if exists uhradena_dna;
 
 create view public.v_prenajmy with (security_invoker = true) as
@@ -1900,7 +1934,7 @@ select p.*,
   from public.prenajmy p
   join public.auta a on a.id = p.auto_id
   join public.odberatelia o on o.id = p.odberatel_id
-  left join public.faktury f on f.prenajom_id = p.id and f.stav <> 'stornovana'
+  left join public.faktury f on f.prenajom_id = p.id and f.stav = 'vystavena'
   left join public.pouzivatelia pu on pu.id = p.vytvoril_id;
 
 create view public.v_faktury with (security_invoker = true) as
@@ -1915,8 +1949,12 @@ select f.*,
        pov.cislo as povodna_cislo,
        pu.meno as vystavil,
        pe.davka as pohoda_davka, pe.kedy as pohoda_export_kedy,
-       pk.meno as skontroloval
+       pk.meno as skontroloval,
+       nah.cislo as nahradena_cislo,
+       (f.stav = 'vystavena' and f.pohoda_export_id is null and f.zmluva_id is not null
+        and f.datum_dodania < current_date - coalesce((select hodnota::int from public.nastavenia where kluc = 'lehota_fakturacie_dni'), 15)) as prepadnuta
   from public.faktury f
+  left join public.faktury nah on nah.id = f.nahradena_fakturou_id
   left join public.pouzivatelia pk on pk.id = f.skontroloval_id
   left join public.prenajmy p on p.id = f.prenajom_id
   left join public.auta a on a.id = p.auto_id
@@ -1946,11 +1984,11 @@ select
   (select count(*) from public.prenajmy where stav = 'aktivny' and datum_do < current_date) as prenajmy_po_termine,
   (select count(*) from public.v_prenajmy where stav = 'ukonceny' and faktura_id is null
      and fakturovat_do - current_date <= 3) as prenajmy_lehota_konci,
-  (select count(*) from public.faktury where stav <> 'stornovana' and pohoda_export_id is null) as na_export_pohoda,
-  (select coalesce(sum(spolu),0) from public.faktury where stav <> 'stornovana' and pohoda_export_id is null) as na_export_suma,
-  (select count(*) from public.faktury where stav <> 'stornovana'
+  (select count(*) from public.faktury where stav = 'vystavena' and pohoda_export_id is null) as na_export_pohoda,
+  (select coalesce(sum(spolu),0) from public.faktury where stav = 'vystavena' and pohoda_export_id is null) as na_export_suma,
+  (select count(*) from public.faktury where stav = 'vystavena'
      and date_trunc('month', datum_vystavenia) = date_trunc('month', current_date)) as fakturovane_tento_mesiac_pocet,
-  (select coalesce(sum(spolu),0) from public.faktury where stav <> 'stornovana'
+  (select coalesce(sum(spolu),0) from public.faktury where stav = 'vystavena'
      and date_trunc('month', datum_vystavenia) = date_trunc('month', current_date)) as fakturovane_tento_mesiac;
 
 create view public.v_zmluvy with (security_invoker = true) as
@@ -1979,7 +2017,7 @@ select z.*,
        (select count(*) from public.dodatky d where d.zmluva_id = z.id and not d.podpisany and d.typ <> 'skorsie_vratenie') as dodatky_bez_podpisu,
        (select meno from public.pouzivatelia where id = z.podpisana_oznacil_id) as podpisana_oznacil,
        (select max(pf.mesiac) from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
-          where f.zmluva_id = z.id and f.stav <> 'stornovana' and f.typ = 'faktura') as vyfakturovane_do,
+          where f.zmluva_id = z.id and f.stav = 'vystavena' and f.typ = 'faktura') as vyfakturovane_do,
        pu.meno as vytvoril
   from public.zmluvy z
   join public.odberatelia o on o.id = z.odberatel_id

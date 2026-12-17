@@ -47,12 +47,13 @@ declare
   v_exp bigint;
   v_meno text := (select meno from public.pouzivatelia where id = p_uid);
   v_pocet int := 0;
+  v_predtym text := coalesce(current_setting('app.bez_historie', true), '');
 begin
   perform set_config('app.bez_historie', '1', true);
   for r in
     select datum_vystavenia as dt, array_agg(id order by id) as ids, count(*) as n, sum(spolu) as suma
       from public.faktury
-     where pohoda_export_id is null and stav <> 'stornovana' and id > coalesce(p_od_id, 0)
+     where pohoda_export_id is null and stav = 'vystavena' and id > coalesce(p_od_id, 0)
        and case when p_len_stare then datum_dodania < current_date - 15 else datum_dodania < p_do end
      group by datum_vystavenia order by datum_vystavenia
   loop
@@ -73,7 +74,7 @@ begin
       from public.faktury f where f.id = any(r.ids);
     v_pocet := v_pocet + r.n;
   end loop;
-  perform set_config('app.bez_historie', '0', true);
+  perform set_config('app.bez_historie', v_predtym, true);
   return v_pocet;
 end $$;
 
@@ -266,6 +267,8 @@ begin
     if r.druh = 1 then
       v_fid := public._vystav_fakturu(r.id, r.dt, case when r.id % 3 = 0 then u2 else u1 end);
     else
+      -- predchádzajúce faktúry boli exportované do POHODY včas (inak by ich dávka považovala za neodoslané)
+      perform public._demo_oznac_exportovane(r.dt - 15, u3);
       perform public._vystav_davku(r.dt, r.dt, u2, array[z1, z2, z3, z4, z6, z10, z11, z13, z14, z15]);
     end if;
   end loop;
@@ -338,7 +341,7 @@ begin
   -- faktúry s dodaním pred viac ako 10 dňami sú už v POHODE (exportované v deň vystavenia),
   -- novšie čakajú na export; vystavené za posledný týždeň ešte aj na kontrolu
   update public.faktury set skontrolovana_kedy = datum_vystavenia + time '09:00', skontroloval_id = u3
-   where stav <> 'stornovana' and datum_vystavenia < current_date - 7;
+   where stav = 'vystavena' and datum_vystavenia < current_date - 7;
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   select f.skontrolovana_kedy, f.skontroloval_id, pu.meno, 'faktury', f.id, 'kontrola',
          format('Faktúra %s skontrolovaná v náhľade, pripravená na export do POHODY', f.cislo)
@@ -434,6 +437,7 @@ begin
 
   -- staršie mesačné dávky iba pre tieto zmluvy (1. deň posledných mesiacov)
   for r in select g::date as dt from generate_series((m - interval '2 months'), m, interval '1 month') g order by 1 loop
+    perform public._demo_oznac_exportovane(r.dt - 15, u, coalesce(v_pred, 0));
     perform public._vystav_davku(r.dt, r.dt, u, array[z10, z11, z13, z14, z15]);
   end loop;
 

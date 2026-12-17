@@ -23,7 +23,7 @@
       const on = r === sadzba;
       return `<tr><td></td><td class="n">${on ? money(f.zaklad) : '0,00'}</td><td class="n">${r}%</td><td class="n">${r === 0 ? '' : on ? money(f.dph) : '0,00'}</td><td class="n">${r === 0 ? '' : on ? money(f.spolu) : '0,00'}</td></tr>`;
     }).join('');
-    const vodoznak = f.stav === 'stornovana' ? '<div class="inv-watermark storno">STORNO</div>' : navrh ? '<div class="inv-watermark">NÁHĽAD</div>' : '';
+    const vodoznak = f.stav === 'stornovana' ? '<div class="inv-watermark storno">STORNO</div>' : f.stav === 'nahradena' ? '<div class="inv-watermark storno">NAHRADENÁ</div>' : navrh ? '<div class="inv-watermark">NÁHĽAD</div>' : '';
     // Číslo z číselného radu Autoleas (rovnaké ako v POHODE), variabilný symbol = číslice z čísla.
     const cisloPohody = /^[A-Za-z]/.test(f.cislo || '') ? f.cislo : '';
     const cislo = cisloPohody ? esc(cisloPohody) : '<span class="inv-num" title="Číslo sa pridelí pri vystavení">••••</span>';

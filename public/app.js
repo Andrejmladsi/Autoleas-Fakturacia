@@ -93,6 +93,8 @@ function lehotaFakturacie(r, dnesD = dnes()) {
 }
 function stavFaktury(f) {
   if (f.stav === 'stornovana') return stitok(['Stornovaná', 's-sivy']);
+  if (f.stav === 'nahradena') return `<span title="Nebola včas odoslaná do POHODY, jej suma je vo faktúre ${esc(f.nahradena_cislo || '')}">${stitok(['Nahradená', 's-sivy'])}</span>`;
+  if (f.prepadnuta) return `<span title="Uplynulo viac ako 15 dní od dodania. Suma sa pripočíta k najbližšej faktúre zmluvy vo fakturačnej dávke.">${stitok(['Neodoslaná včas', 's-cerveny'])}</span>`;
   // Úhrady a splatnosti sleduje POHODA. Tu vidíme iba to, či je doklad už v POHODE.
   if (f.pohoda_davka) return stitok(['V POHODE', 's-zeleny']);
   return stitok(['Na export', 's-modry']);
@@ -689,9 +691,11 @@ async function novyPrenajom(existujuci) {
 const filterF = { q: '', stav: '', typ: '', odberatel: '', vystavene: '', obdobie: '', zoradit: 'datum_desc', zoskupit: '' };
 const mesiacFaktury = (f) => (f.obdobie || f.datum_dodania || '').slice(0, 7); // za aký mesiac (pri prenájme mesiac dodania)
 const STAVY_FAKTUR = {
-  naexport: ['Na export do POHODY', (f) => f.stav !== 'stornovana' && !f.pohoda_davka],
-  nekontrolovane: ['Čaká na kontrolu', (f) => f.stav !== 'stornovana' && !f.pohoda_davka && !f.skontrolovana_kedy],
-  vpohode: ['V POHODE', (f) => f.stav !== 'stornovana' && f.pohoda_davka],
+  naexport: ['Na export do POHODY', (f) => f.stav === 'vystavena' && !f.pohoda_davka && !f.prepadnuta],
+  nekontrolovane: ['Čaká na kontrolu', (f) => f.stav === 'vystavena' && !f.pohoda_davka && !f.skontrolovana_kedy && !f.prepadnuta],
+  vpohode: ['V POHODE', (f) => f.stav === 'vystavena' && f.pohoda_davka],
+  neodoslane: ['Neodoslané včas', (f) => f.stav === 'vystavena' && f.prepadnuta],
+  nahradene: ['Nahradené', (f) => f.stav === 'nahradena'],
 };
 const ZORADENIE_FAKTUR = {
   datum_desc: ['najnovšie vystavené', (a, b) => porovnaj(b.datum_vystavenia, a.datum_vystavenia) || porovnaj(b.cislo, a.cislo)],
@@ -763,7 +767,7 @@ stranky.faktury = async () => {
     obsah.querySelectorAll('[data-typ]').forEach((b) => { b.onclick = () => { filterF.typ = b.dataset.typ; vykresli(); }; });
 
     const riadky = sTypom.filter((f) => !filterF.stav || STAVY_FAKTUR[filterF.stav][1](f)).sort(ZORADENIE_FAKTUR[filterF.zoradit][1]);
-    const sucet = (arr) => arr.filter((f) => f.stav !== 'stornovana').reduce((x, f) => x + Number(f.spolu), 0);
+    const sucet = (arr) => arr.filter((f) => f.stav === 'vystavena').reduce((x, f) => x + Number(f.spolu), 0);
 
     // aktívne filtre (dajú sa jednotlivo zrušiť), počet a súčet
     const ak = [];
@@ -786,7 +790,7 @@ stranky.faktury = async () => {
     const zrus = $('#f-zrus');
     if (zrus) zrus.onclick = (e) => { e.preventDefault(); Object.assign(filterF, { q: '', stav: '', typ: '', odberatel: '', vystavene: '', obdobie: '' }); zobraz(); };
 
-    const riadok = (f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
+    const riadok = (f) => `<tr style="${f.stav !== 'vystavena' ? 'opacity:.6' : ''}">
         <td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad"><b>${esc(f.cislo)}</b></a>${f.typ === 'dobropis' ? `<div>${stitok(['Dobropis', 's-cerveny'])}${f.povodna_cislo ? `<span class="tlmene"> k ${esc(f.povodna_cislo)}</span>` : ''}</div>` : ''}${f.efaktura ? '<div><span class="stitok s-modry">e-faktúra</span></div>' : ''}</td>
         <td>${esc(f.odberatel)}</td><td>${f.zmluva_cislo ? `<span class="nowrap">${esc(f.zmluva_cislo)}</span><div class="tlmene orez" title="${esc(f.ecv || '')}">${esc(f.ecv || '')}</div>` : `Prenájom<div class="tlmene nowrap">${esc(f.ecv || '')}</div>`}</td>
         <td class="nowrap">${mesiacFaktury(f) ? mesiacKratko(mesiacFaktury(f) + '-01') : '—'}</td>
@@ -1131,14 +1135,14 @@ document.addEventListener('click', (e) => {
 stranky.nahlad = async () => {
   const vsetky = await api('/faktury');
   const filtre = {
-    nakontrolu: ['Na kontrolu', (f) => f.stav !== 'stornovana' && !f.pohoda_davka && !f.skontrolovana_kedy],
-    naexport: ['Na export do POHODY', (f) => f.stav !== 'stornovana' && !f.pohoda_davka],
+    nakontrolu: ['Na kontrolu', (f) => f.stav === 'vystavena' && !f.pohoda_davka && !f.skontrolovana_kedy],
+    naexport: ['Na export do POHODY', (f) => f.stav === 'vystavena' && !f.pohoda_davka],
     vsetky: ['Všetky', () => true],
   };
   if (!filtre[nahladFilter]) nahladFilter = 'nakontrolu';
   const zoznam = vsetky.filter(filtre[nahladFilter][1]);
   const aktualna = zoznam.find((f) => String(f.id) === String(nahladId)) || zoznam[0];
-  const moznoKontrolovat = aktualna && aktualna.stav !== 'stornovana' && !aktualna.pohoda_davka;
+  const moznoKontrolovat = aktualna && aktualna.stav === 'vystavena' && !aktualna.prepadnuta && !aktualna.pohoda_davka;
   if (!zoznam.some((f) => String(f.id) === String(nahladId))) nahladId = zoznam[0] ? zoznam[0].id : null;
   const i = zoznam.findIndex((f) => String(f.id) === String(nahladId));
   obsah.innerHTML = `
@@ -1275,7 +1279,7 @@ stranky.pohoda = async () => {
 };
 
 // ---------- História zmien ----------
-const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], storno: ['Storno', 's-cerveny'], kontrola: ['Kontrola faktúry', 's-zeleny'], 'vrátenie': ['Vrátenie auta', 's-modry'], 'predĺženie': ['Predĺženie', 's-oranzovy'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
+const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], storno: ['Storno', 's-cerveny'], kontrola: ['Kontrola faktúry', 's-zeleny'], 'vrátenie': ['Vrátenie auta', 's-modry'], 'predĺženie': ['Predĺženie', 's-oranzovy'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] , nahradenie: ['Nahradenie faktúry', 's-oranzovy'] };
 const NAZVY_POLI = { cislo: 'číslo', ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ', znacka: 'značka', model: 'model', meno: 'meno', priezvisko: 'priezvisko', krajina: 'krajina', splatnost_dni: 'splatnosť (dni)', obdobie: 'fakturačné obdobie', fakturacia: 'fakturácia', cena_typ: 'typ ceny', suma_spolu: 'dohodnutá suma', rezim_dph: 'režim DPH', efaktura_preverit: 'preveriť e-faktúru', podpisana: 'podpísaná' };
 function popisZmien(h) {
   if (h.popis) return esc(h.popis);
@@ -1305,7 +1309,7 @@ async function oknoHistorie(tabulka, id) {
 // Stránka História zmien: vyhľadávanie, filtre a postupné načítanie (verzia 20)
 const TYPY_ZAZNAMOV = { faktury: 'Faktúry a dobropisy', zmluvy: 'Zmluvy a dodatky', prenajmy: 'Krátkodobé prenájmy', odberatelia: 'Odberatelia', auta: 'Autá', system: 'Systém' };
 // Poradie akcií vo filtri: vytvorenie a zmeny údajov, fakturácia, zmluvy, prenájmy
-const PORADIE_AKCII = ['vytvorenie', 'zmena', 'zmazanie', 'vystavenie', 'kontrola', 'export do POHODY', 'storno', 'nová zmluva', 'dodatok', 'príloha', 'podpis', 'predĺženie', 'vrátenie', 'ukážkové dáta'];
+const PORADIE_AKCII = ['vytvorenie', 'zmena', 'zmazanie', 'vystavenie', 'kontrola', 'export do POHODY', 'nahradenie', 'storno', 'nová zmluva', 'dodatok', 'príloha', 'podpis', 'predĺženie', 'vrátenie', 'ukážkové dáta'];
 const filterH = { q: '', akcie: [], tabulka: '', pouzivatel_id: '', od: '', do: '', zaznam: null };
 const STRANKA_HISTORIE = 100;
 const mesiacOd = (n) => { const d = new Date(dnes() + 'T12:00:00'); d.setDate(1); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 10); };
@@ -1602,6 +1606,7 @@ stranky.nastavenia = async () => {
             <li>Krátkodobý prenájom má cenu <b>za deň</b> alebo <b>celkovú dohodnutú sumu</b> (zadať sa dá bez DPH aj s DPH). Pri dohodnutej sume sa pri predĺžení alebo neskorom vrátení zadáva cena za dni navyše (predvyplnené pomerne: suma / dni); pri skoršom vrátení sa dohodnutá suma nemení. <span class="predpoklad">PREDPOKLAD</span></li>
             <li>Pred exportom do POHODY musí účtovník každú faktúru <b>skontrolovať v náhľade</b> a označiť. Stiahnuť sa dajú iba skontrolované, kto a kedy kontroloval sa zapíše do histórie.</li>
             <li>Každá faktúra sa do POHODY exportuje iba raz. Stiahnutú dávku je možné stiahnuť znova v rovnakom znení.</li>
+            <li><b>Neodoslaná faktúra:</b> ak faktúra zo zmluvy nebola exportovaná do POHODY do 15 dní od dátumu dodania, už sa poslať nedá. Fakturačná dávka jej sumu (aj viac zmeškaných mesiacov) pripočíta k najbližšej faktúre zmluvy a pôvodná faktúra sa označí ako <b>nahradená</b> (do POHODY nepôjde, zostane v evidencii aj s číslom).</li>
             <li>Vystavenú faktúru nie je možné upraviť, zmazať ani stornovať. Chyba sa opravuje dobropisom (pri zmluvách ho navrhne fakturačná dávka).</li>
             <li>Faktúra si uchováva údaje odberateľa a dodávateľa z času vystavenia. Neskoršia zmena adresy ju nezmení.</li>
             <li>Každá zmena, vystavenie a export do POHODY sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>
@@ -1627,7 +1632,7 @@ stranky.nastavenia = async () => {
         <div class="karta" style="margin-top:16px"><h2>Ukážkové dáta</h2>
           <p><b>Doplniť ukážkové zmluvy</b> – pridá 6 ukážkových zmlúv (zahraničná firma, fyzická osoba, SIS, ministerstvo, predčasne ukončená, predĺženie a zmena ceny) aj s ich faktúrami. <b>Nič nezmaže</b>, vaše údaje ostanú. Opakované kliknutie už nič nepridá.</p>
           <button class="hlavne" id="doplnit-demo">Doplniť ukážkové zmluvy</button>
-          <p class="tlmene" style="margin-top:18px"><b>Uzavrieť staré ukážkové faktúry</b> – ukážkové faktúry s dátumom dodania starším ako 15 dní sa už do POHODY poslať nedajú. Toto ich označí ako „už v POHODE“, aby neviseli v exporte. Nič sa nezmaže. Iba pre ukážkové dáta.</p>
+          <p class="tlmene" style="margin-top:18px"><b>Uzavrieť staré ukážkové faktúry</b> – ukážkové faktúry s dátumom dodania starším ako 15 dní sa už do POHODY poslať nedajú. Toto ich označí ako „už v POHODE“. Ak ich neuzavriete, fakturačná dávka ich pripočíta k najbližšej faktúre zmluvy (ako skutočnú neodoslanú faktúru). Nič sa nezmaže. Iba pre ukážkové dáta.</p>
           <button id="uzavriet-stare">Uzavrieť staré ukážkové faktúry</button>
           <p class="tlmene" style="margin-top:18px"><b>Obnoviť ukážkové dáta</b> – zmaže všetky údaje v databáze (aj tie, ktoré ste zadali sami) a vloží znova fiktívne ukážkové dáta s dátumami podľa dnešného dňa.</p>
           <button class="nebezpecne" id="reset">Obnoviť ukážkové dáta</button>
@@ -1706,7 +1711,7 @@ if (ghl) {
 }
 const STAV_ZMLUVY_TEXT = { aktivna: ['Aktívna', 's-zeleny'], pripravena: ['Začína neskôr', 's-modry'], ukoncena: ['Ukončená', 's-sivy'], predcasne_ukoncena: ['Predčasne ukončená', 's-oranzovy'] };
 function odkazFaktury(f) {
-  return `<a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ' <span class="tlmene">(dobropis)</span>' : ''}${f.stav === 'stornovana' ? ' <span class="tlmene">(stornovaná)</span>' : ''}`;
+  return `<a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ' <span class="tlmene">(dobropis)</span>' : ''}${f.stav === 'stornovana' ? ' <span class="tlmene">(stornovaná)</span>' : ''}${f.stav === 'nahradena' ? ` <span class="tlmene">(nahradená ${esc(f.nahradena_cislo || '')})</span>` : ''}`;
 }
 const odkazZmluvy = (id, cislo) => `<a href="#hladat" data-zmluva-detail="${id}">${esc(cislo)}</a>`;
 const terminText = (od, doo) => `${datum(od)} – ${doo ? datum(doo) : 'na dobu neurčitú'}`;

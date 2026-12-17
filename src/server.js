@@ -121,7 +121,7 @@ trasa('GET', '/api/prehlad', async () => {
   const [prehlad] = await db.vyber('v_prehlad');
   const d = dnes();
   const [naExport, naFakturaciu, najblizsie, vraciaSa, poTermine] = await Promise.all([
-    db.vyber('v_faktury', 'stav=neq.stornovana&pohoda_export_id=is.null&select=id,cislo,typ,odberatel,datum_vystavenia,spolu&order=id.desc'),
+    db.vyber('v_faktury', 'stav=eq.vystavena&pohoda_export_id=is.null&select=id,cislo,typ,odberatel,datum_vystavenia,spolu&order=id.desc'),
     db.vyber('v_prenajmy', 'stav=eq.ukonceny&faktura_id=is.null&order=fakturovat_do.asc'),
     db.vyber('v_prenajmy', `stav=eq.rezervacia&datum_od=gte.${d}&order=datum_od.asc&limit=5`),
     db.vyber('v_prenajmy', 'stav=eq.aktivny&order=datum_do.asc&limit=5'),
@@ -470,6 +470,17 @@ async function navrhDavky(mesiac) {
     nacitajNastavenia(),
   ]);
   const sadzbaSk = Number(n.dph_sadzba);
+  // Faktúry zo zmlúv, ktoré sa nestihli odoslať do POHODY do 15 dní od dodania: ich položky sú v návrhu znova
+  // a po vystavení dávky sa označia ako nahradené (Andrej 17.12.2026).
+  const neodoslane = await db.vyber('v_faktury', 'stav=eq.vystavena&prepadnuta=is.true&select=id,cislo,typ,zmluva_id,zmluva_cislo,odberatel,datum_dodania,spolu&order=id.asc');
+  const polNeodoslanych = neodoslane.length ? await db.vyber('polozky_faktury', `faktura_id=in.(${neodoslane.map((f) => f.id).join(',')})&select=faktura_id,usek_id,mesiac`) : [];
+  const nahradza = {};
+  for (const p of polNeodoslanych) {
+    const k = `${p.usek_id}|${String(p.mesiac).slice(0, 10)}`;
+    const c = neodoslane.find((f) => f.id === p.faktura_id).cislo;
+    (nahradza[k] = nahradza[k] || []).includes(c) || nahradza[k].push(c);
+  }
+  for (const x of polozky) { const c = nahradza[`${x.usek_id}|${String(x.mesiac).slice(0, 10)}`]; if (c) x.nahradza = c.join(', '); }
   const zmIds = [...new Set(polozky.map((x) => x.zmluva_id))];
   const zmluvyInfo = zmIds.length ? await db.vyber('zmluvy', `id=in.(${zmIds.join(',')})&select=id,rezim_dph,splatnost_dni,fakturacia,datum_do`) : [];
   const rezimy = Object.fromEntries(zmluvyInfo.map((z) => [z.id, z.rezim_dph]));
@@ -527,6 +538,7 @@ async function navrhDavky(mesiac) {
     return { ...doc, faktura, efaktura_zakaz: efakturaZakaz(o), nahlad: { navrh: true, faktura, polozky: doc.polozky, odberatel: o, dodavatel,
       nastavenia: { pohoda_konst_symbol: n.pohoda_konst_symbol } } };
   });
+  zoznam.neodoslane = neodoslane;
   return zoznam;
 }
 trasa('GET', '/api/davka', async (_, __, q) => {
@@ -560,7 +572,7 @@ trasa('GET', '/api/davka', async (_, __, q) => {
     if (x.mesiac === v.mesiac) v.suma = r2(v.suma + Number(x.vyfakturovane));
   }
   return {
-    mesiac, dnes: dnes(), doklady, bezPodpisu, dodatkyBezPodpisu,
+    mesiac, dnes: dnes(), doklady, bezPodpisu, dodatkyBezPodpisu, neodoslane: doklady.neodoslane || [],
     vyfakturovane: Object.values(vyfakturovane).sort((a, b) => a.zmluva_cislo.localeCompare(b.zmluva_cislo)),
     davky: davky.map((x) => ({ ...x, pouzivatel: mena[x.pouzivatel_id] || '—' })),
   };
@@ -710,7 +722,7 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
 
 // Export do POHODY
 async function nacitajNaExport(ids) {
-  const filter = ids ? `id=in.(${ids.map(cislo).join(',')})` : 'stav=neq.stornovana&pohoda_export_id=is.null';
+  const filter = ids ? `id=in.(${ids.map(cislo).join(',')})` : 'stav=eq.vystavena&pohoda_export_id=is.null';
   const faktury = await db.vyber('v_faktury', `select=*,odberatel_udaje,dodavatel_udaje&${filter}&order=rok.asc,poradie.asc`);
   const polozky = faktury.length ? await db.vyber('polozky_faktury', `faktura_id=in.(${faktury.map((f) => f.id).join(',')})&order=id.asc`) : [];
   const podla = {};

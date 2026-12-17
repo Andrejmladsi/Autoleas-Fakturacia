@@ -378,7 +378,7 @@ async function detailZmluvy(id) {
     <h3>Faktúry a dobropisy</h3>
     ${d.faktury.length ? `<div class="tabulka-obal"><table>
       <thead><tr><th>Číslo</th><th>Druh</th><th>Obdobie</th><th>Vystavená</th><th class="cislo">Spolu</th><th>Stav</th></tr></thead>
-      <tbody>${d.faktury.map((f) => `<tr style="${f.stav === 'stornovana' ? 'opacity:.6' : ''}">
+      <tbody>${d.faktury.map((f) => `<tr style="${f.stav !== 'vystavena' ? 'opacity:.6' : ''}">
         <td><a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad"><b>${esc(f.cislo)}</b></a></td>
         <td>${f.typ === 'dobropis' ? stitok(['Dobropis', 's-cerveny']) + (f.povodna_cislo ? `<div class="tlmene">k ${esc(f.povodna_cislo)}</div>` : '') : 'Faktúra'}</td>
         <td>${mesiacKratko(f.obdobie)}</td><td>${datum(f.datum_vystavenia)}</td><td class="cislo">${eur(f.spolu)}</td><td>${stavFaktury(f)}</td></tr>`).join('')}</tbody>
@@ -755,10 +755,15 @@ stranky.davka = async () => {
       polozky: preverit.map((x) => `<b>${esc(x.zmluva_cislo)}</b> ${esc(x.efaktura_zakaz.text)}`),
       pomoc: 'Faktúru vystavte bežne. Pred odoslaním preverte, či sa má poslať ako e-faktúra.',
     }) : ''}
+    ${(d.neodoslane || []).length ? upozornenie({ typ: 'cervena',
+      text: `<b>${d.neodoslane.length === 1 ? '1 faktúra nebola odoslaná' : `${d.neodoslane.length} faktúry neboli odoslané`} do POHODY včas</b> <span class="upoz-pozn">· ich suma sa pripočíta k najbližšej faktúre zmluvy</span>`,
+      polozky: d.neodoslane.map((f) => `<b>${esc(f.cislo)}</b> <a href="#davka" data-detail="${f.zmluva_id}">${esc(f.zmluva_cislo || '')}</a> ${esc(f.odberatel)} <span class="tlmene">· dodanie ${datum(f.datum_dodania)} · ${eur(f.spolu)} s DPH</span>`),
+      pomoc: 'Od dátumu dodania uplynulo viac ako 15 dní a faktúra ešte nebola exportovaná do POHODY, preto ju už poslať nemožno. Jej položky sú v návrhu znova (pri položke je „nahrádza neodoslanú …“) a vyfakturujú sa spolu s najbližšou faktúrou zmluvy, ak je zmeškaných viac mesiacov, tak všetky. Po vystavení dávky sa pôvodná faktúra označí ako nahradená a do POHODY nepôjde.',
+    }) : ''}
     ${blokovane.length ? upozornenie({ typ: 'cervena',
       text: `<b>${blokovane.length === 1 ? '1 zmeškaná položka čaká' : `${blokovane.length} zmeškané položky čakajú`} na najbližšiu faktúru</b> <span class="upoz-pozn">· ${(() => { const m = [...new Set(blokovane.map((b) => b.dalsia_davka))]; return m.length === 1 && m[0] ? `pripočíta sa sama v dávke za ${mesiacText(m[0])}, teraz netreba nič robiť` : 'uplynula lehota 15 dní od dodania'; })()}</span>`,
       polozky: blokovane.map((b) => `<a href="#davka" data-detail="${b.zmluva_id}" title="Otvoriť detail zmluvy"><b>${esc(b.zmluva_cislo)}</b></a> ${esc(b.odberatel)} · ${esc(b.auto)} ${esc(b.ecv || '')}
-        <span class="tlmene">· za ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)} bez DPH</span>
+        <span class="tlmene">· za ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)} bez DPH${b.nahradza ? ` · z neodoslanej faktúry ${esc(b.nahradza)}` : ''}</span>
         <div class="zmeskana-co">${b.dalsia_davka
           ? `<b>Teraz netreba nič robiť.</b> Položka sa sama pridá k faktúre tejto zmluvy za ${mesiacKratko(b.dalsie_obdobie)} v <b>dávke za ${mesiacText(b.dalsia_davka)}</b> (jedna faktúra za ${mesiacKratko(b.mesiac)} aj ${mesiacKratko(b.dalsie_obdobie)}). Potom toto upozornenie zmizne.
              ${b.dalsia_davka !== d.mesiac ? `<button class="male" data-mesiac="${b.dalsia_davka}">Pozrieť dávku za ${mesiacText(b.dalsia_davka)} →</button>` : ''}`
@@ -781,10 +786,10 @@ stranky.davka = async () => {
           <tbody>${x.polozky.map((p) => `<tr>
             <td>${esc(p.auto)}<div class="tlmene">${esc(p.ecv || '')}</div></td>
             <td>${mesiacKratko(p.mesiac)}<div class="tlmene">${p.obdobie_od ? `${datum(p.obdobie_od)} – ${datum(p.obdobie_do)}` : 'auto už nebolo prenajaté'}</div></td>
-            <td>${druhRiadku(p)}${p.pripocitana ? `<div>${stitok(['Zmeškaná, pripočítaná', 's-oranzovy'])}</div>` : ''}</td>
+            <td>${druhRiadku(p)}${p.pripocitana ? `<div>${stitok(['Zmeškaná, pripočítaná', 's-oranzovy'])}</div>` : ''}${p.nahradza ? `<div class="tlmene" title="Táto faktúra nebola včas odoslaná do POHODY. Po vystavení dávky sa označí ako nahradená.">nahrádza neodoslanú ${esc(p.nahradza)}</div>` : ''}</td>
             <td class="dv-preco">${p.dodatok_popis ? (p.dodatok_poradie ? `Dodatok č. ${p.dodatok_poradie}: ${esc(p.dodatok_popis)}` : esc(p.dodatok_popis)) : p.cely_mesiac ? 'Mesačný nájom podľa zmluvy' : `${eur(p.mesacna_cena)} × ${Math.min(p.dni, 30)} dní / 30`}</td>
             <td class="cislo">${eur(p.narok)}</td><td class="cislo">${eur(p.vyfakturovane)}</td><td class="cislo"><b>${eur(p.zaklad)}</b></td></tr>`).join('')}</tbody></table>
-          ${x.polozky.some((p) => p.fakturovat_do && p.fakturovat_do <= pridajDni(dnesD, 3)) ? `<div class="pohoda-chyby">⚠ Lehota na vystavenie končí ${datum(x.polozky.map((p) => p.fakturovat_do).filter(Boolean).sort()[0])}</div>` : ''}
+          ${x.polozky.some((p) => !p.pripocitana && p.fakturovat_do && p.fakturovat_do <= pridajDni(dnesD, 3)) ? `<div class="pohoda-chyby">⚠ Lehota na vystavenie končí ${datum(x.polozky.filter((p) => !p.pripocitana).map((p) => p.fakturovat_do).filter(Boolean).sort()[0])}</div>` : ''}
         </div>`).join('')
         : `<div class="prazdne">Za ${mesiacText(d.mesiac)} nie je čo fakturovať. Všetky zmluvy sú vyfakturované.</div>`}
       <div class="suhrn" style="margin-top:12px; display:flex; align-items:center; gap:12px; flex-wrap:wrap">

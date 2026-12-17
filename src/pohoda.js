@@ -37,10 +37,12 @@ function skontroluj(f, polozky, n) {
   const chyby = [], upozornenia = [];
   const o = f.odberatel_udaje || {};
   if (f.stav === 'stornovana') chyby.push('Faktúra je stornovaná.');
+  if (f.stav === 'nahradena') chyby.push(`Faktúra bola nahradená faktúrou ${f.nahradena_cislo || ''} (nebola včas odoslaná do POHODY).`);
   if (f.pohoda_export_id) chyby.push(`Faktúra už bola exportovaná (dávka ${f.pohoda_davka}).`);
-  else if (f.stav !== 'stornovana' && !f.skontrolovana_kedy) chyby.push('Ešte nie je skontrolovaná v náhľade.');
-  if (!f.pohoda_export_id && String(f.datum_dodania).slice(0, 10) < pred15dnami()) {
-    chyby.push(`Dátum dodania ${sk(f.datum_dodania)} je viac ako 15 dní pred dneškom (§ 73 zákona o DPH). Do POHODY ju už nie je možné poslať.`);
+  else if (f.stav === 'vystavena' && !f.skontrolovana_kedy) chyby.push('Ešte nie je skontrolovaná v náhľade.');
+  if (f.stav === 'vystavena' && !f.pohoda_export_id && String(f.datum_dodania).slice(0, 10) < pred15dnami()) {
+    chyby.push(`Dátum dodania ${sk(f.datum_dodania)} je viac ako 15 dní pred dneškom (§ 73 zákona o DPH). Do POHODY ju už nie je možné poslať.`
+      + (f.zmluva_id ? ' Jej suma sa pripočíta k najbližšej faktúre zmluvy vo fakturačnej dávke a táto faktúra sa potom označí ako nahradená.' : ''));
   }
   if (f.typ === 'dobropis') {
     if (!(Number(f.zaklad) < 0)) chyby.push('Dobropis musí mať záporný základ dane.');
