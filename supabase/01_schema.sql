@@ -425,6 +425,12 @@ create index if not exists ix_prilohy_zmluva on public.zmluvy_prilohy(zmluva_id)
 alter table public.zmluvy add column if not exists obdobie text not null default 'kalendarny';
 alter table public.zmluvy drop constraint if exists zmluvy_obdobie_check;
 alter table public.zmluvy add constraint zmluvy_obdobie_check check (obdobie in ('kalendarny', 'od_zaciatku'));
+-- Verzia 19: PDF sú v úložisku Supabase Storage (bucket zmluvy-pdf, cesta v stĺpci ulozisko).
+-- Stĺpec obsah ostáva pre staršie PDF, kým ich server po štarte nepresunie (a ako záloha, keď úložisko nie je dostupné).
+alter table public.zmluvy_prilohy add column if not exists ulozisko text;
+alter table public.zmluvy_prilohy alter column obsah drop not null;
+alter table public.zmluvy_prilohy drop constraint if exists prilohy_obsah_alebo_ulozisko;
+alter table public.zmluvy_prilohy add constraint prilohy_obsah_alebo_ulozisko check (obsah is not null or ulozisko is not null);
 -- Verzia 16: PDF dodatku (dodatok_id) a podpis dodatku. Chýbajúci podpis fakturáciu neblokuje, dávka iba upozorní.
 alter table public.zmluvy_prilohy add column if not exists dodatok_id bigint references public.dodatky(id);
 alter table public.dodatky add column if not exists podpisany boolean not null default false;
@@ -1725,7 +1731,10 @@ begin
 end $$;
 
 drop function if exists public.pridaj_prilohu(bigint, text, text);
-create or replace function public.pridaj_prilohu(p_zmluva_id bigint, p_nazov text, p_obsah text, p_dodatok_id bigint default null)
+drop function if exists public.pridaj_prilohu(bigint, text, text, bigint);
+-- PDF v úložisku: p_obsah = null, p_ulozisko = cesta, p_velkost = veľkosť (server PDF skontroloval pred nahraním).
+create or replace function public.pridaj_prilohu(p_zmluva_id bigint, p_nazov text, p_obsah text, p_dodatok_id bigint default null,
+  p_ulozisko text default null, p_velkost int default null)
 returns bigint language plpgsql security definer set search_path = public as $$
 declare
   v_uid bigint := public._overeny_pouzivatel();
@@ -1740,30 +1749,40 @@ begin
     select poradie into v_dodatok from public.dodatky where id = p_dodatok_id and zmluva_id = p_zmluva_id;
     if not found then raise exception 'Dodatok k tejto zmluve neexistuje.'; end if;
   end if;
-  begin
-    v_data := decode(regexp_replace(coalesce(p_obsah, ''), '\s', '', 'g'), 'base64');
-  exception when others then
-    raise exception 'Súbor sa nepodarilo načítať.';
-  end;
-  if length(v_data) = 0 then raise exception 'Súbor je prázdny.'; end if;
-  if length(v_data) > 10 * 1024 * 1024 then raise exception 'Súbor je väčší ako 10 MB. Naskenujte zmluvu v nižšom rozlíšení.'; end if;
-  -- PRAVIDLO: prikladá sa iba PDF (súbor musí začínať hlavičkou %PDF)
-  if substring(v_data from 1 for 4) <> '\x25504446'::bytea then raise exception 'Priložiť je možné iba súbor PDF.'; end if;
-  insert into public.zmluvy_prilohy (zmluva_id, nazov_suboru, velkost, obsah, nahral_id, dodatok_id)
-  values (p_zmluva_id, left(coalesce(nullif(trim(p_nazov), ''), 'zmluva.pdf'), 200), length(v_data), encode(v_data, 'base64'), v_uid, p_dodatok_id)
-  returning id into v_id;
+  if p_ulozisko is not null then
+    if coalesce(p_velkost, 0) <= 0 or p_velkost > 10 * 1024 * 1024 then raise exception 'Súbor je prázdny alebo väčší ako 10 MB.'; end if;
+    insert into public.zmluvy_prilohy (zmluva_id, nazov_suboru, velkost, obsah, ulozisko, nahral_id, dodatok_id)
+    values (p_zmluva_id, left(coalesce(nullif(trim(p_nazov), ''), 'zmluva.pdf'), 200), p_velkost, null, p_ulozisko, v_uid, p_dodatok_id)
+    returning id into v_id;
+    v_data := ''::bytea;
+  else
+    begin
+      v_data := decode(regexp_replace(coalesce(p_obsah, ''), '\s', '', 'g'), 'base64');
+    exception when others then
+      raise exception 'Súbor sa nepodarilo načítať.';
+    end;
+    if length(v_data) = 0 then raise exception 'Súbor je prázdny.'; end if;
+    if length(v_data) > 10 * 1024 * 1024 then raise exception 'Súbor je väčší ako 10 MB. Naskenujte zmluvu v nižšom rozlíšení.'; end if;
+    -- PRAVIDLO: prikladá sa iba PDF (súbor musí začínať hlavičkou %PDF)
+    if substring(v_data from 1 for 4) <> '\x25504446'::bytea then raise exception 'Priložiť je možné iba súbor PDF.'; end if;
+    insert into public.zmluvy_prilohy (zmluva_id, nazov_suboru, velkost, obsah, nahral_id, dodatok_id)
+    values (p_zmluva_id, left(coalesce(nullif(trim(p_nazov), ''), 'zmluva.pdf'), 200), length(v_data), encode(v_data, 'base64'), v_uid, p_dodatok_id)
+    returning id into v_id;
+  end if;
   perform public.zapis_historiu('zmluvy', p_zmluva_id, 'príloha', format('Zmluva %s%s: priložené PDF „%s“ (%s kB)', v_cislo,
-    case when v_dodatok is not null then format(', dodatok č. %s', v_dodatok) else '' end, p_nazov, ceil(length(v_data) / 1024.0)));
+    case when v_dodatok is not null then format(', dodatok č. %s', v_dodatok) else '' end, p_nazov, ceil(coalesce(p_velkost, length(v_data)) / 1024.0)));
   return v_id;
 end $$;
 
+drop function if exists public.zmaz_prilohu(bigint);
+-- Vráti cestu PDF v úložisku (server ho po zmazaní záznamu zmaže z úložiska).
 create or replace function public.zmaz_prilohu(p_priloha_id bigint)
-returns void language plpgsql security definer set search_path = public as $$
+returns text language plpgsql security definer set search_path = public as $$
 declare
   v_uid bigint := public._overeny_pouzivatel();
   v_p record;
 begin
-  select pr.id, pr.zmluva_id, pr.dodatok_id, pr.nazov_suboru, z.cislo, z.podpisana, d.podpisany as dodatok_podpisany into v_p
+  select pr.id, pr.zmluva_id, pr.dodatok_id, pr.nazov_suboru, pr.ulozisko, z.cislo, z.podpisana, d.podpisany as dodatok_podpisany into v_p
     from public.zmluvy_prilohy pr join public.zmluvy z on z.id = pr.zmluva_id
     left join public.dodatky d on d.id = pr.dodatok_id where pr.id = p_priloha_id;
   if not found then raise exception 'Príloha neexistuje.'; end if;
@@ -1777,6 +1796,15 @@ begin
   end if;
   delete from public.zmluvy_prilohy where id = p_priloha_id;
   perform public.zapis_historiu('zmluvy', v_p.zmluva_id, 'príloha', format('Zmluva %s: zmazané PDF „%s“', v_p.cislo, v_p.nazov_suboru));
+  return v_p.ulozisko;
+end $$;
+
+-- Presun staršieho PDF z databázy do úložiska (volá server po overenom nahraní). Bez zápisu do histórie.
+create or replace function public.presun_prilohu_do_uloziska(p_priloha_id bigint, p_cesta text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(p_cesta, '') = '' then raise exception 'Chýba cesta v úložisku.'; end if;
+  update public.zmluvy_prilohy set ulozisko = p_cesta, obsah = null where id = p_priloha_id and ulozisko is null;
 end $$;
 
 -- Účtovník zaškrtne, že priložená zmluva je kompletne podpísaná (alebo označenie zruší).

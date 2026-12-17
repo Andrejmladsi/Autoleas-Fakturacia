@@ -3,6 +3,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const KOREN = path.join(__dirname, '..');
 const ENV_SUBOR = path.join(KOREN, '.env');
@@ -13,6 +14,7 @@ const registre = require('./registre');
 const pohoda = require('./pohoda');
 const { vytvorZip } = require('./zip');
 const { efakturaZakaz } = require('../public/efaktura-zakaz.js');
+const ulozisko = require('./ulozisko');
 const { aktualizujDatabazu } = require('./migracie');
 let stavMigracii = { stav: 'nenastavene', sprava: '' };
 
@@ -323,25 +325,51 @@ trasa('GET', '/api/vies', async (_, __, q) => {
 });
 trasa('PUT', '/api/zmluvy/:id', (p, b) => db.uprav('zmluvy', `id=eq.${cislo(p.id)}`, vyber(b, ['cislo', 'poznamka', 'splatnost_dni', 'obdobie'])));
 trasa('DELETE', '/api/zmluvy/:id', async (p) => {
+  const cesty = (await db.vyber('zmluvy_prilohy', `zmluva_id=eq.${cislo(p.id)}&ulozisko=not.is.null&select=ulozisko`)).map((x) => x.ulozisko);
   await db.funkcia('zmaz_zmluvu', { p_zmluva_id: cislo(p.id) });
+  await ulozisko.zmaz(cesty).catch((e) => console.error('  Úložisko PDF:', e.message));
   return { ok: true };
 });
 // PDF zmluvy a stav podpisu
+// PDF sa nahráva a otvára iba cez túto stránku. Ukladá sa do úložiska Supabase Storage;
+// keď úložisko nie je dostupné, uloží sa do databázy ako doteraz (nič sa nestratí).
 trasa('POST', '/api/zmluvy/:id/prilohy', async (p, b) => {
   const obsah = String(b.obsah || '').replace(/^data:[^,]*,/, '');
   if (!obsah) throw new ChybaDb('Vyberte súbor PDF.');
-  const id = await db.funkcia('pridaj_prilohu', { p_zmluva_id: cislo(p.id), p_nazov: String(b.nazov || 'zmluva.pdf'), p_obsah: obsah,
-    p_dodatok_id: b.dodatok_id ? cislo(b.dodatok_id) : null });
-  return { id };
+  const data = Buffer.from(obsah, 'base64');
+  if (!data.length) throw new ChybaDb('Súbor je prázdny.');
+  if (data.length > 10 * 1024 * 1024) throw new ChybaDb('Súbor je väčší ako 10 MB. Naskenujte zmluvu v nižšom rozlíšení.');
+  if (data.subarray(0, 4).toString('latin1') !== '%PDF') throw new ChybaDb('Priložiť je možné iba súbor PDF.');
+  const zmluvaId = cislo(p.id);
+  const parametre = { p_zmluva_id: zmluvaId, p_nazov: String(b.nazov || 'zmluva.pdf'), p_dodatok_id: b.dodatok_id ? cislo(b.dodatok_id) : null };
+  let cesta = null;
+  if (ulozisko.adresa().nastavene) {
+    cesta = ulozisko.novaCesta(zmluvaId);
+    try { await ulozisko.nahraj(cesta, data); } catch (e) { console.error('  Úložisko PDF nedostupné, ukladám do databázy:', e.message); cesta = null; }
+  }
+  try {
+    const id = await db.funkcia('pridaj_prilohu', cesta
+      ? { ...parametre, p_obsah: null, p_ulozisko: cesta, p_velkost: data.length }
+      : { ...parametre, p_obsah: obsah });
+    return { id };
+  } catch (e) {
+    if (cesta) await ulozisko.zmaz(cesta).catch(() => {});
+    throw e;
+  }
 });
 trasa('DELETE', '/api/prilohy/:id', async (p) => {
-  await db.funkcia('zmaz_prilohu', { p_priloha_id: cislo(p.id) });
+  const cesta = await db.funkcia('zmaz_prilohu', { p_priloha_id: cislo(p.id) });
+  if (cesta) await ulozisko.zmaz(cesta).catch((e) => console.error('  Úložisko PDF:', e.message));
   return { ok: true };
 });
-trasa('GET', '/api/prilohy/:id', async (p) => {
-  const pr = await db.jeden('zmluvy_prilohy', `id=eq.${cislo(p.id)}`);
+async function nacitajPdf(id) {
+  const pr = await db.jeden('zmluvy_prilohy', `id=eq.${cislo(id)}&select=id,nazov_suboru,ulozisko,obsah`);
   if (!pr) throw new ChybaDb('Príloha sa nenašla.', 404);
-  return { subor: { typ: 'application/pdf', nazov: pr.nazov_suboru, data: Buffer.from(pr.obsah, 'base64') } };
+  return { nazov: pr.nazov_suboru, data: pr.ulozisko ? await ulozisko.stiahni(pr.ulozisko) : Buffer.from(pr.obsah, 'base64') };
+}
+trasa('GET', '/api/prilohy/:id', async (p) => {
+  const pr = await nacitajPdf(p.id);
+  return { subor: { typ: 'application/pdf', nazov: pr.nazov, data: pr.data } };
 });
 // Register zmlúv: všetky PDF zmlúv v jednom ZIP s jednotnými názvami súborov
 // „EČV, odberateľ, do DD.MM.RRRR alebo neurčito, číslo zmluvy.pdf“ – jeden súbor pre každé auto na zmluve,
@@ -383,7 +411,7 @@ trasa('GET', '/api/register-zmluv', async () => {
       vsetky.push({ id: x.id, pripona: `, dodatok č. ${poradieDodatku[x.dodatok_id]}${rovnake.length > 1 ? `, PDF ${rovnake.indexOf(x) + 1} z ${rovnake.length}` : ''}` });
     }
     for (const { id, pripona: poradie } of vsetky) {
-      const data = Buffer.from((await db.jeden('zmluvy_prilohy', `id=eq.${id}&select=obsah`)).obsah, 'base64');
+      const { data } = await nacitajPdf(id);
       for (const auto of auta) {
         const zaklad = bezpecnyNazov(`${auto}, ${z.odberatel}, ${koniec}, ${z.cislo}${poradie}`).slice(0, 180);
         let nazov = `${priecinok}/${zaklad}.pdf`;
@@ -701,7 +729,13 @@ trasa('GET', '/api/pohoda/exporty/:id', async (p) => {
 });
 
 // Obnovenie ukážkových dát (zmaže všetko a vloží demo dáta)
-trasa('POST', '/api/demo-reset', async () => ({ sprava: await db.funkcia('naplnit_demo_data') }));
+trasa('POST', '/api/demo-reset', async () => {
+  const cesty = (await db.vyber('zmluvy_prilohy', 'ulozisko=not.is.null&select=ulozisko')).map((x) => x.ulozisko);
+  const sprava = await db.funkcia('naplnit_demo_data');
+  await ulozisko.zmaz(cesty).catch((e) => console.error('  Úložisko PDF:', e.message));
+  presunPdfDoUloziska().catch((e) => console.error('  Presun PDF do úložiska:', e.message));
+  return { sprava };
+});
 
 // ---------------------------------------------------------------------
 // HTTP server
@@ -773,11 +807,40 @@ function otvorPrehliadac(url) {
   try { spawn(prikaz, arg, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch {}
 }
 
+// Staršie PDF uložené v databáze sa po štarte presunú do úložiska. Záznam v databáze sa prepíše až vtedy,
+// keď sa súbor z úložiska znova stiahne a je zhodný (rovnaký kontrolný súčet). Pri chybe ostane PDF v databáze.
+async function presunPdfDoUloziska() {
+  if (!ulozisko.adresa().nastavene || !konfiguracia().nastavene) return;
+  const zoznam = await db.vyber('zmluvy_prilohy', 'ulozisko=is.null&select=id,zmluva_id&order=id.asc');
+  if (!zoznam.length) return;
+  let ok = 0;
+  for (const x of zoznam) {
+    const pr = await db.jeden('zmluvy_prilohy', `id=eq.${x.id}&ulozisko=is.null&select=obsah`);
+    if (!pr || !pr.obsah) continue;
+    const data = Buffer.from(pr.obsah, 'base64');
+    const cesta = ulozisko.novaCesta(x.zmluva_id);
+    try {
+      await ulozisko.nahraj(cesta, data);
+      const spat = await ulozisko.stiahni(cesta);
+      const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
+      if (hash(spat) !== hash(data)) throw new Error('kontrolný súčet nesedí');
+      await db.funkcia('presun_prilohu_do_uloziska', { p_priloha_id: x.id, p_cesta: cesta });
+      ok++;
+    } catch (e) {
+      await ulozisko.zmaz(cesta).catch(() => {});
+      console.error(`  PDF č. ${x.id} ostáva v databáze: ${e.message}`);
+      return;
+    }
+  }
+  console.log(`  PDF presunuté do úložiska Supabase: ${ok} z ${zoznam.length}.`);
+}
+
 async function start() {
   console.log('');
   console.log('  Autoleas Fakturácia – kontrolujem databázu…');
   stavMigracii = await aktualizujDatabazu();
   console.log(`  ${stavMigracii.stav === 'chyba' ? 'POZOR: ' : ''}${stavMigracii.sprava}`);
+  setTimeout(() => presunPdfDoUloziska().catch((e) => console.error('  Presun PDF do úložiska:', e.message)), 2000);
   server.listen(PORT, '127.0.0.1', () => {
     const k = konfiguracia();
     console.log('');

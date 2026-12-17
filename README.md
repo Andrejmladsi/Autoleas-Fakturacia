@@ -195,7 +195,7 @@ Dôležité:
 | Prenájom: vrátenie | Faktúra sa dá vystaviť až po zapísaní vrátenia auta so skutočným dňom. Neskoré vrátenie = dni navyše za rovnakú dennú sadzbu. Auto nemôže byť vrátené v budúcnosti. *(predpoklad)* |
 | Prenájom: predĺženie | Predĺženie skontroluje, či auto nemá ďalšiu rezerváciu. Ak je prenájom už vyfakturovaný, dni navyše sa zapíšu ako nadväzujúci prenájom so samostatnou faktúrou. *(predpoklad)* |
 | Zmluvy: dávka | Pre každé auto a mesiac sa porovná nárok s tým, čo už bolo vyfakturované (faktúry mínus dobropisy, bez storien). Kladný rozdiel = faktúra alebo doúčtovanie, záporný = dobropis. Ten istý mesiac sa nedá vyfakturovať dvakrát. |
-| Zmluvy: podpis | Podpísanú zmluvu aj dodatok je možné označiť iba s priloženým PDF (najviac 10 MB, ukladá sa v databáze). Dávka na zmluvy a dodatky bez podpisu upozorní, fakturáciu nezablokuje. PDF dodatkov sú aj v registri zmlúv. |
+| Zmluvy: podpis | Podpísanú zmluvu aj dodatok je možné označiť iba s priloženým PDF (najviac 10 MB). Dávka na zmluvy a dodatky bez podpisu upozorní, fakturáciu nezablokuje. PDF dodatkov sú aj v registri zmlúv. |
 | Odovzdanie v ten istý deň | Deň vrátenia platí pôvodný zákazník, nový od ďalšieho dňa: zmluva začína najskôr deň po vrátení z krátkodobého prenájmu. |
 | Zmluvy: dátumy | Dátum dodania: vopred = prvý deň prenájmu v mesiaci, za uplynulý mesiac = posledný deň prenájmu v mesiaci. Dobropis má dátum dodania dnešný. *(predpoklad pri dobropise)* |
 | Zmluvy: zmeškaný mesiac | Položka po lehote 15 dní sa nevystaví so starým dátumom, ale pripočíta sa k najbližšej faktúre tej istej zmluvy (faktúra za 2 mesiace, uvedené v texte). |
@@ -238,6 +238,7 @@ Zápis do Peppol Directory nie je povinný. Ak tam firma nie je, aplikácia uká
 - `supabase/01_schema.sql`: tabuľky, pravidlá (constraints a triggery), história zmien, funkcie `vystav_fakturu`, `stornuj_fakturu` a prehľady.
   Faktúry sa dajú vytvoriť iba funkciou `vystav_fakturu`, ktorá berie dátum vystavenia z databázy (dnešný deň).
   Skript sa dá spustiť opakovane.
+- `src/ulozisko.js`: PDF zmlúv a dodatkov v Supabase Storage (súkromný bucket `zmluvy-pdf`, vytvorí sa sám). Nahrávanie aj otváranie ide iba cez server aplikácie (tajný kľúč). Staršie PDF z databázy sa po štarte presunú do úložiska; záznam sa prepíše až po overení kontrolným súčtom. Keď úložisko nie je dostupné, PDF sa uloží do databázy. Iná adresa úložiska: `SUPABASE_STORAGE_URL`.
 - `src/registre.js`: vyhľadávanie v registroch (RPO, RegisterUZ, VIES, Peppol Directory).
 - `src/pohoda.js`: tvorba XML pre POHODU (dataPack version 2.0). Schémy POHODY sú v priečinku `schemas/`, kontrola cez `validovat-xml.bat` (využíva .NET vo Windows, nič netreba inštalovať).
 - Zmluvy: tabuľky `zmluvy`, `zmluvy_vozidla` (auto na zmluve od – do za mesačnú cenu), `dodatky`, `fakturacne_davky`. Funkcie `vytvor_zmluvu`, `pridaj_dodatok`,
