@@ -768,7 +768,7 @@ stranky.davka = async () => {
           ? `<b>Teraz netreba nič robiť.</b> Položka sa sama pridá k faktúre tejto zmluvy za ${mesiacKratko(b.dalsie_obdobie)} v <b>dávke za ${mesiacText(b.dalsia_davka)}</b> (jedna faktúra za ${mesiacKratko(b.mesiac)} aj ${mesiacKratko(b.dalsie_obdobie)}). Potom toto upozornenie zmizne.
              ${b.dalsia_davka !== d.mesiac ? `<button class="male" data-mesiac="${b.dalsia_davka}">Pozrieť dávku za ${mesiacText(b.dalsia_davka)} →</button>` : ''}`
           : '<b>Zmluva už ďalšiu faktúru mať nebude.</b> Dohodnite s účtovníčkou, ako túto sumu vyfakturovať (napr. ručne v POHODE).'}</div>`),
-      pomoc: 'Faktúra so starým dátumom dodania sa už vystaviť nedá (lehota 15 dní). Preto sa zmeškaná položka pripočíta k najbližšej faktúre tej istej zmluvy a v texte faktúry bude uvedené, za ktoré mesiace je.',
+      pomoc: 'Ak od dodania uplynulo viac ako 15 dní, dátum dodania sa posunie, ale iba v rámci toho istého mesiaca. Keď by posun prešiel do ďalšieho mesiaca (kvôli DPH nesmie), faktúra sa už vystaviť nedá. Preto sa zmeškaná položka pripočíta k najbližšej faktúre tej istej zmluvy a v texte faktúry bude uvedené, za ktoré mesiace je.',
     }) : ''}
     <div class="karta">
       <div class="nv-toolbar"><h2 style="margin:0">Navrhnuté doklady (${pripravene.length})</h2><span class="spacer"></span>
@@ -777,7 +777,7 @@ stranky.davka = async () => {
         <div class="dv-doklad ${x.typ}">
           <div class="dv-hlava">
             <label><input type="checkbox" data-zmluva="${x.zmluva_id}" ${davkaVyber.zmluvy.has(String(x.zmluva_id)) ? 'checked' : ''} style="width:auto"></label>
-            <div><b>${x.typ === 'dobropis' ? 'Dobropis' : 'Faktúra'}</b> · ${esc(x.odberatel)} · <a href="#davka" data-detail="${x.zmluva_id}">${esc(x.zmluva_cislo)}</a> ${stitok(FAKTURACIA[x.fakturacia])} ${x.bez_podpisu ? stitok([Number(x.bez_podpisu.pocet_priloh) ? 'Zmluva bez podpisu' : 'Chýba PDF zmluvy', 's-cerveny']) : ''} ${x.efaktura_zakaz ? stitok(x.efaktura_zakaz.zakaz ? ['Neposielať e-faktúru', 's-cerveny'] : ['E-faktúru preveriť', 's-oranzovy']) : ''}</div>
+            <div><b>${x.typ === 'dobropis' ? 'Dobropis' : 'Faktúra'}</b> · ${esc(x.odberatel)} · <a href="#davka" data-detail="${x.zmluva_id}">${esc(x.zmluva_cislo)}</a> ${stitok(FAKTURACIA[x.fakturacia])}${x.faktura.dodanie_povodne && x.faktura.datum_dodania && x.faktura.dodanie_povodne !== x.faktura.datum_dodania ? ` <span title="Od dňa dodania uplynulo viac ako 15 dní. Dátum dodania sa posúva v rámci toho istého mesiaca (hranica mesiaca sa kvôli DPH nesmie prekročiť).">${stitok([`Dodanie posunuté ${datum(x.faktura.dodanie_povodne)} → ${datum(x.faktura.datum_dodania)}`, 's-oranzovy'])}</span>` : ''} ${x.bez_podpisu ? stitok([Number(x.bez_podpisu.pocet_priloh) ? 'Zmluva bez podpisu' : 'Chýba PDF zmluvy', 's-cerveny']) : ''} ${x.efaktura_zakaz ? stitok(x.efaktura_zakaz.zakaz ? ['Neposielať e-faktúru', 's-cerveny'] : ['E-faktúru preveriť', 's-oranzovy']) : ''}</div>
             <span class="spacer"></span>
             <div class="cislo"><b>${eur(x.faktura.spolu)}</b> <span class="tlmene">s DPH</span></div>
             <button class="male" data-nahlad="${esc(x.kluc)}">Náhľad</button>

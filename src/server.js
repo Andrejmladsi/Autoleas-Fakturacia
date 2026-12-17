@@ -64,6 +64,15 @@ function dnes() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+// Posun dátumu dodania (rovnaké pravidlo ako posun_dodania v databáze): staršie ako lehota → dnes − lehota,
+// ale iba v rámci mesiaca dodania. Cez hranicu mesiaca vráti null (lehota uplynula).
+function posunDodania(dodanie, den, lehota = 15) {
+  const od = posunDni(den, -lehota);
+  if (dodanie >= od) return dodanie;
+  const [r, m] = dodanie.split('-').map(Number);
+  const koniec = new Date(Date.UTC(r, m, 0)).toISOString().slice(0, 10);
+  return od <= koniec ? od : null;
+}
 function posunDni(iso, n) {
   const x = new Date(iso + 'T12:00:00');
   x.setDate(x.getDate() + n);
@@ -530,7 +539,9 @@ async function navrhDavky(mesiac) {
     const sadzba = sadzbaPre(doc.zmluva_id), rezim_dph = rezimy[doc.zmluva_id] || 'standard';
     const faktura = {
       cislo: null, typ: doc.typ, zmluva_cislo: doc.zmluva_cislo, datum_vystavenia: d,
-      datum_dodania: dodania.length ? dodania[dodania.length - 1] : null, datum_splatnosti: splatnost(splatnostZmluvy[doc.zmluva_id]),
+      datum_dodania: dodania.length ? dodania[dodania.length - 1] : null,
+      dodanie_povodne: (() => { const p = doc.polozky.find((x) => x.datum_dodania === (dodania.length ? dodania[dodania.length - 1] : null)); return p ? p.dodanie_povodne : null; })(),
+      datum_splatnosti: splatnost(splatnostZmluvy[doc.zmluva_id]),
       zaklad: sucet('zaklad'), dph_sadzba: sadzba, rezim_dph, dph: dphZo(sucet('zaklad'), sadzba),
       spolu: r2(sucet('zaklad') + dphZo(sucet('zaklad'), sadzba)), stav: 'navrh',
       efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id) && !(efakturaZakaz(o) || {}).zakaz,
@@ -699,14 +710,17 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
   const upozornenia = [];
   if (r.faktura_id) upozornenia.push(`K prenájmu už existuje faktúra ${r.faktura_cislo}.`);
   if (r.datum_do > d) upozornenia.push('Prenájom ešte neskončil – faktúru zatiaľ nie je možné vystaviť.');
-  else if (r.fakturovat_do < d) upozornenia.push('Lehota 15 dní na vystavenie faktúry uplynula.');
+  else if (r.fakturovat_do < d) upozornenia.push('Lehota na vystavenie faktúry uplynula (dodanie sa dá posunúť najviac do konca mesiaca dodania + 15 dní).');
+  const lehota = Number(n.lehota_fakturacie_dni ?? 15);
+  const dodanie = posunDodania(r.datum_do, d, lehota) || r.datum_do;
+  if (dodanie !== r.datum_do) upozornenia.push(`Dátum dodania bude posunutý z ${r.datum_do.split('-').reverse().join('.')} na ${dodanie.split('-').reverse().join('.')} (lehota ${lehota} dní, v rámci toho istého mesiaca).`);
   const fmt = (x) => x.split('-').reverse().join('.');
   const ecv = r.ecv_v_case || (a && a.ecv) || '—';
   return {
     navrh: true,
     upozornenia,
     faktura: {
-      cislo: null, datum_vystavenia: d, datum_dodania: r.datum_do, datum_splatnosti: posun(d, Number(r.splatnost_dni ?? n.splatnost_dni)),
+      cislo: null, datum_vystavenia: d, datum_dodania: dodanie, dodanie_povodne: r.datum_do, datum_splatnosti: posun(d, Number(r.splatnost_dni ?? n.splatnost_dni)),
       zaklad, dph_sadzba: sadzba, rezim_dph: r.rezim_dph || 'standard', dph, spolu: Math.round((zaklad + dph) * 100) / 100, stav: 'navrh',
       vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id) && !(efakturaZakaz(o) || {}).zakaz,
     },
