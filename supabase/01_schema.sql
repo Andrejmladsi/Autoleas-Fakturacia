@@ -1369,8 +1369,8 @@ language sql stable set search_path = public as $$
          n.narok, n.vyfakturovane, n.rozdiel, n.druh,
          n.dodatok_poradie, n.dodatok_popis, n.datum_dodania, n.fakturovat_do, n.po_lehote,
          case when n.druh = 'faktura' then
+                -- bez výpočtu sumy (Andrej 17.12.: výpočet do textu faktúry nepatrí, je iba v dávke v stĺpci „Prečo“)
                 upper(left(n.zaklad_textu, 1)) || substr(n.zaklad_textu, 2)
-                || case when n.po_dnoch then format(' (%s dní × %s €/30)', n.dni, replace(n.mesacna_cena::text, '.', ',')) else '' end
               else
                 case n.druh when 'dobropis' then 'Dobropis' else 'Doúčtovanie' end
                 || case when n.povodna is not null then ' k faktúre ' || n.povodna else '' end || ' – ' || n.zaklad_textu

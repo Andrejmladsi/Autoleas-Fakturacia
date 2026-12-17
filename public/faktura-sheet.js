@@ -69,7 +69,7 @@
         ${text ? `<div class="inv-text">${esc(text)}</div>` : ''}
         <div class="inv-items"><table>
           <thead><tr><th>Označenie dodávky</th><th class="n">Množstvo</th><th>MJ</th><th class="n">Cena/MJ</th><th class="n">%DPH</th><th class="n">DPH</th><th class="n">€ Celkom</th></tr></thead>
-          <tbody>${polozky.map((p) => `<tr><td class="itext">${esc(p.popis)}</td><td class="n">${num(p.mnozstvo)}</td><td>${esc(p.jednotka)}</td>
+          <tbody>${polozky.map((p) => `<tr><td class="itext">${esc(String(p.popis).replace(/ \(\d+ dní × [\d ,.]+ €\/30\)/g, ''))}</td><td class="n">${num(p.mnozstvo)}</td><td>${esc(p.jednotka)}</td>
             <td class="n">${money(p.cena_jednotkova)}</td><td class="n">${num(sadzba)}%</td><td class="n">${money(p.dph)}</td><td class="n">${money(p.spolu)}</td></tr>`).join('')}</tbody>
         </table></div>
         ${TEXT_REZIMU[f.rezim_dph] ? `<div class="inv-rezim">${esc(TEXT_REZIMU[f.rezim_dph])}</div>` : ''}

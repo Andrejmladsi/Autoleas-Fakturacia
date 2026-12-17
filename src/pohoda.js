@@ -58,10 +58,12 @@ function skontroluj(f, polozky, n) {
 }
 
 // Text položky v jednotnom poradí model, EČV, VIN, obdobie (max. 90 znakov).
-// Podrobnosti (dni × cena/30, opravený nárok, dodatok, dohodnutá suma) idú do poznámky položky.
+// Podrobnosti (opravený nárok, dodatok, dohodnutá suma) idú do poznámky položky.
 // Ak by sa text s VIN do 90 znakov nezmestil, VIN sa presunie do poznámky, aby obdobie ostalo v texte.
+// Výpočet sumy (napr. „(15 dní × 610 €/30)“) do faktúry nepatrí – staršie položky ho ešte majú v texte.
+const BEZ_VYPOCTU = / \(\d+ dní × [\d ,.]+ €\/30\)/g;
 function textPolozky(f, p) {
-  const popis = String(p.popis);
+  const popis = String(p.popis).replace(BEZ_VYPOCTU, '');
   let r = null;
   // "[Dobropis – |Doúčtovanie – ]Nájom/Prenájom vozidla X, EČV Y, VIN Z, obdobie …"
   let m = popis.match(/^(.*?)((?:[Nn]|Pren)ájom) vozidla (.+?), EČV (.+?), VIN (\S+), (?:obdobie|za) (.+)$/);
