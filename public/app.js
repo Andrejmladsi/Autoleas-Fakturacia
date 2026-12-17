@@ -1174,7 +1174,7 @@ stranky.pohoda = async () => {
 
 // ---------- História zmien ----------
 const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], storno: ['Storno', 's-cerveny'], kontrola: ['Kontrola faktúry', 's-zeleny'], 'vrátenie': ['Vrátenie auta', 's-modry'], 'predĺženie': ['Predĺženie', 's-oranzovy'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] };
-const NAZVY_POLI = { cislo: 'číslo', ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ' };
+const NAZVY_POLI = { cislo: 'číslo', ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ', znacka: 'značka', model: 'model', meno: 'meno', priezvisko: 'priezvisko', krajina: 'krajina', splatnost_dni: 'splatnosť (dni)', obdobie: 'fakturačné obdobie', fakturacia: 'fakturácia', cena_typ: 'typ ceny', suma_spolu: 'dohodnutá suma', rezim_dph: 'režim DPH', efaktura_preverit: 'preveriť e-faktúru', podpisana: 'podpísaná' };
 function popisZmien(h) {
   if (h.popis) return esc(h.popis);
   if (!h.zmeny) return '';
@@ -1200,15 +1200,172 @@ async function oknoHistorie(tabulka, id) {
     document.querySelector('.prekrytie:last-of-type .okno').style.width = 'min(900px, 100%)';
   } catch (e) { hlasenie(e.message, 'chyba'); }
 }
-let filterHistorie = '';
+// Stránka História zmien: vyhľadávanie, filtre a postupné načítanie (verzia 20)
+const TYPY_ZAZNAMOV = { faktury: 'Faktúry a dobropisy', zmluvy: 'Zmluvy a dodatky', prenajmy: 'Krátkodobé prenájmy', odberatelia: 'Odberatelia', auta: 'Autá', system: 'Systém' };
+// Poradie akcií vo filtri: vytvorenie a zmeny údajov, fakturácia, zmluvy, prenájmy
+const PORADIE_AKCII = ['vytvorenie', 'zmena', 'zmazanie', 'vystavenie', 'kontrola', 'export do POHODY', 'storno', 'nová zmluva', 'dodatok', 'príloha', 'podpis', 'predĺženie', 'vrátenie', 'ukážkové dáta'];
+const filterH = { q: '', akcie: [], tabulka: '', pouzivatel_id: '', od: '', do: '', zaznam: null };
+const STRANKA_HISTORIE = 100;
+const mesiacOd = (n) => { const d = new Date(dnes() + 'T12:00:00'); d.setDate(1); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 10); };
+const OBDOBIA = {
+  dnes: ['Dnes', () => [dnes(), dnes()]],
+  vcera: ['Včera', () => [pridajDni(dnes(), -1), pridajDni(dnes(), -1)]],
+  tyzden: ['Posledných 7 dní', () => [pridajDni(dnes(), -6), dnes()]],
+  mesiac: ['Tento mesiac', () => [mesiacOd(0), dnes()]],
+  minuly: ['Minulý mesiac', () => [mesiacOd(-1), pridajDni(mesiacOd(0), -1)]],
+};
+function parametreHistorie(offset) {
+  const p = new URLSearchParams({ limit: STRANKA_HISTORIE, offset });
+  if (filterH.q.trim()) p.set('q', filterH.q.trim());
+  if (filterH.akcie.length) p.set('akcie', filterH.akcie.join(','));
+  if (filterH.zaznam) { p.set('tabulka', filterH.zaznam.tabulka); p.set('zaznam_id', filterH.zaznam.id); }
+  else if (filterH.tabulka) p.set('tabulka', filterH.tabulka);
+  if (filterH.pouzivatel_id) p.set('pouzivatel_id', filterH.pouzivatel_id);
+  if (filterH.od) p.set('od', filterH.od);
+  if (filterH.do) p.set('do', filterH.do);
+  return p.toString();
+}
+const DNI_TYZDNA = ['nedeľa', 'pondelok', 'utorok', 'streda', 'štvrtok', 'piatok', 'sobota'];
+function denHistorie(kedy) {
+  const d = new Date(kedy);
+  const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const nazov = iso === dnes() ? 'Dnes' : iso === pridajDni(dnes(), -1) ? 'Včera' : DNI_TYZDNA[d.getDay()][0].toUpperCase() + DNI_TYZDNA[d.getDay()].slice(1);
+  return { iso, text: `${nazov}, ${datum(iso)}` };
+}
+function odkazZaznamu(h) {
+  const nazov = esc(h.zaznam || TYPY_ZAZNAMOV[h.tabulka] || h.tabulka);
+  if (h.akcia === 'zmazanie' || !h.zaznam_id) return nazov;
+  if (h.tabulka === 'faktury') return `<a href="#nahlad" data-otvor-fakturu="${h.zaznam_id}" title="Zobraziť náhľad faktúry">${nazov}</a>`;
+  if (h.tabulka === 'zmluvy') return `<a href="#historia" data-h-zmluva="${h.zaznam_id}" title="Otvoriť detail zmluvy">${nazov}</a>`;
+  return nazov;
+}
+function riadkyHistorie(riadky, poslednyDen) {
+  let den = poslednyDen;
+  return riadky.map((h) => {
+    const d = denHistorie(h.kedy);
+    const hlavicka = d.iso !== den ? `<tr class="h-den" data-den="${d.iso}"><td colspan="5">${d.text}</td></tr>` : '';
+    den = d.iso;
+    const cas = new Date(h.kedy).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' });
+    return `${hlavicka}<tr><td class="nowrap tlmene">${cas}</td><td>${esc(h.pouzivatel || '—')}</td>
+      <td>${odkazZaznamu(h)}${h.zaznam_id && !(filterH.zaznam) ? `<div><a href="#historia" class="h-cela" data-h-zaznam="${h.tabulka}:${h.zaznam_id}" data-h-nazov="${esc(h.zaznam || '')}">celá história záznamu</a></div>` : ''}</td>
+      <td>${stitok(AKCIE[h.akcia] || [h.akcia, 's-sivy'])}</td><td>${popisZmien(h)}</td></tr>`;
+  }).join('');
+}
 stranky.historia = async () => {
-  const riadky = await api(`/historia?limit=300${filterHistorie ? '&tabulka=' + filterHistorie : ''}`);
-  const filtre = { '': 'Všetko', faktury: 'Faktúry', zmluvy: 'Zmluvy', prenajmy: 'Krátkodobé prenájmy', odberatelia: 'Odberatelia', auta: 'Autá' };
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>História zmien</h1><div class="podnadpis">Kto, kedy a čo zmenil alebo vyfakturoval. Záznamy sa nedajú upraviť ani zmazať.</div></div></div>
-    <div class="filtre">${Object.entries(filtre).map(([k, n]) => `<button data-filter="${k}" class="${k === filterHistorie ? 'zvoleny' : ''}">${n}</button>`).join('')}</div>
-    <div class="karta tabulka-obal">${tabulkaHistorie(riadky)}</div>`;
-  obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterHistorie = b.dataset.filter; zobraz(); }; });
+    <div class="karta h-filtre">
+      <div class="h-riadok">
+        <input id="h-q" class="hladat h-hladat" placeholder="Hľadať: číslo zmluvy alebo faktúry, EČV, VIN, firma, meno, IČO…" value="${esc(filterH.q)}">
+        <select id="h-tabulka" title="Typ záznamu"><option value="">Všetky záznamy</option>${Object.entries(TYPY_ZAZNAMOV).map(([k, n]) => `<option value="${k}" ${k === filterH.tabulka ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <select id="h-pouzivatel" title="Kto zmenu urobil"><option value="">Všetci používatelia</option></select>
+      </div>
+      <div class="h-riadok">
+        <span class="h-popis">Obdobie</span>
+        <input type="date" id="h-od" value="${filterH.od}" title="Od"> – <input type="date" id="h-do" value="${filterH.do}" title="Do">
+        <div class="filtre h-obdobia">${Object.entries(OBDOBIA).map(([k, [n]]) => `<button data-obdobie="${k}">${n}</button>`).join('')}<button data-obdobie="">Celé obdobie</button></div>
+      </div>
+      <div class="h-riadok"><span class="h-popis">Akcia</span><div class="filtre h-akcie" id="h-akcie"></div></div>
+    </div>
+    <div id="h-aktivne" class="h-aktivne"></div>
+    <div class="karta tabulka-obal"><table class="h-tabulka"><thead><tr><th>Čas</th><th>Kto</th><th>Záznam</th><th>Akcia</th><th>Podrobnosti</th></tr></thead><tbody id="h-telo"></tbody></table></div>
+    <div class="h-dalsie" id="h-dalsie"></div>`;
+
+  let nacitane = 0, poslednyDen = null, poradie = 0;
+  const oznacObdobie = () => obsah.querySelectorAll('[data-obdobie]').forEach((b) => {
+    const k = b.dataset.obdobie;
+    const [od, doo] = k ? OBDOBIA[k][1]() : ['', ''];
+    b.classList.toggle('zvoleny', filterH.od === od && filterH.do === doo);
+  });
+  const aktivne = () => {
+    const casti = [];
+    if (filterH.zaznam) casti.push(['zaznam', `Iba záznam: ${filterH.zaznam.nazov || filterH.zaznam.tabulka + ' #' + filterH.zaznam.id}`]);
+    if (filterH.q.trim()) casti.push(['q', `Hľadané: „${filterH.q.trim()}“`]);
+    if (filterH.tabulka && !filterH.zaznam) casti.push(['tabulka', TYPY_ZAZNAMOV[filterH.tabulka]]);
+    if (filterH.pouzivatel_id) casti.push(['pouzivatel_id', 'Používateľ: ' + ($('#h-pouzivatel').selectedOptions[0]?.textContent || filterH.pouzivatel_id)]);
+    if (filterH.od || filterH.do) casti.push(['obdobie', `Obdobie: ${filterH.od ? datum(filterH.od) : '…'} – ${filterH.do ? datum(filterH.do) : '…'}`]);
+    filterH.akcie.forEach((a) => casti.push(['akcia:' + a, (AKCIE[a] || [a])[0]]));
+    return casti;
+  };
+  async function nacitaj(dalsie = false) {
+    const moje = ++poradie;
+    if (!dalsie) { nacitane = 0; poslednyDen = null; }
+    let r;
+    try { r = await api('/historia/hladat?' + parametreHistorie(nacitane)); } catch (e) { hlasenie(e.message, 'chyba'); return; }
+    if (moje !== poradie) return; // medzitým prišiel novší dopyt
+    const telo = $('#h-telo');
+    if (!dalsie) telo.innerHTML = '';
+    if (!r.riadky.length && !dalsie) telo.innerHTML = '<tr><td colspan="5" class="prazdne">Pre zvolené filtre nie sú žiadne záznamy.</td></tr>';
+    telo.insertAdjacentHTML('beforeend', riadkyHistorie(r.riadky, poslednyDen));
+    if (r.riadky.length) poslednyDen = denHistorie(r.riadky[r.riadky.length - 1].kedy).iso;
+    nacitane += r.riadky.length;
+
+    // Používatelia (všetci, ktorí niekedy niečo urobili)
+    const sel = $('#h-pouzivatel');
+    if (sel.options.length === 1) {
+      sel.insertAdjacentHTML('beforeend', r.pouzivatelia.map((u) => `<option value="${u.id}">${esc(u.meno)}</option>`).join(''));
+      sel.value = filterH.pouzivatel_id;
+    }
+    // Akcie s počtami pri ostatných filtroch
+    const zname = PORADIE_AKCII.filter((a) => r.akcie[a] || filterH.akcie.includes(a)).concat(Object.keys(r.akcie).filter((a) => !PORADIE_AKCII.includes(a)));
+    $('#h-akcie').innerHTML = `<button data-akcia="" class="${filterH.akcie.length ? '' : 'zvoleny'}">Všetky</button>` + zname.map((a) =>
+      `<button data-akcia="${esc(a)}" class="${filterH.akcie.includes(a) ? 'zvoleny' : ''}">${esc((AKCIE[a] || [a])[0])} <span class="h-pocet">${r.akcie[a] || 0}</span></button>`).join('');
+    $('#h-akcie').querySelectorAll('[data-akcia]').forEach((b) => {
+      b.onclick = () => {
+        const a = b.dataset.akcia;
+        filterH.akcie = !a ? [] : filterH.akcie.includes(a) ? filterH.akcie.filter((x) => x !== a) : [...filterH.akcie, a];
+        nacitaj();
+      };
+    });
+    // Aktívne filtre (dajú sa jednotlivo zrušiť) a počet výsledkov
+    const ak = aktivne();
+    $('#h-aktivne').innerHTML = `<b>${r.pocet.toLocaleString('sk-SK')}</b> ${r.pocet === 1 ? 'záznam' : r.pocet >= 2 && r.pocet <= 4 ? 'záznamy' : 'záznamov'}`
+      + (ak.length ? ' · ' + ak.map(([k, t]) => `<span class="h-cip">${esc(t)} <button data-zrus="${esc(k)}" title="Zrušiť filter">✕</button></span>`).join('') + ' <a href="#historia" id="h-zrus-vsetko">Zrušiť všetky filtre</a>' : '');
+    $('#h-aktivne').querySelectorAll('[data-zrus]').forEach((b) => {
+      b.onclick = () => {
+        const k = b.dataset.zrus;
+        if (k === 'obdobie') { filterH.od = ''; filterH.do = ''; $('#h-od').value = ''; $('#h-do').value = ''; oznacObdobie(); }
+        else if (k === 'q') { filterH.q = ''; $('#h-q').value = ''; }
+        else if (k === 'tabulka') { filterH.tabulka = ''; $('#h-tabulka').value = ''; }
+        else if (k === 'pouzivatel_id') { filterH.pouzivatel_id = ''; $('#h-pouzivatel').value = ''; }
+        else if (k === 'zaznam') filterH.zaznam = null;
+        else if (k.startsWith('akcia:')) filterH.akcie = filterH.akcie.filter((x) => x !== k.slice(6));
+        nacitaj();
+      };
+    });
+    const zrusVsetko = $('#h-zrus-vsetko');
+    if (zrusVsetko) zrusVsetko.onclick = (e) => { e.preventDefault(); Object.assign(filterH, { q: '', akcie: [], tabulka: '', pouzivatel_id: '', od: '', do: '', zaznam: null }); zobraz(); };
+    $('#h-dalsie').innerHTML = nacitane < r.pocet
+      ? `<span class="tlmene">Zobrazených ${nacitane.toLocaleString('sk-SK')} z ${r.pocet.toLocaleString('sk-SK')}</span> <button id="h-viac">Načítať ďalších ${Math.min(STRANKA_HISTORIE, r.pocet - nacitane)}</button>`
+      : (r.pocet > STRANKA_HISTORIE ? '<span class="tlmene">Zobrazené sú všetky záznamy.</span>' : '');
+    const viac = $('#h-viac');
+    if (viac) viac.onclick = () => { viac.disabled = true; nacitaj(true); };
+  }
+
+  // Ovládanie filtrov
+  let casovac;
+  $('#h-q').oninput = (e) => { clearTimeout(casovac); casovac = setTimeout(() => { filterH.q = e.target.value; nacitaj(); }, 300); };
+  $('#h-tabulka').onchange = (e) => { filterH.tabulka = e.target.value; nacitaj(); };
+  $('#h-pouzivatel').onchange = (e) => { filterH.pouzivatel_id = e.target.value; nacitaj(); };
+  const zmenaDatumu = () => { filterH.od = $('#h-od').value; filterH.do = $('#h-do').value; oznacObdobie(); nacitaj(); };
+  $('#h-od').onchange = zmenaDatumu; $('#h-do').onchange = zmenaDatumu;
+  obsah.querySelectorAll('[data-obdobie]').forEach((b) => {
+    b.onclick = () => {
+      const k = b.dataset.obdobie;
+      [filterH.od, filterH.do] = k ? OBDOBIA[k][1]() : ['', ''];
+      $('#h-od').value = filterH.od; $('#h-do').value = filterH.do;
+      oznacObdobie(); nacitaj();
+    };
+  });
+  // Klik na „celá história záznamu“ alebo na zmluvu v tabuľke
+  $('#h-telo').onclick = (e) => {
+    const z = e.target.closest('[data-h-zaznam]');
+    if (z) { e.preventDefault(); const [tabulka, id] = z.dataset.hZaznam.split(':'); filterH.zaznam = { tabulka, id, nazov: z.dataset.hNazov }; nacitaj(); window.scrollTo(0, 0); return; }
+    const zm = e.target.closest('[data-h-zmluva]');
+    if (zm && typeof detailZmluvy === 'function') { e.preventDefault(); detailZmluvy(Number(zm.dataset.hZmluva)); }
+  };
+  oznacObdobie();
+  await nacitaj();
 };
 
 // ---------- Autá ----------

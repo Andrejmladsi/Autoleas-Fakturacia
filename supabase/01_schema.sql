@@ -1973,14 +1973,125 @@ select u.*, a.vin, a.ecv as ecv_teraz, a.znacka, a.model,
 
 create view public.v_historia with (security_invoker = true) as
 select h.*,
-       case h.tabulka
+       coalesce(case h.tabulka
          when 'faktury' then (select case typ when 'dobropis' then 'Dobropis ' else 'Faktúra ' end || cislo from public.faktury where id = h.zaznam_id)
          when 'prenajmy' then (select 'Prenájom #' || p.id || ' – ' || o.nazov from public.prenajmy p join public.odberatelia o on o.id = p.odberatel_id where p.id = h.zaznam_id)
          when 'auta' then (select 'Auto ' || coalesce(ecv, '') || ' (VIN ' || vin || ')' from public.auta where id = h.zaznam_id)
          when 'odberatelia' then (select 'Odberateľ ' || nazov from public.odberatelia where id = h.zaznam_id)
          when 'zmluvy' then (select 'Zmluva ' || z.cislo || ' – ' || o.nazov from public.zmluvy z join public.odberatelia o on o.id = z.odberatel_id where z.id = h.zaznam_id)
-       end as zaznam
-  from public.historia h;
+       end,
+       -- Zmazaný záznam už v tabuľke nie je – názov sa vezme z údajov uložených pri zmazaní.
+       case s.udaje is not null or h.tabulka = 'prenajmy' when true then
+         case h.tabulka
+           when 'auta' then 'Auto ' || coalesce(s.udaje ->> 'ecv', '') || ' (VIN ' || coalesce(s.udaje ->> 'vin', '?') || ')'
+           when 'odberatelia' then 'Odberateľ ' || (s.udaje ->> 'nazov')
+           when 'prenajmy' then 'Prenájom #' || h.zaznam_id
+           when 'zmluvy' then 'Zmluva ' || coalesce(s.udaje ->> 'cislo', '#' || h.zaznam_id)
+         end
+       end || case when h.akcia = 'zmazanie' then ' (zmazané)' else '' end
+       ) as zaznam
+  from public.historia h
+  left join lateral (
+    select case when h.akcia <> 'zmena' then h.zmeny
+                else (select h2.zmeny from public.historia h2
+                       where h2.tabulka = h.tabulka and h2.zaznam_id = h.zaznam_id and h2.akcia in ('zmazanie', 'vytvorenie')
+                       order by h2.kedy desc, h2.id desc limit 1) end as udaje
+  ) s on true;
+
+-- Vyhľadávanie v histórii zmien (verzia 20): filtre podľa akcie, typu záznamu,
+-- účtovníka, dátumu a fulltext cez číslo zmluvy/faktúry, EČV, VIN, firmu, meno FO, IČO.
+create or replace function public.bez_diakritiky(p text) returns text
+language sql immutable as $$
+  select translate(lower(coalesce(p, '')), 'áäčďéěíĺľňóôŕřšťúůýž', 'aacdeeillnoorrstuuyz')
+$$;
+
+create index if not exists ix_historia_pouzivatel on public.historia(pouzivatel_id, kedy desc);
+create index if not exists ix_historia_akcia on public.historia(akcia, kedy desc);
+
+-- Text, podľa ktorého sa záznam dá nájsť (aktuálne údaje auta, odberateľa, zmluvy, faktúry).
+create or replace function public.text_zaznamu(p_tabulka text, p_id bigint) returns text
+language sql stable set search_path = public as $$
+  select case p_tabulka
+    when 'faktury' then (select concat_ws(' ', f.cislo, f.odberatel_udaje::text, zm.cislo,
+                               (select string_agg(pf.popis, ' ') from public.polozky_faktury pf where pf.faktura_id = f.id))
+                           from public.faktury f left join public.zmluvy zm on zm.id = f.zmluva_id where f.id = p_id)
+    when 'prenajmy' then (select concat_ws(' ', 'prenajom', p.id, a.ecv, a.vin, a.znacka, a.model, o.nazov, o.ico, o.meno, o.priezvisko, f.cislo)
+                            from public.prenajmy p join public.auta a on a.id = p.auto_id
+                            join public.odberatelia o on o.id = p.odberatel_id
+                            left join public.faktury f on f.prenajom_id = p.id where p.id = p_id)
+    when 'auta' then (select concat_ws(' ', a.ecv, a.vin, a.znacka, a.model) from public.auta a where a.id = p_id)
+    when 'odberatelia' then (select concat_ws(' ', o.nazov, o.ico, o.dic, o.ic_dph, o.meno, o.priezvisko)
+                               from public.odberatelia o where o.id = p_id)
+    when 'zmluvy' then (select concat_ws(' ', zm.cislo, o.nazov, o.ico, o.meno, o.priezvisko,
+                               (select string_agg(concat_ws(' ', a.ecv, zv.ecv_v_case, a.vin, a.znacka, a.model), ' ')
+                                  from public.zmluvy_vozidla zv join public.auta a on a.id = zv.auto_id where zv.zmluva_id = zm.id),
+                               (select string_agg(d.popis, ' ') from public.dodatky d where d.zmluva_id = zm.id))
+                          from public.zmluvy zm join public.odberatelia o on o.id = zm.odberatel_id where zm.id = p_id)
+  end
+$$;
+
+-- Obsahuje text všetky hľadané slová? (aj bez medzier a pomlčiek: BL123AB nájde „BL 123AB“)
+create or replace function public.obsahuje_slova(p_text text, p_slova text[]) returns boolean
+language sql immutable as $$
+  select coalesce(bool_and(strpos(p_text, x) > 0 or strpos(regexp_replace(p_text, '[\s-]', '', 'g'), x) > 0), true)
+    from unnest(p_slova) x
+$$;
+
+create or replace function public.hladaj_historiu(
+  p_hladat text default null, p_akcie text[] default null, p_tabulka text default null,
+  p_pouzivatel_id bigint default null, p_od date default null, p_do date default null,
+  p_zaznam_id bigint default null, p_limit int default 100, p_offset int default 0)
+returns jsonb
+language sql stable set search_path = public as $$
+  with slova as (
+    select array_agg(s) as s
+      from regexp_split_to_table(public.bez_diakritiky(trim(coalesce(p_hladat, ''))), '\s+') s
+     where s <> ''
+  ),
+  zaklad as materialized (
+    select h.id, h.kedy, h.tabulka, h.zaznam_id, h.akcia, h.popis, h.zmeny
+      from public.historia h
+     where (p_tabulka is null or h.tabulka = p_tabulka)
+       and (p_zaznam_id is null or h.zaznam_id = p_zaznam_id)
+       and (p_pouzivatel_id is null or h.pouzivatel_id = p_pouzivatel_id)
+       and (p_od is null or h.kedy >= (p_od::timestamp at time zone 'Europe/Bratislava'))
+       and (p_do is null or h.kedy < ((p_do + 1)::timestamp at time zone 'Europe/Bratislava'))
+  ),
+  -- Hľadá sa raz za každý záznam (auto, zmluva…): v jeho aktuálnych údajoch aj v celej jeho histórii
+  -- (staré EČV, údaje zmazaného auta), takže sa nájde celá história záznamu.
+  zaznamy as (
+    select k.tabulka, k.zaznam_id,
+           public.obsahuje_slova(public.bez_diakritiky(concat_ws(' ', public.text_zaznamu(k.tabulka, k.zaznam_id),
+             (select string_agg(concat_ws(' ', h3.popis, h3.zmeny::text), ' ') from public.historia h3
+               where h3.tabulka = k.tabulka and h3.zaznam_id = k.zaznam_id))), (select s from slova)) as zhoda
+      from (select distinct tabulka, zaznam_id from zaklad where zaznam_id is not null and (select s from slova) is not null) k
+  ),
+  najdene as (
+    select z.*
+      from zaklad z
+      left join zaznamy t on t.tabulka = z.tabulka and t.zaznam_id = z.zaznam_id
+     where (select s from slova) is null
+        or (z.zaznam_id is not null and t.zhoda)
+        or (z.zaznam_id is null and public.obsahuje_slova(public.bez_diakritiky(concat_ws(' ', z.popis, z.zmeny::text)), (select s from slova)))
+  ),
+  vybrane as (
+    select id, kedy from najdene where p_akcie is null or cardinality(p_akcie) = 0 or akcia = any(p_akcie)
+  ),
+  strana as (
+    select id from vybrane order by kedy desc, id desc
+     limit least(greatest(coalesce(p_limit, 100), 1), 500) offset greatest(coalesce(p_offset, 0), 0)
+  )
+  select jsonb_build_object(
+    'pocet', (select count(*) from vybrane),
+    'riadky', coalesce((select jsonb_agg(to_jsonb(v) order by v.kedy desc, v.id desc)
+                          from public.v_historia v where v.id in (select id from strana)), '[]'::jsonb),
+    -- Počty podľa akcie pri ostatných filtroch (aby bolo vidieť, koľko čoho je).
+    'akcie', coalesce((select jsonb_object_agg(akcia, n) from (select akcia, count(*) n from najdene group by akcia) a), '{}'::jsonb),
+    'pouzivatelia', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'meno', p.meno) order by p.meno)
+                                from public.pouzivatelia p
+                               where exists (select 1 from public.historia h where h.pouzivatel_id = p.id)), '[]'::jsonb)
+  )
+$$;
 
 -- =====================================================================
 -- BEZPEČNOSŤ

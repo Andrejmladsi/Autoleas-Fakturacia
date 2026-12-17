@@ -22,7 +22,7 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 - **Odberatelia**: firmy a živnostníci sa zakladajú podľa **IČO** (údaje sa doplnia z verejných registrov), fyzické osoby cez vlastný formulár.
 - **Overenie e-faktúry**: podľa IČO alebo DIČ zistí, či firma prijíma e-faktúry v sieti Peppol, a priradí jej **Peppol ID**.
 - **Autá**: hlavným identifikátorom je **VIN**, EČV sa môže meniť.
-- **História zmien**: kto, kedy a čo zmenil, vyfakturoval, stornoval alebo exportoval.
+- **História zmien**: kto, kedy a čo zmenil, vyfakturoval, stornoval alebo exportoval. Vyhľadávanie (číslo zmluvy či faktúry, EČV, VIN, firma, meno, IČO) a filtre podľa akcie, typu záznamu, používateľa a obdobia.
 - **Nastavenia a pravidlá**: údaje vašej firmy na faktúre, sadzba DPH, splatnosť a tlačidlo na obnovenie ukážkových dát pred prezentáciou.
 
 ---
@@ -205,7 +205,7 @@ Dôležité:
 | Export do POHODY | Každá faktúra sa dá exportovať iba raz. Stornovanú faktúru exportovať nejde. Každý export sa uloží a dá sa stiahnuť znova. |
 | Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba stornovať s dôvodom. Číslo stornovanej faktúry zostáva obsadené. |
 | Uchovanie údajov | Faktúra si uloží údaje odberateľa, dodávateľa a auta v čase vystavenia, takže neskoršia zmena v evidencii ju nezmení. |
-| História | Každé vytvorenie, zmena, vystavenie, storno a export sa zapíše s menom a časom. Históriu nejde zmeniť ani zmazať. |
+| História | Každé vytvorenie, zmena, zmazanie, vystavenie, storno a export sa zapíše s menom a časom. Históriu nejde zmeniť ani zmazať. Hľadá sa v aktuálnych aj starších údajoch záznamu (napr. pôvodné EČV, zmazané auto), výsledky po 100, zoskupené po dňoch. |
 | Mazanie | Odberateľa alebo auto s históriou prenájmov nejde zmazať. |
 
 Pravidlá stráži priamo databáza (súbor `supabase/01_schema.sql`), takže platia aj pre budúcu webovú verziu.

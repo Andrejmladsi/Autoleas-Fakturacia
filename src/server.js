@@ -622,6 +622,22 @@ trasa('GET', '/api/historia', (_, __, q) => {
   if (q.get('pouzivatel_id')) f.push(`pouzivatel_id=eq.${cislo(q.get('pouzivatel_id'))}`);
   return db.vyber('v_historia', f.join('&'));
 });
+// Stránka História zmien: filtre (akcia, typ záznamu, účtovník, dátum) a vyhľadávanie
+trasa('GET', '/api/historia/hladat', (_, __, q) => {
+  const datumParam = (x) => (/^\d{4}-\d{2}-\d{2}$/.test(String(q.get(x) || '')) ? q.get(x) : null);
+  const akcie = String(q.get('akcie') || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return db.funkcia('hladaj_historiu', {
+    p_hladat: String(q.get('q') || '').slice(0, 100) || null,
+    p_akcie: akcie.length ? akcie : null,
+    p_tabulka: q.get('tabulka') || null,
+    p_pouzivatel_id: q.get('pouzivatel_id') ? cislo(q.get('pouzivatel_id')) : null,
+    p_od: datumParam('od'),
+    p_do: datumParam('do'),
+    p_zaznam_id: q.get('zaznam_id') ? cislo(q.get('zaznam_id')) : null,
+    p_limit: Math.min(Number(q.get('limit')) || 100, 500),
+    p_offset: Math.max(Number(q.get('offset')) || 0, 0),
+  });
+});
 
 // Nastavenia
 async function nacitajNastavenia() {
