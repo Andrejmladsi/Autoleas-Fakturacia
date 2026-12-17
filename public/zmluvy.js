@@ -145,6 +145,9 @@ async function novaZmluva() {
         <option value="vopred">Vopred – začiatkom mesiaca za aktuálny mesiac</option>
         <option value="pozadu">Pozadu – za uplynulý mesiac</option></select></div>
     </div>
+    <div class="pole"><label>Fakturačné obdobie</label><select name="obdobie">
+      <option value="kalendarny">Kalendárny mesiac (prvý a posledný mesiac pomerne)</option>
+      <option value="od_zaciatku">Mesiac od začiatku zmluvy (napr. 12.11. – 11.12.), vždy celá mesačná suma</option></select></div>
     <div class="riadok">${poleRezimuDph()}${poleSplatnosti()}</div>
     <div class="pole"><label>Autá na zmluve * <span class="tlmene" id="zm-volne"></span></label>
       <div class="zm-ceny-prepinac">Mesačné ceny zadávam:
@@ -300,7 +303,9 @@ async function detailZmluvy(id) {
     <div class="zm-hlavicka">
       <div><div class="tlmene">Odberateľ</div><b>${esc(z.odberatel)}</b></div>
       <div><div class="tlmene">Termín</div><b>${terminZmluvy(z)}</b></div>
-      <div><div class="tlmene">Fakturácia</div>${stitok(FAKTURACIA[z.fakturacia])}</div>
+      <div><div class="tlmene">Fakturácia</div>${stitok(FAKTURACIA[z.fakturacia])}
+        <div class="tlmene">${z.obdobie === 'od_zaciatku' ? `obdobia od ${datum(z.datum_od).slice(0, 3)} do ${datum(pridajDni(z.datum_od, -1)).slice(0, 3)}` : 'kalendárne mesiace'}
+        ${d.faktury.some((f) => f.stav !== 'stornovana') ? '' : '<button class="male" id="zm-obdobie" style="margin-left:4px">Zmeniť</button>'}</div></div>
       <div><div class="tlmene">DPH</div>${stitok([REZIM_KRATKO[z.rezim_dph || 'standard'], (z.rezim_dph || 'standard') === 'standard' ? 's-sivy' : 's-modry'])}
         ${d.faktury.some((f) => f.stav !== 'stornovana') ? '' : '<button class="male" id="zm-rezim" style="margin-left:4px">Zmeniť</button>'}</div>
       <div><div class="tlmene">Splatnosť</div><b>${z.splatnost_dni != null ? `${z.splatnost_dni} dní` : 'predvolená'}</b> <button class="male" id="zm-splatnost" style="margin-left:4px">Zmeniť</button></div>
@@ -384,6 +389,20 @@ async function detailZmluvy(id) {
     b.onclick = () => formDodatok(d, b.dataset.dodatok, otvorene);
   });
   const obnov = () => { el.remove(); detailZmluvy(z.id); if (['#zmluvy', '#davka', '#prehlad', ''].includes(location.hash)) zobraz(); };
+  const bObd = $('#zm-obdobie', el);
+  if (bObd) bObd.onclick = async () => {
+    if (!pracuje()) return;
+    const ok = await okno({ nadpis: `Fakturačné obdobie – zmluva ${z.cislo}`,
+      telo: `<div class="pole"><label>Fakturačné obdobie</label><select name="obdobie">
+        <option value="kalendarny" ${z.obdobie !== 'od_zaciatku' ? 'selected' : ''}>Kalendárny mesiac (prvý a posledný mesiac pomerne)</option>
+        <option value="od_zaciatku" ${z.obdobie === 'od_zaciatku' ? 'selected' : ''}>Mesiac od začiatku zmluvy (${datum(z.datum_od).slice(0, 6)} – …), vždy celá mesačná suma</option></select></div>
+        <p class="tlmene">Dá sa zmeniť, kým zmluva nemá faktúry.</p>`,
+      tlacidla: [{ text: 'Späť' }, { text: 'Uložiť', trieda: 'hlavne', akcia: async (ctx) => {
+        await api(`/zmluvy/${z.id}`, { method: 'PUT', body: { obdobie: $('[name=obdobie]', ctx.el).value } });
+        ctx.zavri(true);
+      } }] });
+    if (ok) { hlasenie('Fakturačné obdobie zmluvy bolo zmenené.', 'ok'); obnov(); }
+  };
   $('#zm-splatnost', el).onclick = async () => {
     if (!pracuje()) return;
     try { predvolenaSplatnost = Number((await api('/nastavenia')).splatnost_dni || 14); } catch { /* ostane posledná známa */ }
@@ -584,7 +603,8 @@ stranky.davka = async () => {
   const fakt = vybrane.filter((x) => x.typ === 'faktura'), dobr = vybrane.filter((x) => x.typ === 'dobropis');
   const suma = (arr) => arr.reduce((s, x) => s + Number(x.faktura.spolu), 0);
   const blokovane = d.doklady.flatMap((x) => x.blokovane);
-  const zakazane = d.doklady.filter((x) => x.efaktura_zakaz && x.polozky.length);
+  const zakazane = d.doklady.filter((x) => x.efaktura_zakaz && x.efaktura_zakaz.zakaz && x.polozky.length);
+  const preverit = d.doklady.filter((x) => x.efaktura_zakaz && !x.efaktura_zakaz.zakaz && x.polozky.length);
   const mesiace = [posunMesiac(tento, -1), tento, posunMesiac(tento, 1)];
   const predch = posunMesiac(d.mesiac, -1);
   const kpi = (nazov, hodnota, pozn, trieda = '') =>
@@ -614,9 +634,13 @@ stranky.davka = async () => {
       polozky: d.dodatkyBezPodpisu.map((z) => `<a href="#davka" data-detail="${z.id}"><b>${esc(z.cislo)}</b></a> ${esc(z.odberatel)} <span class="tlmene">· ${z.dodatky_bez_podpisu} bez podpisu</span>${z.v_davke ? ' <b>· fakturuje sa v tejto dávke</b>' : ''}`),
       pomoc: 'Fakturovať je možné aj tak. Kliknite na číslo zmluvy, pri dodatku priložte PDF a zaškrtnite podpis.',
     }) : ''}
-    ${zakazane.length ? `<div class="zakaz-efaktury"><b>Pozor: ${zakazane.length === 1 ? '1 doklad je' : `${zakazane.length} doklady sú`} pre odberateľa, ktorému sa e-faktúra nesmie vystaviť alebo ju treba preveriť.</b>
-      ${zakazane.map((x) => `${esc(x.zmluva_cislo)} · ${esc(x.odberatel)}: ${esc(x.efaktura_zakaz.text)}`).join('<br>')}
-      <div style="margin-top:4px">Pred vystavením overte, ako sa má faktúra doručiť (PDF alebo papier, nie cez Peppol).</div></div>` : ''}
+    ${zakazane.length ? `<div class="zakaz-efaktury"><b>Pozor: e-faktúra sa neposiela – ${zakazane.length === 1 ? '1 doklad' : `${zakazane.length} doklady`} v dávke.</b>
+      ${zakazane.map((x) => `${esc(x.zmluva_cislo)} · ${esc(x.efaktura_zakaz.text)}`).join('<br>')}</div>` : ''}
+    ${preverit.length ? upozornenie({
+      text: `<b>Preveriť e-faktúru</b> <span class="upoz-pozn">· ${preverit.map((x) => esc(x.odberatel)).filter((v, i, a) => a.indexOf(v) === i).join(', ')}</span>`,
+      polozky: preverit.map((x) => `<b>${esc(x.zmluva_cislo)}</b> ${esc(x.efaktura_zakaz.text)}`),
+      pomoc: 'Faktúru vystavte bežne. Pred odoslaním preverte, či sa má poslať ako e-faktúra.',
+    }) : ''}
     ${blokovane.length ? upozornenie({ typ: 'cervena',
       text: `<b>${blokovane.length === 1 ? '1 zmeškaná položka čaká' : `${blokovane.length} zmeškané položky čakajú`} na najbližšiu faktúru</b> <span class="upoz-pozn">· uplynula lehota 15 dní od dodania</span>`,
       polozky: blokovane.map((b) => `<b>${esc(b.zmluva_cislo)}</b> ${esc(b.auto)} <span class="tlmene">· ${mesiacKratko(b.mesiac)} · ${eur(b.rozdiel)}</span>`),
@@ -629,7 +653,7 @@ stranky.davka = async () => {
         <div class="dv-doklad ${x.typ}">
           <div class="dv-hlava">
             <label><input type="checkbox" data-zmluva="${x.zmluva_id}" ${davkaVyber.zmluvy.has(String(x.zmluva_id)) ? 'checked' : ''} style="width:auto"></label>
-            <div><b>${x.typ === 'dobropis' ? 'Dobropis' : 'Faktúra'}</b> · ${esc(x.odberatel)} · <a href="#davka" data-detail="${x.zmluva_id}">${esc(x.zmluva_cislo)}</a> ${stitok(FAKTURACIA[x.fakturacia])} ${x.bez_podpisu ? stitok([Number(x.bez_podpisu.pocet_priloh) ? 'Zmluva bez podpisu' : 'Chýba PDF zmluvy', 's-cerveny']) : ''} ${x.efaktura_zakaz ? stitok([x.efaktura_zakaz.zakaz ? 'E-faktúra zakázaná' : 'E-faktúru preveriť', 's-cerveny']) : ''}</div>
+            <div><b>${x.typ === 'dobropis' ? 'Dobropis' : 'Faktúra'}</b> · ${esc(x.odberatel)} · <a href="#davka" data-detail="${x.zmluva_id}">${esc(x.zmluva_cislo)}</a> ${stitok(FAKTURACIA[x.fakturacia])} ${x.bez_podpisu ? stitok([Number(x.bez_podpisu.pocet_priloh) ? 'Zmluva bez podpisu' : 'Chýba PDF zmluvy', 's-cerveny']) : ''} ${x.efaktura_zakaz ? stitok(x.efaktura_zakaz.zakaz ? ['Neposielať e-faktúru', 's-cerveny'] : ['E-faktúru preveriť', 's-oranzovy']) : ''}</div>
             <span class="spacer"></span>
             <div class="cislo"><b>${eur(x.faktura.spolu)}</b> <span class="tlmene">s DPH</span></div>
             <button class="male" data-nahlad="${esc(x.kluc)}">Náhľad</button>
@@ -683,7 +707,7 @@ stranky.davka = async () => {
   const vystavDavku = async (sXml) => {
     if (!pracuje()) return;
     const nepodp = vybrane.filter((x) => x.bez_podpisu).map((x) => x.zmluva_cislo).filter((v, i, a) => a.indexOf(v) === i);
-    const ok = await potvrd(sXml ? 'Vystaviť dávku a stiahnuť XML' : 'Vystaviť dávku', `Vystaví sa <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov s dnešným dátumom, spolu <b>${eur(suma(vybrane))}</b>. Vystavené doklady už nie je možné upravovať, iba stornovať.${nepodp.length ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> zmluvy ${nepodp.map(esc).join(', ')} nemajú podpísané PDF.</span>` : ''}${vybrane.some((x) => x.efaktura_zakaz) ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> ${vybrane.filter((x) => x.efaktura_zakaz).map((x) => esc(x.odberatel)).filter((v, i, a) => a.indexOf(v) === i).join(', ')} – e-faktúra je zakázaná alebo ju treba preveriť.</span>` : ''}${sXml ? '<br><br>Vystavené doklady sa hneď uložia do XML súboru pre POHODU (rovnako ako v Exporte do POHODY).' : ''}`, sXml ? 'Vystaviť a stiahnuť' : 'Vystaviť');
+    const ok = await potvrd(sXml ? 'Vystaviť dávku a stiahnuť XML' : 'Vystaviť dávku', `Vystaví sa <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov s dnešným dátumom, spolu <b>${eur(suma(vybrane))}</b>. Vystavené doklady už nie je možné upravovať, iba stornovať.${nepodp.length ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> zmluvy ${nepodp.map(esc).join(', ')} nemajú podpísané PDF.</span>` : ''}${vybrane.some((x) => x.efaktura_zakaz && x.efaktura_zakaz.zakaz) ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> ${vybrane.filter((x) => x.efaktura_zakaz && x.efaktura_zakaz.zakaz).map((x) => esc(x.odberatel)).filter((v, i, a) => a.indexOf(v) === i).join(', ')} – e-faktúra sa neposiela.</span>` : ''}${sXml ? '<br><br>Vystavené doklady sa hneď uložia do XML súboru pre POHODU (rovnako ako v Exporte do POHODY).' : ''}`, sXml ? 'Vystaviť a stiahnuť' : 'Vystaviť');
     if (!ok) return;
     try {
       const r = await api('/davka', { method: 'POST', body: { mesiac: d.mesiac, zmluvy: [...new Set(vybrane.map((x) => x.zmluva_id))] } });

@@ -301,6 +301,7 @@ trasa('POST', '/api/zmluvy', async (_, b) => {
   if (rezim !== 'standard') await db.uprav('zmluvy', `id=eq.${id}`, { rezim_dph: rezim });
   const splatnost = vyber(b, ['splatnost_dni']).splatnost_dni;
   if (splatnost != null) await db.uprav('zmluvy', `id=eq.${id}`, { splatnost_dni: splatnost });
+  if (b.obdobie === 'od_zaciatku') await db.uprav('zmluvy', `id=eq.${id}`, { obdobie: 'od_zaciatku' });
   return db.jeden('v_zmluvy', `id=eq.${id}`);
 });
 // Režim DPH zmluvy sa dá zmeniť, kým zmluva nemá faktúry (stráži databáza)
@@ -320,7 +321,7 @@ trasa('GET', '/api/adresy', (_, __, q) => registre.hladajAdresu(q.get('q')));
 trasa('GET', '/api/vies', async (_, __, q) => {
   return registre.overIcDph(String(q.get('ic_dph') || ''));
 });
-trasa('PUT', '/api/zmluvy/:id', (p, b) => db.uprav('zmluvy', `id=eq.${cislo(p.id)}`, vyber(b, ['cislo', 'poznamka', 'splatnost_dni'])));
+trasa('PUT', '/api/zmluvy/:id', (p, b) => db.uprav('zmluvy', `id=eq.${cislo(p.id)}`, vyber(b, ['cislo', 'poznamka', 'splatnost_dni', 'obdobie'])));
 trasa('DELETE', '/api/zmluvy/:id', async (p) => {
   await db.funkcia('zmaz_zmluvu', { p_zmluva_id: cislo(p.id) });
   return { ok: true };
@@ -480,7 +481,7 @@ async function navrhDavky(mesiac) {
       datum_dodania: dodania.length ? dodania[dodania.length - 1] : null, datum_splatnosti: splatnost(splatnostZmluvy[doc.zmluva_id]),
       zaklad: sucet('zaklad'), dph_sadzba: sadzba, rezim_dph, dph: dphZo(sucet('zaklad'), sadzba),
       spolu: r2(sucet('zaklad') + dphZo(sucet('zaklad'), sadzba)), stav: 'navrh',
-      efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id) && !efakturaZakaz(o),
+      efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id) && !(efakturaZakaz(o) || {}).zakaz,
     };
     return { ...doc, faktura, efaktura_zakaz: efakturaZakaz(o), nahlad: { navrh: true, faktura, polozky: doc.polozky, odberatel: o, dodavatel,
       nastavenia: { pohoda_konst_symbol: n.pohoda_konst_symbol } } };
@@ -642,7 +643,7 @@ trasa('GET', '/api/prenajmy/:id/nahlad', async (p) => {
     faktura: {
       cislo: null, datum_vystavenia: d, datum_dodania: r.datum_do, datum_splatnosti: posun(d, Number(r.splatnost_dni ?? n.splatnost_dni)),
       zaklad, dph_sadzba: sadzba, rezim_dph: r.rezim_dph || 'standard', dph, spolu: Math.round((zaklad + dph) * 100) / 100, stav: 'navrh',
-      vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id) && !efakturaZakaz(o),
+      vystavil: null, efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id) && !(efakturaZakaz(o) || {}).zakaz,
     },
     polozky: [{
       popis: `Prenájom vozidla ${a.znacka} ${a.model}, EČV ${ecv}, VIN ${a.vin}, obdobie ${fmt(r.datum_od)} – ${fmt(r.datum_do)}${spolu ? ` (${dni} ${dni === 1 ? 'deň' : dni <= 4 ? 'dni' : 'dní'}, dohodnutá suma)` : ''}`,

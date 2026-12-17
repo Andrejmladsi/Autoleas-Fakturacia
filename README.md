@@ -189,6 +189,7 @@ Dôležité:
 | Splatnosť | 14 dní od vystavenia (dá sa zmeniť v nastaveniach). *(predpoklad)* |
 | Zmluvy: obsadenosť auta | Auto je na zmluve od – do vrátane. Nemôže byť naraz na dvoch zmluvách ani krátkodobo prenajaté. |
 | Zmluvy: spôsob fakturácie | Podľa zmluvy **vopred** (začiatkom mesiaca za aktuálny mesiac) alebo **pozadu** (za uplynulý mesiac). |
+| Zmluvy: obdobie | Pri zmluve sa volí fakturačné obdobie: kalendárny mesiac (prvý a posledný pomerne), alebo mesiac od začiatku zmluvy (napr. 12.11.–11.12.) vždy za celú mesačnú sumu bez ohľadu na počet dní. Obdobie fakturované za uplynulý mesiac sa ponúkne až po jeho skončení. |
 | Zmluvy: výpočet | Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = mesačná cena / 30 × počet dní (najviac 30) bez ohľadu na dĺžku mesiaca, zaokrúhľuje sa až výsledná suma. Vrátenie 30. v 31-dňovom mesiaci = bez dobropisu. *(potvrdené účtovníčkou)* |
 | Zmluvy: dodatky | Termín, autá a ceny sa menia iba dodatkom. Pri výmene sa pôvodné auto počíta do dňa pred výmenou, nové od dňa výmeny. Predĺženie môže platiť pre celú zmluvu alebo iba pre jedno auto; dni navyše vyfakturuje najbližšia dávka ako doúčtovanie. *(predpoklad)* |
 | Prenájom: vrátenie | Faktúra sa dá vystaviť až po zapísaní vrátenia auta so skutočným dňom. Neskoré vrátenie = dni navyše za rovnakú dennú sadzbu. Auto nemôže byť vrátené v budúcnosti. *(predpoklad)* |
@@ -200,7 +201,7 @@ Dôležité:
 | Zmluvy: zmeškaný mesiac | Položka po lehote 15 dní sa nevystaví so starým dátumom, ale pripočíta sa k najbližšej faktúre tej istej zmluvy (faktúra za 2 mesiace, uvedené v texte). |
 | Splatnosť | Predvolená z Nastavení (14 dní), pri zmluve a krátkodobom prenájme sa dá nastaviť iná. Iba údaj do XML. |
 | Číslovanie | Číslo z radu `VF` + rok + 6 číslic (napr. `VF26001734`), rovnaké v aplikácii aj v POHODE, každý rok od začiatku. Dobropisy v rovnakom rade. *(predpoklad pri dobropisoch)* |
-| Zákaz e-faktúry | SIS a Vojenskému spravodajstvu sa e-faktúra nesmie vystaviť, ani pri plnení s utajovanou skutočnosťou (§ 85o ods. 2 zákona o DPH). Aplikácia ich rozpozná podľa názvu (MO SR aj podľa IČO 30845572), ostatných podľa označenia „Preveriť“ v karte odberateľa, a upozorní v dávke, pri vystavení, v náhľade a pri exporte. |
+| Odberatelia bez e-faktúry | Faktúra sa vystaví každému, nič sa neblokuje. SIS a Vojenské spravodajstvo: výrazné upozornenie, že sa e-faktúra neposiela (§ 85o ods. 2 zákona o DPH). Ministerstvo obrany SR (podľa názvu alebo IČO 30845572) a odberatelia označení v karte: menej výrazné upozornenie na preverenie. |
 | Export do POHODY | Každá faktúra sa dá exportovať iba raz. Stornovanú faktúru exportovať nejde. Každý export sa uloží a dá sa stiahnuť znova. |
 | Úpravy | Vystavená faktúra sa nedá upraviť ani zmazať, iba stornovať s dôvodom. Číslo stornovanej faktúry zostáva obsadené. |
 | Uchovanie údajov | Faktúra si uloží údaje odberateľa, dodávateľa a auta v čase vystavenia, takže neskoršia zmena v evidencii ju nezmení. |

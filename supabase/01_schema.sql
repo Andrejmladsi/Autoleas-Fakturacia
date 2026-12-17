@@ -216,15 +216,15 @@ create or replace function public.priprav_auto() returns trigger
 language plpgsql set search_path = public as $$
 begin
   new.vin := upper(replace(new.vin, ' ', ''));
-  -- EČV v tvare AA 111AA (7 znakov, za okresom medzera)
+  -- EČV má 8 znakov, tretí je medzera (napr. BL 123AB). Zápis bez medzery (BL123AB) alebo s pomlčkou (BL-123AB) sa upraví.
   if new.ecv is not null then
     new.ecv := nullif(upper(regexp_replace(new.ecv, '[\s-]', '', 'g')), '');
-    if new.ecv ~ '^[A-Z]{2}[0-9]{3}[A-Z]{2}$' then new.ecv := substr(new.ecv, 1, 2) || ' ' || substr(new.ecv, 3); end if;
+    if new.ecv ~ '^[A-Z0-9]{7}$' then new.ecv := substr(new.ecv, 1, 2) || ' ' || substr(new.ecv, 3); end if;
   end if;
   if new.stav <> 'vyradene'
      and (tg_op = 'INSERT' or new.ecv is distinct from old.ecv or new.stav is distinct from old.stav)
-     and (new.ecv is null or new.ecv !~ '^[A-Z]{2} [0-9]{3}[A-Z]{2}$') then
-    raise exception 'EČV je povinné a musí mať tvar AA 111AA (napr. BL 123AB).';
+     and (new.ecv is null or new.ecv !~ '^[A-Z0-9]{2} [A-Z0-9]{5}$') then
+    raise exception 'EČV je povinné a musí mať 8 znakov, tretí je medzera (napr. BL 123AB).';
   end if;
   if tg_op = 'UPDATE' and new.vin is distinct from old.vin
      and (exists (select 1 from public.prenajmy where auto_id = old.id)
@@ -238,7 +238,8 @@ create trigger trg_priprav_auto before insert or update on public.auta
   for each row execute function public.priprav_auto();
 -- Staršie záznamy (BL123AB) prepíšeme na jednotný tvar BL 123AB, bez zápisu do histórie.
 select set_config('app.bez_historie', '1', true);
-update public.auta set ecv = substr(ecv, 1, 2) || ' ' || substr(ecv, 3) where ecv ~ '^[A-Z]{2}[0-9]{3}[A-Z]{2}$';
+update public.auta set ecv = substr(ecv, 1, 2) || ' ' || substr(ecv, 3) where ecv ~ '^[A-Z0-9]{7}$';
+update public.auta set ecv = substr(ecv, 1, 2) || ' ' || substr(ecv, 4) where ecv ~ '^[A-Z0-9]{2}-[A-Z0-9]{5}$';
 -- Stav auta (servis/vyradené) sa v aplikácii už nezadáva: autá s EČV vrátime do prevádzky,
 -- aby ich nič neblokovalo. Rok výroby, palivo a sadzba ostávajú v databáze, aplikácia ich nepoužíva.
 update public.auta a set stav = 'aktivne'
@@ -418,6 +419,12 @@ create table if not exists public.zmluvy_prilohy (
   nahrane        timestamptz not null default now()
 );
 create index if not exists ix_prilohy_zmluva on public.zmluvy_prilohy(zmluva_id);
+-- Verzia 18: fakturačné obdobie zmluvy. kalendarny = kalendárne mesiace (prvý a posledný mesiac pomerne),
+-- od_zaciatku = mesačné obdobia od dňa začiatku zmluvy (napr. 12.11.–11.12.), každé za celú mesačnú sumu
+-- bez ohľadu na počet dní (Andrej 17.12.2026).
+alter table public.zmluvy add column if not exists obdobie text not null default 'kalendarny';
+alter table public.zmluvy drop constraint if exists zmluvy_obdobie_check;
+alter table public.zmluvy add constraint zmluvy_obdobie_check check (obdobie in ('kalendarny', 'od_zaciatku'));
 -- Verzia 16: PDF dodatku (dodatok_id) a podpis dodatku. Chýbajúci podpis fakturáciu neblokuje, dávka iba upozorní.
 alter table public.zmluvy_prilohy add column if not exists dodatok_id bigint references public.dodatky(id);
 alter table public.dodatky add column if not exists podpisany boolean not null default false;
@@ -450,11 +457,11 @@ alter table public.odberatelia add column if not exists ic_dph_overene timestamp
 -- Verzia 16: odberateľ, ktorému sa e-faktúra nesmie vyhotoviť alebo ju treba preveriť (§ 85o ods. 2 zákona o DPH).
 -- Ručné označenie (napr. plnenie súvisí s utajovanou skutočnosťou). SIS, Vojenské spravodajstvo a MO SR sa rozpoznajú podľa názvu/IČO.
 alter table public.odberatelia add column if not exists efaktura_preverit boolean not null default false;
--- true = e-faktúra je zakázaná alebo ju treba preveriť; rovnaké pravidlo je v public/efaktura-zakaz.js
+-- true = e-faktúra sa neposiela (SIS, Vojenské spravodajstvo); rovnaké pravidlo je v public/efaktura-zakaz.js.
+-- MO SR a ručne označení odberatelia sa iba upozornia na preverenie (p_ico, p_preverit sa tu nepoužívajú).
 create or replace function public.efaktura_zakaz(p_nazov text, p_ico text, p_preverit boolean)
 returns boolean language sql immutable set search_path = public as $$
-  select coalesce(p_preverit, false) or coalesce(p_ico, '') = '30845572'
-      or translate(lower(coalesce(p_nazov, '')), 'áäčďéíĺľňóôŕšťúýž', 'aacdeillnoorstuyz') ~ '(informacna\s+sluzba|vojenske\s+spravodajstvo|ministerstvo\s+obrany)'
+  select translate(lower(coalesce(p_nazov, '')), 'áäčďéíĺľňóôŕšťúýž', 'aacdeillnoorstuyz') ~ '(informacna\s+sluzba|vojenske\s+spravodajstvo)'
 $$;
 alter table public.faktury  add column if not exists rezim_dph text not null default 'standard';
 -- Krátkodobý prenájom: cena za deň (den) alebo celková dohodnutá suma (spolu), vždy bez DPH (verzia 11).
@@ -553,7 +560,7 @@ create index if not exists ix_polozky_usek on public.polozky_faktury(usek_id, me
 create index if not exists ix_faktury_zmluva on public.faktury(zmluva_id);
 
 drop trigger if exists trg_historia on public.zmluvy;
-create trigger trg_historia after update of cislo, poznamka, odberatel_id, fakturacia on public.zmluvy for each row execute function public.trg_historia();
+create trigger trg_historia after update of cislo, poznamka, odberatel_id, fakturacia, obdobie, splatnost_dni on public.zmluvy for each row execute function public.trg_historia();
 
 -- =====================================================================
 -- PRAVIDLÁ (triggery) – zrozumiteľné chybové hlásenia po slovensky
@@ -758,9 +765,9 @@ begin
   if (new.podpisana, new.podpisana_kedy, new.podpisana_oznacil_id) is distinct from (old.podpisana, old.podpisana_kedy, old.podpisana_oznacil_id) then
     raise exception 'Podpis zmluvy sa označuje zaškrtnutím v detaile zmluvy.';
   end if;
-  if (new.odberatel_id, new.fakturacia) is distinct from (old.odberatel_id, old.fakturacia)
+  if (new.odberatel_id, new.fakturacia, new.obdobie) is distinct from (old.odberatel_id, old.fakturacia, old.obdobie)
      and exists (select 1 from public.faktury where zmluva_id = old.id) then
-    raise exception 'Zmluva už má faktúry, odberateľa ani spôsob fakturácie nie je možné zmeniť.';
+    raise exception 'Zmluva už má faktúry, odberateľa, spôsob fakturácie ani fakturačné obdobie nie je možné zmeniť.';
   end if;
   if new.rezim_dph is distinct from old.rezim_dph then
     if exists (select 1 from public.faktury where zmluva_id = old.id and stav <> 'stornovana') then
@@ -1182,6 +1189,52 @@ end $$;
 -- auto vrátené 30. v mesiaci s 31 dňami = celý mesiac, dobropis za jeden deň sa nevystavuje.
 -- =====================================================================
 
+-- Fakturačné obdobie, do ktorého patrí deň p_d: kalendárny mesiac, alebo mesiac od dňa začiatku zmluvy p_kotva
+-- (12.11.–11.12., pri 31. dni napr. 31.01.–27.02., 28.02.–30.03.). Obdobie je určené mesiacom svojho začiatku.
+create or replace function public.obdobie_fakturacie(p_typ text, p_kotva date, p_d date, out zaciatok date, out koniec date)
+language plpgsql immutable as $$
+declare k int;
+begin
+  if coalesce(p_typ, 'kalendarny') <> 'od_zaciatku' or p_kotva is null then
+    zaciatok := date_trunc('month', p_d::timestamp)::date;
+    koniec := (zaciatok + interval '1 month - 1 day')::date;
+    return;
+  end if;
+  k := (extract(year from p_d)::int - extract(year from p_kotva)::int) * 12 + extract(month from p_d)::int - extract(month from p_kotva)::int;
+  if (p_kotva + make_interval(months => k))::date > p_d then k := k - 1; end if;
+  zaciatok := (p_kotva + make_interval(months => k))::date;
+  koniec := ((p_kotva + make_interval(months => k + 1))::date - 1);
+end $$;
+
+-- Obdobie podľa mesiaca jeho začiatku (kľúč v položkách faktúr).
+create or replace function public.obdobie_mesiaca(p_typ text, p_kotva date, p_mesiac date, out zaciatok date, out koniec date)
+language plpgsql immutable as $$
+declare k int;
+begin
+  if coalesce(p_typ, 'kalendarny') <> 'od_zaciatku' or p_kotva is null then
+    zaciatok := p_mesiac; koniec := (p_mesiac + interval '1 month - 1 day')::date; return;
+  end if;
+  k := (extract(year from p_mesiac)::int - extract(year from p_kotva)::int) * 12 + extract(month from p_mesiac)::int - extract(month from p_kotva)::int;
+  zaciatok := (p_kotva + make_interval(months => k))::date;
+  koniec := ((p_kotva + make_interval(months => k + 1))::date - 1);
+end $$;
+
+-- Nárok auta za jedno fakturačné obdobie [p_zac, p_kon]: celé obdobie = mesačná cena, časť = cena / 30 × dni (najviac 30).
+create or replace function public.narok_obdobia(p_od date, p_do date, p_cena numeric, p_zac date, p_kon date)
+returns table (obdobie_od date, obdobie_do date, dni int, cely_mesiac boolean, denna numeric, suma numeric)
+language sql immutable as $$
+  with o as (select greatest(p_od, p_zac) as od, least(coalesce(p_do, p_kon), p_kon) as dd)
+  select case when o.od <= o.dd then o.od end,
+         case when o.od <= o.dd then o.dd end,
+         greatest(o.dd - o.od + 1, 0),
+         (o.od = p_zac and o.dd = p_kon),
+         round(p_cena / 30, 2),
+         case when o.od > o.dd then 0::numeric
+              when o.od = p_zac and o.dd = p_kon then p_cena
+              else round(p_cena * least(o.dd - o.od + 1, 30) / 30, 2) end
+    from o;
+$$;
+
 create or replace function public.narok_useku(p_od date, p_do date, p_cena numeric, p_mesiac date)
 returns table (obdobie_od date, obdobie_do date, dni int, cely_mesiac boolean, denna numeric, suma numeric)
 language sql immutable as $$
@@ -1223,7 +1276,8 @@ language sql stable set search_path = public as $$
       from public.zmluvy z join public.odberatelia o on o.id = z.odberatel_id, par
      where p_zmluva_id is null or z.id = p_zmluva_id
   ),
-  u as (select u.*, z.horizont from public.zmluvy_vozidla u join z on z.id = u.zmluva_id),
+  u as (select u.*, z.horizont, z.obdobie as typ_obdobia, z.datum_od as kotva
+          from public.zmluvy_vozidla u join z on z.id = u.zmluva_id),
   fakt as (
     select pf.usek_id, pf.mesiac, sum(pf.zaklad) as suma
       from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
@@ -1231,10 +1285,12 @@ language sql stable set search_path = public as $$
      group by pf.usek_id, pf.mesiac
   ),
   mes as (
+    -- kľúč obdobia = mesiac jeho začiatku (pri kalendárnom období to je ten istý mesiac)
     select u.id as usek_id, g::date as mesiac
-      from u, generate_series(date_trunc('month', u.datum_od::timestamp),
-                              least(u.horizont, date_trunc('month', coalesce(u.datum_do, u.horizont)::timestamp)::date)::timestamp,
-                              interval '1 month') g
+      from u, generate_series(
+             date_trunc('month', (public.obdobie_fakturacie(u.typ_obdobia, u.kotva, u.datum_od)).zaciatok::timestamp),
+             least(u.horizont, coalesce(date_trunc('month', (public.obdobie_fakturacie(u.typ_obdobia, u.kotva, u.datum_do)).zaciatok::timestamp)::date, u.horizont))::timestamp,
+             interval '1 month') g
     union
     select f.usek_id, f.mesiac from fakt f join u on u.id = f.usek_id where f.mesiac <= u.horizont
   ),
@@ -1243,12 +1299,13 @@ language sql stable set search_path = public as $$
            u.id as usek_id, u.auto_id, a.znacka || ' ' || a.model as auto, coalesce(u.ecv_v_case, a.ecv) as ecv, a.vin,
            u.mesacna_cena, mes.mesiac, n.obdobie_od, n.obdobie_do, n.dni, n.cely_mesiac, n.denna,
            n.suma as narok, coalesce(fakt.suma, 0) as vyfakturovane, n.suma - coalesce(fakt.suma, 0) as rozdiel,
-           d.poradie as dodatok_poradie, d.popis as dodatok_popis
+           d.poradie as dodatok_poradie, d.popis as dodatok_popis, ob.koniec as koniec_obdobia, u.typ_obdobia
       from mes
       join u on u.id = mes.usek_id
       join z on z.id = u.zmluva_id
       join public.auta a on a.id = u.auto_id
-      cross join lateral public.narok_useku(u.datum_od, u.datum_do, u.mesacna_cena, mes.mesiac) n
+      cross join lateral public.obdobie_mesiaca(u.typ_obdobia, u.kotva, mes.mesiac) ob
+      cross join lateral public.narok_obdobia(u.datum_od, u.datum_do, u.mesacna_cena, ob.zaciatok, ob.koniec) n
       left join fakt on fakt.usek_id = mes.usek_id and fakt.mesiac = mes.mesiac
       left join public.dodatky d on d.id = coalesce(u.zmena_dodatok_id, u.dodatok_id)
   )
@@ -1267,6 +1324,8 @@ language sql stable set search_path = public as $$
          (r.rozdiel > 0 and p_den - (case when r.fakturacia = 'vopred' then r.obdobie_od else r.obdobie_do end) > par.lehota) as po_lehote
     from r, par
    where not (r.narok = 0 and r.vyfakturovane = 0)
+     -- obdobie od začiatku zmluvy fakturované pozadu sa ponúkne až po jeho skončení (dátum dodania = posledný deň)
+     and not (r.typ_obdobia = 'od_zaciatku' and r.fakturacia = 'pozadu' and r.rozdiel > 0 and r.koniec_obdobia > p_den)
    order by r.zmluva_cislo, r.mesiac, r.usek_id;
 $$;
 
@@ -1284,7 +1343,9 @@ language sql stable set search_path = public as $$
   with n as (
     select x.*,
            format('nájom vozidla %s, EČV %s, VIN %s, obdobie %s', x.auto, coalesce(x.ecv, '—'), x.vin,
-             case when x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura' then to_char(x.mesiac, 'MM/YYYY')
+             case when (x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura') and z.obdobie = 'od_zaciatku' then
+                    to_char(ob.zaciatok, 'DD.MM.YYYY') || ' – ' || to_char(ob.koniec, 'DD.MM.YYYY')
+                  when x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura' then to_char(x.mesiac, 'MM/YYYY')
                   else to_char(x.obdobie_od, 'DD.MM.YYYY') || ' – ' || to_char(x.obdobie_do, 'DD.MM.YYYY') end) as zaklad_textu,
            (x.druh = 'faktura' and not x.cely_mesiac and x.dni > 0) as po_dnoch,
            case when x.dodatok_poradie is not null then format(', dodatok č. %s', x.dodatok_poradie) else '' end as dodatok_text,
@@ -1292,6 +1353,8 @@ language sql stable set search_path = public as $$
            (select string_agg(distinct f.cislo, ', ') from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
              where pf.usek_id = x.usek_id and pf.mesiac = x.mesiac and f.typ = 'faktura' and f.stav <> 'stornovana') as povodna
       from public.navrh_fakturacie(p_mesiac, p_den, p_zmluva_id) x
+      join public.zmluvy z on z.id = x.zmluva_id
+      cross join lateral public.obdobie_mesiaca(z.obdobie, z.datum_od, x.mesiac) ob
      where x.rozdiel <> 0
   )
   select n.zmluva_id, n.zmluva_cislo, n.odberatel_id, n.odberatel, n.fakturacia,

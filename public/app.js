@@ -14,12 +14,12 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const dnes = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const pridajDni = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const rozdielDni = (od, doo) => Math.round((new Date(doo + 'T12:00:00') - new Date(od + 'T12:00:00')) / 86400000);
-// EČV vo firemnom tvare AA 111AA
+// EČV: 8 znakov, tretí je medzera (BL 123AB). BL123AB alebo BL-123AB sa upraví na tento tvar.
 const formatEcv = (s) => {
   const v = String(s || '').toUpperCase().replace(/[\s-]/g, '');
-  return /^[A-Z]{2}[0-9]{3}[A-Z]{2}$/.test(v) ? `${v.slice(0, 2)} ${v.slice(2)}` : v;
+  return /^[A-Z0-9]{7}$/.test(v) ? `${v.slice(0, 2)} ${v.slice(2)}` : v;
 };
-const jeEcv = (s) => /^[A-Z]{2} [0-9]{3}[A-Z]{2}$/.test(s || '');
+const jeEcv = (s) => /^[A-Z0-9]{2} [A-Z0-9]{5}$/.test(s || '');
 // Ceny a DPH v celých centoch (rovnako ako databáza a POHODA: DPH zo základu, zaokrúhlené na centy)
 const centy = (n) => Math.round(Number(n) * 100);
 const dphZoZakladu = (zaklad, sadzba) => Math.round(centy(zaklad) * Number(sadzba) / 100) / 100;
@@ -725,16 +725,18 @@ stranky.faktury = async () => {
 };
 
 // ---------- Odberatelia ----------
-// Štítok pri odberateľovi, ktorému sa e-faktúra nesmie vyhotoviť alebo ju treba preveriť (§ 85o ods. 2 zákona o DPH)
+// Štítok pri odberateľovi, ktorému sa e-faktúra neposiela alebo ju treba preveriť (§ 85o ods. 2 zákona o DPH). Nič neblokuje.
 function stitokZakazu(o, blok = true) {
   const z = window.efakturaZakaz && window.efakturaZakaz(o);
   if (!z) return '';
-  return `<span class="stitok s-cerveny" title="${esc(z.text)}">${z.zakaz ? 'E-faktúra zakázaná' : 'E-faktúru preveriť'}</span>${blok ? '<br>' : ' '}`;
+  return `<span class="stitok ${z.zakaz ? 's-cerveny' : 's-oranzovy'}" title="${esc(z.text)}">${z.zakaz ? 'Neposielať e-faktúru' : 'E-faktúru preveriť'}</span>${blok ? '<br>' : ' '}`;
 }
 // Výrazné upozornenie (dávka, náhľad, vystavenie faktúry)
 function upozornenieZakazu(o) {
   const z = window.efakturaZakaz && window.efakturaZakaz(o);
-  return z ? `<div class="zakaz-efaktury"><b>${z.zakaz ? 'Pozor: e-faktúru tomuto odberateľovi vystaviť nesmiete.' : 'Pozor: e-faktúru treba preveriť.'}</b> ${esc(z.text)}</div>` : '';
+  if (!z) return '';
+  return z.zakaz ? `<div class="zakaz-efaktury"><b>Pozor: tomuto odberateľovi sa e-faktúra NEPOSIELA.</b> ${esc(z.text)}</div>`
+    : `<div class="preverit-efakturu">${esc(z.text)}</div>`;
 }
 stranky.odberatelia = async () => {
   const zoznam = zorad(await api('/odberatelia'), 'odberatelia', ZORADENIE_ODBERATELOV);
@@ -882,8 +884,8 @@ function formOdberatel(o = {}, { vnorene = false } = {}) {
     <div class="riadok3">${pole('mesto', 'Mesto / obec *')}${pole('psc', 'PSČ *')}${zahr ? '' : pole('krajina', 'Krajina', 'text', 'maxlength="2" placeholder="SK"')}</div>
     ${zahr ? '<p class="tlmene">Zahraničnej firme sa krátkodobý nájom (do 30 dní) fakturuje so slovenskou DPH. Bez DPH (prenesenie daňovej povinnosti) sa dá fakturovať až nájom dlhší ako 30 dní a pri firme z EÚ iba s platným IČ DPH overeným vo VIES.</p>' : ''}
     <div class="riadok">${pole('email', 'E-mail', 'email')}${pole('telefon', 'Telefón')}</div>
-    ${typ === 'firma' ? `<label class="zaskrtnutie"><input type="checkbox" id="efaktura-preverit" ${o.efaktura_preverit ? 'checked' : ''}> Preveriť pred vystavením: e-faktúra môže byť zakázaná (napr. plnenie súvisí s utajovanými skutočnosťami)</label>
-      <p class="tlmene">Slovenskej informačnej službe a Vojenskému spravodajstvu sa e-faktúra vystaviť nesmie (§ 85o ods. 2 zákona o DPH). Tých aplikácia rozpozná podľa názvu sama, rovnako Ministerstvo obrany SR.</p>` : ''}
+    ${typ === 'firma' ? `<label class="zaskrtnutie"><input type="checkbox" id="efaktura-preverit" ${o.efaktura_preverit ? 'checked' : ''}> Pri fakturácii upozorniť, že treba preveriť, či sa má poslať e-faktúra</label>
+      <p class="tlmene">Slovenskej informačnej službe a Vojenskému spravodajstvu sa e-faktúra neposiela (§ 85o ods. 2 zákona o DPH). Tých aplikácia rozpozná podľa názvu sama, Ministerstvo obrany SR označí na preverenie.</p>` : ''}
     ${typ === 'osoba' ? '<p class="tlmene">Fyzickej osobe (nepodnikateľovi) sa e-faktúra neposiela, faktúra sa jej dáva ako PDF alebo na papieri. Ukladáme iba údaje potrebné na faktúru.</p>' : ''}`;
 
   const promise = okno({
@@ -1259,7 +1261,7 @@ function formAuto(a = {}, { vnorene = false } = {}) {
   const promise = okno({
     nadpis: a.id ? 'Upraviť auto' : 'Nové auto',
     telo: `${pole('vin', 'VIN (17 znakov) *', 'text', `maxlength="17" style="font-family:monospace;text-transform:uppercase" ${a.id ? 'readonly title="VIN sa po založení auta nemení"' : ''}`)}
-      ${pole('ecv', 'EČV * <span class="tlmene">(tvar AA 111AA, môže sa meniť)</span>', 'text', 'maxlength="9" placeholder="BL 123AB" style="text-transform:uppercase"')}
+      ${pole('ecv', 'EČV * <span class="tlmene">(8 znakov, tretí je medzera, napr. BL 123AB)</span>', 'text', 'maxlength="9" placeholder="BL 123AB" style="text-transform:uppercase"')}
       <div class="riadok">${pole('znacka', 'Značka *')}${pole('model', 'Model *')}</div>
       <p class="tlmene">Cena sa pri aute nezadáva. To isté auto sa môže prenajať za rôzne ceny, cenu určuje až konkrétny prenájom (za deň) alebo zmluva (za mesiac).</p>`,
     tlacidla: [{ text: 'Zrušiť' }, {
@@ -1270,7 +1272,7 @@ function formAuto(a = {}, { vnorene = false } = {}) {
         if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(d.vin)) throw new Error('VIN musí mať presne 17 znakov (písmená a číslice, bez I, O a Q).');
         if (!d.znacka.trim() || !d.model.trim()) throw new Error('Vyplňte značku a model.');
         d.ecv = formatEcv(d.ecv);
-        if (!jeEcv(d.ecv)) throw new Error('EČV je povinné a musí mať tvar AA 111AA (2 písmená okresu, medzera, 3 číslice a 2 písmená, napr. BL 123AB).');
+        if (!jeEcv(d.ecv)) throw new Error('EČV je povinné a musí mať 8 znakov, tretí je medzera (napr. BL 123AB). Zápis BL123AB alebo BL-123AB sa upraví sám.');
         const ulozene = await api(a.id ? `/auta/${a.id}` : '/auta', { method: a.id ? 'PUT' : 'POST', body: d });
         ctx.zavri(ulozene || true); hlasenie('Auto bolo uložené.', 'ok'); if (!vnorene) zobraz();
       },
@@ -1335,7 +1337,7 @@ stranky.nastavenia = async () => {
             <li>Aplikácia <b>nesleduje úhrady ani splatnosti</b>. Platby, výpisy z banky a upomienky ostávajú v POHODE. Splatnosť sa iba zapíše do XML: predvolene ${esc(n.splatnost_dni)} dní, pri zmluve alebo krátkodobom prenájme sa dá nastaviť iná (napr. 7 dní).</li>
             <li>DPH ${esc(n.dph_sadzba)} % sa počíta zo <b>súčtu základov</b> na faktúre a zaokrúhľuje na centy (matematicky). Rovnako to robí POHODA pri nastavení „Zaokrúhliť súčet DPH v každej sadzbe“, ktoré aplikácia posiela v XML, a aj e-faktúra (EN 16931). Celková suma dokladu sa nezaokrúhľuje. <span class="predpoklad">PREDPOKLAD</span></li>
             <li><b>Bez DPH</b> sa dá fakturovať iba zahraničnej firme a iba nájom dlhší ako 30 dní: firme z EÚ s platným IČ DPH ako <b>prenesenie daňovej povinnosti</b> (§ 15 ods. 1 a § 74 ods. 1 písm. m zákona o DPH, súhrnný výkaz), firme mimo EÚ ako službu mimo SR. Krátkodobý nájom do 30 dní sa zdaňuje tam, kde sa auto odovzdá, teda na Slovensku s DPH, aj pri zahraničnom klientovi (§ 16 ods. 2). Režim DPH sa nastaví pri zmluve alebo krátkodobom prenájme; po vyfakturovaní sa už nedá zmeniť. <span class="predpoklad">PREDPOKLAD</span> (auto sa vždy odovzdáva na Slovensku)</li>
-            <li><b>EČV</b> sa zapisuje v tvare <b>AA 111AA</b> a je povinné (okrem vyradených áut). <b>VIN</b> musí mať 17 znakov.</li>
+            <li><b>EČV</b> má 8 znakov a tretí je medzera (<b>BL 123AB</b>). Zápis bez medzery alebo s pomlčkou sa upraví automaticky. EČV je povinné (okrem vyradených áut). <b>VIN</b> musí mať 17 znakov.</li>
             <li>Faktúry a dobropisy dostávajú čísla za sebou z radu <b>${esc(n.cislo_prefix || 'VF')}RR000000</b> (napr. VF26001734), každý rok od začiatku. Rovnaké číslo sa pošle do POHODY, variabilný symbol = číslice z čísla (26001734). <span class="predpoklad">PREDPOKLAD</span>: dobropisy v rovnakom rade ako faktúry.</li>
             <li>Krátkodobý prenájom má cenu <b>za deň</b> alebo <b>celkovú dohodnutú sumu</b> (zadať sa dá bez DPH aj s DPH). Pri dohodnutej sume sa pri predĺžení alebo neskorom vrátení zadáva cena za dni navyše (predvyplnené pomerne: suma / dni); pri skoršom vrátení sa dohodnutá suma nemení. <span class="predpoklad">PREDPOKLAD</span></li>
             <li>Pred exportom do POHODY musí účtovník každú faktúru <b>skontrolovať v náhľade</b> a označiť. Stiahnuť sa dajú iba skontrolované, kto a kedy kontroloval sa zapíše do histórie.</li>
@@ -1344,12 +1346,13 @@ stranky.nastavenia = async () => {
             <li>Faktúra si uchováva údaje odberateľa a dodávateľa z času vystavenia. Neskoršia zmena adresy ju nezmení.</li>
             <li>Každá zmena, vystavenie, storno a export do POHODY sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>
             <li>Odberateľa alebo auto s históriou prenájmov nie je možné zmazať.</li>
-            <li><b>Zákaz e-faktúry</b> (§ 85o ods. 2 zákona o DPH): Slovenskej informačnej službe a Vojenskému spravodajstvu sa e-faktúra vystaviť nesmie, ani pri plnení súvisiacom s utajovanou skutočnosťou. Aplikácia faktúry neposiela, ale takéhoto odberateľa (podľa názvu, Ministerstvo obrany SR aj podľa IČO, ostatných podľa ručného označenia v karte odberateľa) výrazne označí v dávke, pri vystavení, v náhľade aj pri exporte.</li>
+            <li><b>Odberatelia bez e-faktúry</b> (§ 85o ods. 2 zákona o DPH): faktúra sa vystaví každému, nič sa neblokuje. Pri Slovenskej informačnej službe a Vojenskom spravodajstve aplikácia výrazne upozorní, že sa e-faktúra neposiela. Pri Ministerstve obrany SR (a odberateľoch označených v karte) menej výrazne upozorní, že treba preveriť, či sa má e-faktúra poslať. Upozornenie je v dávke, pri vystavení, v náhľade aj pri exporte.</li>
           </ol>
           <h2 style="margin-top:16px">Zmluvy a mesačná fakturácia</h2>
           <ol class="pravidla">
             <li>Auto je na zmluve od – do (vrátane). Auto nemôže byť naraz na dvoch zmluvách ani krátkodobo prenajaté.</li>
             <li>Zmluva sa fakturuje buď <b>vopred</b> (začiatkom mesiaca za aktuálny mesiac), alebo <b>za uplynulý mesiac</b>.</li>
+            <li><b>Fakturačné obdobie</b> sa volí pri zmluve: kalendárny mesiac, alebo mesiac od začiatku zmluvy (napr. 12.11. – 11.12.), ktorý sa vždy fakturuje celou mesačnou sumou bez ohľadu na počet dní. Pri fakturácii za uplynulé obdobie sa obdobie ponúkne až po jeho skončení.</li>
             <li>Celý kalendárny mesiac = mesačná cena. Neúplný mesiac = mesačná cena / 30 × počet dní (najviac 30), bez ohľadu na dĺžku mesiaca; zaokrúhľuje sa až výsledná suma. Pri vrátení 30. dňa v 31-dňovom mesiaci sa preto dobropis za jeden deň nevystavuje.</li>
             <li>Termín, autá a ceny sa menia iba <b>dodatkom</b>: predĺženie, skoršie vrátenie, výmena vozidla, zmena ceny. Pri výmene sa staré auto počíta do dňa pred výmenou, nové od dňa výmeny. <span class="predpoklad">PREDPOKLAD</span></li>
             <li><b>Predĺženie</b> dodatkom môže platiť pre celú zmluvu alebo iba pre jedno auto. Dni navyše vyfakturuje najbližšia mesačná dávka ako doúčtovanie (cena / 30 × dni pri neúplnom mesiaci). <span class="predpoklad">PREDPOKLAD</span></li>

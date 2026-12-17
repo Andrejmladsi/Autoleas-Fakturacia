@@ -51,7 +51,7 @@ function skontroluj(f, polozky, n) {
   }
   if (!o.ulica || !o.mesto || !o.psc) chyby.push('Odberateľovi chýba adresa.');
   const zakaz = efakturaZakaz(o);
-  if (zakaz) upozornenia.push(`E-FAKTÚRA – PREVERIŤ: ${zakaz.text}`);
+  if (zakaz) upozornenia.push(zakaz.zakaz ? `POZOR, E-FAKTÚRA SA NEPOSIELA – ${zakaz.text}` : `Preveriť e-faktúru – ${zakaz.text}`);
   if (zahranicny && rezim === 'standard') upozornenia.push('Zahraničný odberateľ so slovenskou DPH (krátkodobý nájom alebo fyzická osoba).');
   if (!/^\d{8}$/.test((f.dodavatel_udaje || {}).dodavatel_ico || '')) chyby.push('V nastaveniach chýba platné IČO vašej firmy (dodávateľa).');
   return { chyby, upozornenia };
