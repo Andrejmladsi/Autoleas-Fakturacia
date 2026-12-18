@@ -743,6 +743,7 @@ const bezDiakritikyText = (t) => String(t || '').toLowerCase().normalize('NFD').
 // ---------- Fakturačná dávka ----------
 let davkaMesiac = null;
 let davkaVyber = null;
+let davkaDruh = ''; // zobrazenie v dávke: '' = faktúry aj dobropisy, 'faktura', 'dobropis'
 stranky.davka = async () => {
   const dnesD = dnes();
   const tento = `${dnesD.slice(0, 7)}-01`;
@@ -808,9 +809,13 @@ stranky.davka = async () => {
       pomoc: 'Ak od dodania uplynulo viac ako 15 dní, dátum dodania sa posunie, ale iba v rámci toho istého mesiaca. Keď by posun prešiel do ďalšieho mesiaca (kvôli DPH nesmie), faktúra sa už vystaviť nedá. Preto sa zmeškaná položka pripočíta k najbližšej faktúre tej istej zmluvy a v texte faktúry bude uvedené, za ktoré mesiace je.',
     }) : ''}
     <div class="karta">
-      <div class="nv-toolbar"><h2 style="margin:0">Navrhnuté doklady (${pripravene.length})</h2><span class="spacer"></span>
+      <div class="nv-toolbar"><h2 style="margin:0">Navrhnuté doklady (${pripravene.length})</h2>
+        <div class="filtre" id="dv-druh" style="margin:0 0 0 12px">${[['', 'Faktúry aj dobropisy', pripravene.length], ['faktura', 'Iba faktúry', pripravene.filter((x) => x.typ === 'faktura').length], ['dobropis', 'Iba dobropisy', pripravene.filter((x) => x.typ === 'dobropis').length]]
+          .map(([k, n, c]) => `<button data-druh="${k}" class="${k === davkaDruh ? 'zvoleny' : ''}">${n} <span class="h-pocet">${c}</span></button>`).join('')}</div>
+        <span class="spacer"></span>
         <button class="male" id="dv-vsetky">Vybrať všetky</button><button class="male" id="dv-ziadne">Zrušiť výber</button></div>
-      ${pripravene.length ? pripravene.map((x) => `
+      ${davkaDruh && pripravene.some((x) => x.typ !== davkaDruh && davkaVyber.zmluvy.has(String(x.zmluva_id))) ? `<div class="tlmene" style="margin:4px 0 8px">Zobrazené sú iba ${davkaDruh === 'faktura' ? 'faktúry' : 'dobropisy'}. Vystaví sa však všetko, čo je vybrané, aj skryté ${davkaDruh === 'faktura' ? 'dobropisy' : 'faktúry'} (súčet dole platí pre celý výber).</div>` : ''}
+      ${pripravene.filter((x) => !davkaDruh || x.typ === davkaDruh).length ? pripravene.filter((x) => !davkaDruh || x.typ === davkaDruh).map((x) => `
         <div class="dv-doklad ${x.typ}">
           <div class="dv-hlava">
             <label><input type="checkbox" data-zmluva="${x.zmluva_id}" ${davkaVyber.zmluvy.has(String(x.zmluva_id)) ? 'checked' : ''} style="width:auto"></label>
@@ -828,7 +833,7 @@ stranky.davka = async () => {
             <td class="cislo">${eur(p.narok)}</td><td class="cislo">${eur(p.vyfakturovane)}</td><td class="cislo"><b>${eur(p.zaklad)}</b></td></tr>`).join('')}</tbody></table>
           ${x.polozky.some((p) => !p.pripocitana && p.fakturovat_do && p.fakturovat_do <= pridajDni(dnesD, 3)) ? `<div class="pohoda-chyby">⚠ Lehota na vystavenie končí ${datum(x.polozky.filter((p) => !p.pripocitana).map((p) => p.fakturovat_do).filter(Boolean).sort()[0])}</div>` : ''}
         </div>`).join('')
-        : `<div class="prazdne">Za ${mesiacText(d.mesiac)} nie je čo fakturovať. Všetky zmluvy sú vyfakturované.</div>`}
+        : `<div class="prazdne">${davkaDruh && pripravene.length ? `V tejto dávke nie sú žiadne ${davkaDruh === 'faktura' ? 'faktúry' : 'dobropisy'}.` : `Za ${mesiacText(d.mesiac)} nie je čo fakturovať. Všetky zmluvy sú vyfakturované.`}</div>`}
       <div class="suhrn" style="margin-top:12px; display:flex; align-items:center; gap:12px; flex-wrap:wrap">
         <div>Vybrané: <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov, spolu <b>${eur(suma(vybrane))}</b></div><span class="spacer"></span>
         <button class="hlavne" id="dv-vystavit" ${vybrane.length ? '' : 'disabled'}>Vystaviť dávku</button>
@@ -853,6 +858,7 @@ stranky.davka = async () => {
   obsah.querySelectorAll('input[data-zmluva]').forEach((c) => {
     c.onchange = () => { if (c.checked) davkaVyber.zmluvy.add(c.dataset.zmluva); else davkaVyber.zmluvy.delete(c.dataset.zmluva); stranky.davka(); };
   });
+  obsah.querySelectorAll('#dv-druh [data-druh]').forEach((b) => { b.onclick = () => { davkaDruh = b.dataset.druh; stranky.davka(); }; });
   const v = $('#dv-vsetky'); if (v) v.onclick = () => { davkaVyber.zmluvy = new Set(pripravene.map((x) => String(x.zmluva_id))); stranky.davka(); };
   const z = $('#dv-ziadne'); if (z) z.onclick = () => { davkaVyber.zmluvy = new Set(); stranky.davka(); };
   obsah.querySelectorAll('[data-nahlad]').forEach((b) => {
