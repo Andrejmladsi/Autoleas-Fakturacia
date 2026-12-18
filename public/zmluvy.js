@@ -53,6 +53,22 @@ function nahrajPdf(zmluvaId, subor, dodatokId = null) {
 
 // ---------- Zoznam zmlúv ----------
 let filterZmluv = 'aktivne';
+let hladatZmluvy = '';
+// koniec zmluvy na porovnanie: na dobu neurčitú je vždy na konci
+const koniecZmluvy = (z) => z.predcasne_ukoncena_k || z.datum_do || '9999-12-31';
+const ZORADENIE_ZMLUV = {
+  cislo_desc: ['číslo zmluvy (najnovšie)', (a, b) => porovnaj(b.cislo, a.cislo)],
+  cislo_asc: ['číslo zmluvy (najstaršie)', (a, b) => porovnaj(a.cislo, b.cislo)],
+  odberatel: ['odberateľ A–Z', (a, b) => porovnaj(a.odberatel, b.odberatel) || porovnaj(a.cislo, b.cislo)],
+  odberatel_desc: ['odberateľ Z–A', (a, b) => porovnaj(b.odberatel, a.odberatel) || porovnaj(a.cislo, b.cislo)],
+  zaciatok_desc: ['začiatok (najnovšie)', (a, b) => porovnaj(b.datum_od, a.datum_od) || porovnaj(b.cislo, a.cislo)],
+  zaciatok_asc: ['začiatok (najstaršie)', (a, b) => porovnaj(a.datum_od, b.datum_od) || porovnaj(a.cislo, b.cislo)],
+  koniec: ['najskôr končiace', (a, b) => porovnaj(koniecZmluvy(a), koniecZmluvy(b)) || porovnaj(a.cislo, b.cislo)],
+  suma: ['mesačná suma (najvyššia)', (a, b) => Number(b.mesacne_spolu) - Number(a.mesacne_spolu) || porovnaj(a.cislo, b.cislo)],
+  auta: ['počet áut (najviac)', (a, b) => Number(b.pocet_aut) - Number(a.pocet_aut) || porovnaj(a.cislo, b.cislo)],
+  vyfakturovane: ['vyfakturované do (najstaršie)', (a, b) => porovnaj(a.vyfakturovane_do || '0000', b.vyfakturovane_do || '0000') || porovnaj(a.cislo, b.cislo)],
+};
+const textZmluvy = (z) => bezDiakritikyText(`${z.cislo} ${z.odberatel} ${z.auta_text || ''} ${String(z.auta_text || '').replace(/\s/g, '')} ${z.vratene_auta || ''} ${z.poznamka || ''}`);
 stranky.zmluvy = async () => {
   const vsetky = await api('/zmluvy');
   const filtre = {
@@ -62,7 +78,12 @@ stranky.zmluvy = async () => {
     ukoncene: ['Ukončené', (z) => z.stav === 'ukoncena'],
     vsetky: ['Všetky', () => true],
   };
-  const riadky = vsetky.filter(filtre[filterZmluv][1]);
+  const vStave = vsetky.filter(filtre[filterZmluv][1]);
+  const vyfiltruj = () => {
+    const slova = bezDiakritikyText(hladatZmluvy).split(/\s+/).filter(Boolean);
+    return zorad(vStave.filter((z) => slova.every((w) => textZmluvy(z).includes(w))), 'zmluvy', ZORADENIE_ZMLUV);
+  };
+  const riadky = zorad(vStave, 'zmluvy', ZORADENIE_ZMLUV);
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Zmluvy</h1><div class="podnadpis">Dlhodobý nájom s mesačnou fakturáciou. Zmeny sa robia dodatkami a premietnu sa do najbližšej fakturačnej dávky.</div></div>
       <div><button class="tl-zmena" id="zmena-vozidla">↩ Vrátenie / zmena vozidla</button> <button id="register-zmluv" title="Všetky PDF zmlúv v jednom ZIP súbore s jednotnými názvami">⬇ Stiahnuť register zmlúv</button> <a class="tlacidlo" href="#davka">Fakturačná dávka →</a> <button class="hlavne" id="nova">+ Nová zmluva</button></div></div>
@@ -76,9 +97,13 @@ stranky.zmluvy = async () => {
       });
     })()}
     <div class="filtre">${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterZmluv ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}</div>
+    <div class="filtre" style="align-items:center">
+      <input id="zm-hladat" class="hladat" style="max-width:380px" placeholder="Hľadať: číslo zmluvy, odberateľ, EČV, poznámka…" value="${esc(hladatZmluvy)}">
+      <span class="tlmene" id="zm-pocet">${riadky.length} ${riadky.length === 1 ? 'zmluva' : riadky.length >= 2 && riadky.length <= 4 ? 'zmluvy' : 'zmlúv'}</span>
+      <span class="spacer"></span>${vyberZoradenia('zmluvy', ZORADENIE_ZMLUV)}</div>
     <div class="karta tabulka-obal"><table>
       <thead><tr><th>Zmluva</th><th>Odberateľ</th><th>Autá</th><th>Termín</th><th>Fakturácia</th><th class="cislo">Mesačne bez DPH</th><th>Stav a podpis</th><th></th></tr></thead>
-      <tbody>${riadky.map((z) => `<tr>
+      <tbody id="zm-telo">${riadky.map((z) => `<tr>
         <td><a href="#zmluvy" data-detail="${z.id}"><b>${esc(z.cislo)}</b></a>${z.pocet_dodatkov ? `<div class="tlmene">${z.pocet_dodatkov} ${z.pocet_dodatkov === 1 ? 'dodatok' : z.pocet_dodatkov < 5 ? 'dodatky' : 'dodatkov'}</div>` : ''}</td>
         <td><b class="vaha-500">${esc(z.odberatel)}</b>${z.poznamka ? `<div class="tlmene orez" style="max-width:220px" title="${esc(z.poznamka)}">${esc(z.poznamka)}</div>` : ''}</td>
         <td class="nowrap">${esc(z.auta_text || '—')}<div class="tlmene">${z.pocet_aut} ${z.pocet_aut === 1 ? 'auto' : z.pocet_aut >= 2 && z.pocet_aut <= 4 ? 'autá' : 'áut'}</div>${z.vratene_auta ? `<div class="vratene-auta" title="Tieto autá boli vrátené skôr, zmluva pokračuje s ostatnými">↩ vrátené: ${esc(z.vratene_auta)}</div>` : ''}</td>
@@ -94,6 +119,18 @@ stranky.zmluvy = async () => {
   $('#zmena-vozidla').onclick = () => zmenaVozidla();
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterZmluv = b.dataset.filter; zobraz(); }; });
   obsah.querySelectorAll('[data-detail]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); detailZmluvy(b.dataset.detail); }; });
+  // hľadanie bez prekreslenia celej stránky (ostane kurzor v poli): skryjú sa riadky, ktoré nevyhovujú
+  $('#zm-hladat').oninput = (e) => {
+    hladatZmluvy = e.target.value;
+    const ok = new Set(vyfiltruj().map((z) => String(z.id)));
+    let n = 0;
+    $('#zm-telo').querySelectorAll('tr').forEach((tr) => {
+      const a = tr.querySelector('[data-detail]');
+      const vid = !a || ok.has(a.dataset.detail);
+      tr.style.display = vid ? '' : 'none'; if (vid && a) n += 1;
+    });
+    $('#zm-pocet').textContent = `${n} ${n === 1 ? 'zmluva' : n >= 2 && n <= 4 ? 'zmluvy' : 'zmlúv'}`;
+  };  if (hladatZmluvy) $('#zm-hladat').oninput({ target: $('#zm-hladat') });
 };
 
 // ---------- Nová zmluva ----------
