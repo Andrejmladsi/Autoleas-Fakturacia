@@ -271,12 +271,12 @@ stranky.prehlad = async () => {
 
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Prehľad</h1><div class="podnadpis">Stav k ${datum(dnes())}</div></div>
-      <div><button class="tl-zmena" id="zmena-vozidla">↩ Vrátenie / zmena vozidla</button> <button class="hlavne" id="nova-zmluva">+ Nová zmluva</button> <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div></div>
+      <div><button class="tl-zmena" id="zmena-vozidla">↩ Vrátenie / zmena vozidla</button> <button class="hlavne" id="nova-zmluva">+ Nová zmluva</button> <button class="hlavne" id="novy">+ Krátkodobý prenájom</button></div></div>
     ${poTermine.length ? upozornenie({ typ: 'cervena',
       text: `<b>${poTermine.length === 1 ? '1 auto je' : `${poTermine.length} ${poTermine.length < 5 ? 'autá sú' : 'áut je'}`} po termíne vrátenia</b>`,
       polozky: poTermine.map((r) => `<b>${esc(r.ecv || '')}</b> ${esc(r.znacka)} ${esc(r.model)} <span class="tlmene">· ${esc(r.odberatel)} · malo sa vrátiť ${datum(r.datum_do)}</span>`),
       pomoc: 'Ak auto už prišlo, zapíšte <b>Vrátenie auta</b> so skutočným dňom. Ak si ho klient nechá dlhšie, prenájom <b>Predĺžte</b>.',
-      odkaz: '<a href="#prenajmy">Prejsť na prenájmy →</a>' }) : ''}
+      odkaz: '<a href="#prenajmy">Prejsť do archívu prenájmov →</a>' }) : ''}
     <div class="mriezka kpi">
       ${kpi('Prenajaté autá dnes', `${p.auta_prenajate_dnes} / ${p.auta_aktivne}`, 'z áut v evidencii')}
       ${kpi('Aktívne zmluvy', p.zmluvy_aktivne, `${p.auta_na_zmluvach_dnes} áut na zmluvách${p.zmluvy_bez_podpisu ? ` · <span style="color:var(--cervena)">${p.zmluvy_bez_podpisu} bez podpisu</span>` : ''}`)}
@@ -290,10 +290,10 @@ stranky.prehlad = async () => {
         <div class="suhrn" style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
           <div><b>Zmluvy:</b> ${zf.doklady ? `${zf.doklady} dokladov v mesačnej dávke${zf.dobropisy ? `, z toho ${zf.dobropisy} dobropisy` : ''}${zf.lehota_konci ? ` · <span style="color:var(--cervena)">lehota končí do 3 dní</span>` : ''}` : 'všetko vyfakturované'}</div>
           <span class="spacer"></span><a class="tlacidlo ${zf.doklady ? 'hlavne' : ''}" href="#davka">Fakturačná dávka →</a></div>
-        <div class="tlmene" style="margin-bottom:6px"><b>Krátkodobé prenájmy</b></div>
-        ${zoznam(naFakturaciu, 'Všetky ukončené prenájmy sú vyfakturované.', '<th>Odberateľ / auto</th><th>Dodanie</th><th class="cislo">Bez DPH</th><th></th>',
+        ${naFakturaciu.length ? `<div class="tlmene" style="margin-bottom:6px"><b>Staršie krátkodobé prenájmy</b> (pred presunom do Zmlúv)</div>
+        ${zoznam(naFakturaciu, '', '<th>Odberateľ / auto</th><th>Dodanie</th><th class="cislo">Bez DPH</th><th></th>',
           (r) => `<tr><td>${esc(r.odberatel)}<div class="tlmene">${esc(r.znacka)} ${esc(r.model)} · ${esc(r.ecv_v_case || r.ecv || '')}</div></td><td>${datum(r.datum_do)}<div>${lehotaFakturacie(r)}</div></td><td class="cislo">${eur(r.suma_bez_dph)}</td>
-            <td class="akcie"><button class="male hlavne" data-fakturovat="${r.id}">Fakturovať</button></td></tr>`)}
+            <td class="akcie"><button class="male hlavne" data-fakturovat="${r.id}">Fakturovať</button></td></tr>`)}` : '<div class="tlmene">Krátkodobé prenájmy sú teraz zmluvy a fakturujú sa v dávke alebo tlačidlom „Vyfakturovať hneď“ v detaile zmluvy.</div>'}
       </div>
       <div class="karta"><div style="display:flex;align-items:center;gap:12px;margin-bottom:14px"><h2 style="margin:0">Čaká na export do POHODY</h2><span class="spacer"></span>
           ${naExport.length ? '<a class="tlacidlo hlavne" href="#pohoda">Export do POHODY →</a>' : ''}</div>
@@ -304,16 +304,17 @@ stranky.prehlad = async () => {
       </div>
       <div class="karta"><h2>Autá, ktoré sa vracajú</h2>
         ${zoznam(vraciaSa, 'Momentálne nie je prenajaté žiadne auto.', '<th>Auto</th><th>Odberateľ</th><th>Vrátenie</th>',
-          (r) => `<tr><td>${esc(r.znacka)} ${esc(r.model)} <span class="tlmene">${esc(r.ecv)}</span></td><td>${esc(r.odberatel)}</td><td>${datum(r.datum_do)}${r.po_termine ? `<div>${stitok(['Po termíne', 's-cerveny'])}</div>` : ''}</td></tr>`)}
+          (r) => `<tr><td>${esc(r.znacka)} ${esc(r.model)} <span class="tlmene">${esc(r.ecv)}</span></td><td>${esc(r.odberatel)}${r.zmluva_id ? `<div class="tlmene"><a href="#zmluvy" data-zmluva-detail="${r.zmluva_id}">${esc(r.zmluva_cislo)}</a></div>` : ''}</td><td>${datum(r.datum_do)}${r.po_termine ? `<div>${stitok(['Po termíne', 's-cerveny'])}</div>` : ''}</td></tr>`)}
       </div>
       <div class="karta"><h2>Najbližšie rezervácie</h2>
         ${zoznam(najblizsie, 'Žiadne budúce rezervácie.', '<th>Auto</th><th>Odberateľ</th><th>Termín</th>',
-          (r) => `<tr><td>${esc(r.znacka)} ${esc(r.model)} <span class="tlmene">${esc(r.ecv)}</span></td><td>${esc(r.odberatel)}</td><td>${datum(r.datum_od)} – ${datum(r.datum_do)}</td></tr>`)}
+          (r) => `<tr><td>${esc(r.znacka)} ${esc(r.model)} <span class="tlmene">${esc(r.ecv)}</span></td><td>${esc(r.odberatel)}${r.zmluva_id ? `<div class="tlmene"><a href="#zmluvy" data-zmluva-detail="${r.zmluva_id}">${esc(r.zmluva_cislo)}</a></div>` : ''}</td><td>${datum(r.datum_od)} – ${datum(r.datum_do)}</td></tr>`)}
       </div>
     </div>`;
-  $('#novy').onclick = () => novyPrenajom();
+  $('#novy').onclick = () => novaZmluva('kratkodoba');
   $('#zmena-vozidla').onclick = () => zmenaVozidla();
   $('#nova-zmluva').onclick = () => novaZmluva();
+  obsah.querySelectorAll('[data-zmluva-detail]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); detailZmluvy(a.dataset.zmluvaDetail); }; });
   obsah.querySelectorAll('[data-fakturovat]').forEach((b) => { b.onclick = () => vystavFakturu(b.dataset.fakturovat); });
 };
 
@@ -334,8 +335,8 @@ stranky.prenajmy = async () => {
     !hladat || `${r.odberatel} ${r.ecv} ${r.znacka} ${r.model}`.toLowerCase().includes(hladat.toLowerCase()));
 
   obsah.innerHTML = `
-    <div class="hlavicka"><div><h1>Krátkodobé prenájmy</h1><div class="podnadpis">Prenájom auta na pár dní alebo týždňov, fakturuje sa naraz po vrátení auta. Dlhodobý nájom s mesačnou fakturáciou patrí do Zmlúv.</div></div>
-      <div><button class="tl-zmena" id="zmena-vozidla">↩ Vrátenie / zmena vozidla</button> <button class="hlavne" id="novy">+ Nový krátkodobý prenájom</button></div></div>
+    <div class="hlavicka"><div><h1>Archív krátkodobých prenájmov</h1><div class="podnadpis">Prenájmy zadané pred presunom do Zmlúv. Nové krátkodobé prenájmy sa zadávajú v Zmluvách („+ Krátkodobý prenájom“). Otvorené prenájmy tu ešte dokončíte (vrátenie, faktúra).</div></div>
+      <div><a class="tlacidlo" href="#zmluvy">← Zmluvy</a> <button class="hlavne" id="novy">+ Krátkodobý prenájom</button></div></div>
     <div class="filtre">
       ${Object.entries(filtre).map(([k, [n, f]]) => `<button data-filter="${k}" class="${k === filterPrenajmov ? 'zvoleny' : ''}">${n} (${vsetky.filter(f).length})</button>`).join('')}
       <input id="hladat-p" class="hladat" placeholder="Hľadať odberateľa alebo auto…" value="${esc(hladat)}">
@@ -352,8 +353,7 @@ stranky.prenajmy = async () => {
         <td class="akcie">${akciePrenajmu(r)}</td></tr>`).join('') : '<tr><td colspan="7" class="prazdne">Žiadne prenájmy.</td></tr>'}</tbody>
     </table></div>`;
 
-  $('#novy').onclick = () => novyPrenajom();
-  $('#zmena-vozidla').onclick = () => zmenaVozidla();
+  $('#novy').onclick = () => novaZmluva('kratkodoba');
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { filterPrenajmov = b.dataset.filter; zobraz(); }; });
   const h = $('#hladat-p');
   h.oninput = () => { clearTimeout(h._t); h._t = setTimeout(async () => { await stranky.prenajmy(); const n = $('#hladat-p'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
@@ -1481,7 +1481,9 @@ stranky.auta = async () => {
   const d = dnes();
   // Cena nie je vlastnosťou auta: ukazujeme cenu z aktuálnej zmluvy (mesačne) alebo krátkodobého prenájmu (za deň).
   const zPrenajmu = (r) => ({ odberatel: r.odberatel, datum_od: r.datum_od, datum_do: r.datum_do, po_termine: r.po_termine, cena: r.cena_typ === 'spolu' ? r.suma_spolu : r.denna_sadzba, za: r.cena_typ === 'spolu' ? 'celý prenájom' : 'deň', krat: true });
-  const zUseku = (u) => ({ odberatel: u.odberatel, zmluva: u.zmluva_cislo, zmluva_id: u.zmluva_id, datum_od: u.datum_od, datum_do: u.datum_do, cena: u.mesacna_cena, za: 'mesiac' });
+  const zUseku = (u) => ({ odberatel: u.odberatel, zmluva: u.zmluva_cislo, zmluva_id: u.zmluva_id, datum_od: u.datum_od, datum_do: u.datum_do,
+    cena: u.cena_typ === 'denna' ? u.denna_cena : u.cena_typ === 'spolu' ? u.suma_spolu : u.mesacna_cena,
+    za: u.cena_typ === 'denna' ? 'deň' : u.cena_typ === 'spolu' ? 'celý prenájom' : 'mesiac', krat: u.cena_typ && u.cena_typ !== 'mesacna' });
   const teraz = (a) => {
     const r = prenajmy.find((x) => x.auto_id === a.id && (x.stav === 'aktivny' || (x.stav !== 'zruseny' && x.datum_od <= d && x.datum_do > d)));
     if (r) return zPrenajmu(r);
@@ -1502,7 +1504,7 @@ stranky.auta = async () => {
       <tbody>${zoznam.map((a) => { const t = teraz(a), n = dalsie(a); return `<tr>
         <td class="nowrap"><b>${esc(a.ecv || '—')}</b></td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}<div class="tlmene"><code>${esc(a.vin)}</code></div></td>
         <td>${t ? `${stitok([t.zmluva ? 'Na zmluve' : 'Krátkodobý prenájom', 's-oranzovy'])}<div class="tlmene orez" style="max-width:220px" title="${esc(t.odberatel)}">${esc(t.odberatel)}</div><div class="tlmene">${t.zmluva ? esc(t.zmluva) + ' · ' : ''}${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</div>${t.po_termine ? stitok(['Po termíne vrátenia', 's-cerveny']) : ''}` : a.stav === 'aktivne' ? stitok(['Voľné', 's-zeleny']) : stitok(STAV_AUTA[a.stav])}</td>
-        <td class="cislo nowrap">${t ? `${cenaText(t)}<div class="tlmene">${t.zmluva ? 'mesačná cena zo zmluvy' : t.za === 'deň' ? 'denná sadzba prenájmu' : 'dohodnutá suma prenájmu'}</div>` : '<span class="tlmene">—</span>'}
+        <td class="cislo nowrap">${t ? `${cenaText(t)}<div class="tlmene">${t.zmluva ? (t.krat ? (t.za === 'deň' ? 'cena za deň (krátkodobý prenájom)' : 'dohodnutá suma (krátkodobý prenájom)') : 'mesačná cena zo zmluvy') : t.za === 'deň' ? 'denná sadzba prenájmu' : 'dohodnutá suma prenájmu'}</div>` : '<span class="tlmene">—</span>'}
           ${n ? `<div class="tlmene" title="${esc(n.odberatel)}">ďalej od ${datum(n.datum_od)}: ${eur(n.cena)} / ${n.za}${n.zmluva ? ` (${esc(n.zmluva)})` : ''}</div>` : ''}</td>
         <td class="akcie">${t ? `<button class="male tl-zmena" data-zmena-auta="${a.id}">Vrátenie / zmena</button> ` : ''}<button class="male" data-upravit="${a.id}">Upraviť</button> <button class="male" data-historia="${a.id}">História</button> <button class="male nebezpecne" data-zmazat="${a.id}">Zmazať</button></td>
       </tr>`; }).join('') || '<tr><td colspan="5" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}</tbody>
@@ -1732,7 +1734,7 @@ stranky.hladat = async () => {
     <div class="hlavicka"><div><h1>Vyhľadávanie: „${esc(q)}“</h1><div class="podnadpis">${pocet ? `Nájdené: ${pocet}. Pri každej položke vidíte, čo je k nej viazané. Kliknutím na zmluvu alebo faktúru ju otvoríte.` : 'Nič sa nenašlo. Skúste kratší text, napríklad časť EČV alebo VIN.'}</div></div></div>
     ${skupina('Autá', r.auta.map((a) => `<div class="karta hl-karta">
       <div class="hl-hlava"><b>${esc(a.ecv || '—')}</b> ${esc(a.znacka)} ${esc(a.model)} <span class="tlmene">· VIN <code>${esc(a.vin)}</code></span></div>
-      ${riadok('Zmluvy', a.zmluvy.map((u) => `${odkazZmluvy(u.id, u.cislo)} · ${esc(u.odberatel)} · ${terminText(u.datum_od, u.datum_do)} · ${eur(u.mesacna_cena)}/mes.`).join('<br>'))}
+      ${riadok('Zmluvy', a.zmluvy.map((u) => `${odkazZmluvy(u.id, u.cislo)} · ${esc(u.odberatel)} · ${terminText(u.datum_od, u.datum_do)} · ${u.cena_typ === 'denna' ? `${eur(u.denna_cena)}/deň` : u.cena_typ === 'spolu' ? `suma ${eur(u.suma_spolu)}` : `${eur(u.mesacna_cena)}/mes.`}`).join('<br>'))}
       ${riadok('Krátkodobé prenájmy', a.prenajmy.map((p) => `${esc(p.odberatel)} · ${datum(p.datum_od)} – ${datum(p.datum_do)} · ${STAV_PRENAJMU[p.stav] ? STAV_PRENAJMU[p.stav][0] : esc(p.stav)}${p.faktura_id ? ` · faktúra ${odkazFaktury({ id: p.faktura_id, cislo: p.faktura_cislo })}` : ''}`).join('<br>'))}
       ${riadok('Faktúry', zoznamFaktur(a.faktury, 0))}
       ${!a.zmluvy.length && !a.prenajmy.length ? '<div class="tlmene">Auto zatiaľ nie je na žiadnej zmluve ani v prenájme.</div>' : ''}

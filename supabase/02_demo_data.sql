@@ -88,6 +88,59 @@ begin
               else format('%s starých faktúr bolo označených ako už prenesené do POHODY.', v_n) end;
 end $$;
 
+-- Ukážkové krátkodobé prenájmy ako zmluvy (verzia 34). Vytvorí nové autá (VIN TMBKRATK0S00002x),
+-- odberateľov použije existujúcich. Vráti počet vytvorených zmlúv.
+create or replace function public._demo_kratkodobe(u bigint) returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  d date := current_date;
+  a1 bigint; a2 bigint; a3 bigint; a4 bigint;
+  o1 bigint := (select id from public.odberatelia where typ = 'firma' and krajina = 'SK' order by id limit 1);
+  o2 bigint := (select id from public.odberatelia where typ = 'osoba' order by id limit 1);
+  o3 bigint := (select id from public.odberatelia where typ = 'firma' and krajina = 'SK' order by id offset 2 limit 1);
+  o4 bigint := (select id from public.odberatelia where typ = 'firma' and krajina <> 'SK' order by id limit 1);
+  k1 bigint;
+  v_e text;
+  i int := 0;
+begin
+  if exists (select 1 from public.auta where vin = 'TMBKRATK0S0000021') then return 0; end if;
+  o2 := coalesce(o2, o1); o3 := coalesce(o3, o1); o4 := coalesce(o4, o1);
+  foreach v_e in array array['BL 221KR', 'BL 222KR', 'BL 223KR', 'BL 224KR'] loop
+    i := i + 1;
+    insert into public.auta (znacka, model, vin, ecv)
+    values ((array['Škoda', 'Hyundai', 'Kia', 'Toyota'])[i], (array['Fabia', 'i30 Kombi', 'Ceed', 'Corolla'])[i],
+            'TMBKRATK0S000002' || i, case when exists (select 1 from public.auta where ecv = v_e) then null else v_e end);
+  end loop;
+  select id into a1 from public.auta where vin = 'TMBKRATK0S0000021';
+  select id into a2 from public.auta where vin = 'TMBKRATK0S0000022';
+  select id into a3 from public.auta where vin = 'TMBKRATK0S0000023';
+  select id into a4 from public.auta where vin = 'TMBKRATK0S0000024';
+  -- 1) skončený a už vyfakturovaný (za deň)
+  k1 := public._vytvor_kratkodobu_zmluvu(null, o1, d - 25, d - 19, 'pozadu', 'Krátkodobý prenájom, náhrada za auto v servise',
+          jsonb_build_array(jsonb_build_object('auto_id', a1, 'cena_typ', 'denna', 'cena', 45)), u);
+  perform public._vystav_davku(date_trunc('month', (d - 17)::timestamp)::date, d - 17, u, array[k1]);
+  -- 2) skončený, zmluva prišla do účtovníctva až teraz, dohodnutá suma (na „Vyfakturovať hneď“)
+  perform public._vytvor_kratkodobu_zmluvu(null, o2, d - 7, d - 2, 'pozadu', 'Víkendový prenájom, zmluva doručená po skončení',
+          jsonb_build_array(jsonb_build_object('auto_id', a2, 'cena_typ', 'spolu', 'cena', 290)), u);
+  -- 3) prebieha, auto sa vracia o pár dní (za deň)
+  perform public._vytvor_kratkodobu_zmluvu(null, o3, d - 3, d + 4, 'pozadu', 'Prenájom na služobnú cestu',
+          jsonb_build_array(jsonb_build_object('auto_id', a3, 'cena_typ', 'denna', 'cena', 39)), u);
+  -- 4) rezervácia do budúcna, zahraničná firma (do 30 dní vždy so slovenskou DPH)
+  perform public._vytvor_kratkodobu_zmluvu(null, o4, d + 5, d + 12, 'pozadu', 'Zahraničný klient, krátkodobý prenájom so slovenskou DPH',
+          jsonb_build_array(jsonb_build_object('auto_id', a4, 'cena_typ', 'denna', 'cena', 49)), u);
+  return 4;
+end $$;
+
+-- Tlačidlo „Doplniť ukážkové zmluvy“ doplní aj krátkodobé prenájmy (opakované kliknutie nič nepridá).
+create or replace function public.doplnit_kratkodobe_zmluvy() returns text
+language plpgsql security definer set search_path = public as $$
+declare v_n int;
+begin
+  if public.aktualny_pouzivatel_id() is null then raise exception 'Vyberte, kto pracuje (vľavo dole „Pracuje“).'; end if;
+  v_n := public._demo_kratkodobe(public.aktualny_pouzivatel_id());
+  return case when v_n = 0 then 'Ukážkové krátkodobé prenájmy už v databáze sú.' else format('Doplnené %s ukážkové krátkodobé prenájmy (zmluvy).', v_n) end;
+end $$;
+
 create or replace function public.naplnit_demo_data() returns text
 language plpgsql
 security definer -- beží s právami vlastníka (potrebné na vynulovanie číslovania)
@@ -338,6 +391,7 @@ begin
   insert into public.historia (kedy, pouzivatel_id, pouzivatel, tabulka, zaznam_id, akcia, popis)
   values (now(), null, 'systém', 'system', null, 'ukážkové dáta', 'Databáza bola naplnená ukážkovými dátami.');
 
+  perform public._demo_kratkodobe(u2);
   -- faktúry s dodaním pred viac ako 10 dňami sú už v POHODE (exportované v deň vystavenia),
   -- novšie čakajú na export; vystavené za posledný týždeň ešte aj na kontrolu
   update public.faktury set skontrolovana_kedy = datum_vystavenia + time '09:00', skontroloval_id = u3
@@ -490,11 +544,14 @@ begin
     execute 'revoke execute on function public._demo_pdf(text[]) from anon, authenticated, public';
     execute 'revoke execute on function public._demo_oznac_exportovane(date, bigint, bigint, boolean) from anon, authenticated, public';
     execute 'revoke execute on function public.uzavriet_stare_ukazkove() from anon, authenticated, public';
+    execute 'revoke execute on function public._demo_kratkodobe(bigint) from anon, authenticated, public';
+    execute 'revoke execute on function public.doplnit_kratkodobe_zmluvy() from anon, authenticated, public';
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     execute 'grant execute on function public.naplnit_demo_data() to service_role';
     execute 'grant execute on function public.doplnit_ukazkove_zmluvy() to service_role';
     execute 'grant execute on function public.uzavriet_stare_ukazkove() to service_role';
+    execute 'grant execute on function public.doplnit_kratkodobe_zmluvy() to service_role';
   end if;
 end $$;
 

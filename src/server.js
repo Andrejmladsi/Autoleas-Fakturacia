@@ -136,6 +136,13 @@ trasa('GET', '/api/prehlad', async () => {
     db.vyber('v_prenajmy', 'stav=eq.aktivny&order=datum_do.asc&limit=5'),
     db.vyber('v_prenajmy', 'po_termine=is.true&order=datum_do.asc'),
   ]);
+  // krátkodobé prenájmy na zmluvách (verzia 34): prebiehajúce a budúce
+  const kratko = await db.vyber('v_zmluvy_vozidla', `typ_zmluvy=eq.kratkodoba&datum_do=gte.${d}&select=zmluva_id,zmluva_cislo,odberatel,znacka,model,ecv_v_case,ecv_teraz,datum_od,datum_do&order=datum_od.asc`);
+  const zUseku = (u) => ({ zmluva_id: u.zmluva_id, zmluva_cislo: u.zmluva_cislo, odberatel: u.odberatel, znacka: u.znacka, model: u.model, ecv: u.ecv_v_case || u.ecv_teraz, datum_od: u.datum_od, datum_do: u.datum_do });
+  najblizsie.push(...kratko.filter((u) => u.datum_od > d).map(zUseku));
+  najblizsie.sort((a, b) => (a.datum_od < b.datum_od ? -1 : 1)).splice(5);
+  vraciaSa.push(...kratko.filter((u) => u.datum_od <= d).map(zUseku));
+  vraciaSa.sort((a, b) => (a.datum_do < b.datum_do ? -1 : 1)).splice(5);
   const davka = await db.funkcia('polozky_navrhu', { p_mesiac: prvyDenMesiaca(d) });
   const doklady = new Set(davka.filter((x) => !x.po_lehote).map((x) => `${x.zmluva_id}-${Number(x.rozdiel) < 0}`));
   const zmluvyNaFakturaciu = {
@@ -161,7 +168,7 @@ trasa('GET', '/api/hladat', async (_, __, qs) => {
     db.vyber('auta', 'select=id,vin,ecv,znacka,model&order=znacka.asc,model.asc'),
     db.vyber('odberatelia', 'select=id,typ,nazov,ico,dic,ic_dph,ulica,mesto,psc,krajina,email,telefon&order=nazov.asc'),
     db.vyber('v_zmluvy', 'select=id,cislo,odberatel_id,odberatel,datum_od,datum_do,stav,auta_text,poznamka&order=cislo.desc'),
-    db.vyber('v_zmluvy_vozidla', 'select=zmluva_id,auto_id,ecv_v_case,datum_od,datum_do,mesacna_cena,zmluva_cislo,odberatel&order=datum_od.desc'),
+    db.vyber('v_zmluvy_vozidla', 'select=zmluva_id,auto_id,ecv_v_case,datum_od,datum_do,mesacna_cena,cena_typ,denna_cena,suma_spolu,zmluva_cislo,odberatel&order=datum_od.desc'),
     db.vyber('v_prenajmy', 'select=id,auto_id,odberatel_id,odberatel,datum_od,datum_do,stav,faktura_id,faktura_cislo,poznamka&order=datum_od.desc'),
     db.vyber('v_faktury', 'select=id,cislo,typ,stav,odberatel_id,odberatel,zmluva_id,zmluva_cislo,prenajom_id,ecv,vin,datum_vystavenia,spolu,pohoda_davka&order=id.desc'),
   ]);
@@ -172,7 +179,7 @@ trasa('GET', '/api/hladat', async (_, __, qs) => {
     const ids = new Set(zm.map((u) => u.zmluva_id));
     return {
       ...a,
-      zmluvy: zm.map((u) => ({ id: u.zmluva_id, cislo: u.zmluva_cislo, odberatel: u.odberatel, datum_od: u.datum_od, datum_do: u.datum_do, mesacna_cena: u.mesacna_cena })),
+      zmluvy: zm.map((u) => ({ id: u.zmluva_id, cislo: u.zmluva_cislo, odberatel: u.odberatel, datum_od: u.datum_od, datum_do: u.datum_do, mesacna_cena: u.mesacna_cena, cena_typ: u.cena_typ, denna_cena: u.denna_cena, suma_spolu: u.suma_spolu })),
       prenajmy: prenajmy.filter((r) => r.auto_id === a.id && r.stav !== 'zruseny').slice(0, 5),
       faktury: faktury.filter((f) => (f.vin && String(f.vin).includes(a.vin)) || (f.zmluva_id && ids.has(f.zmluva_id) && a.ecv && String(f.ecv || '').includes(a.ecv))).slice(0, 6).map(fakt),
     };
@@ -288,10 +295,16 @@ trasa('GET', '/api/zmluvy/:id', async (p) => {
   return { zmluva, auta, dodatky, faktury, rozpis, historia, prilohy: prilohy.filter((pr) => !pr.dodatok_id) };
 });
 trasa('POST', '/api/zmluvy', async (_, b) => {
-  const vozidla = (Array.isArray(b.vozidla) ? b.vozidla : []).map((v) => ({
+  const kratkodoba = b.typ_zmluvy === 'kratkodoba';
+  const vozidla = (Array.isArray(b.vozidla) ? b.vozidla : []).map((v) => (kratkodoba ? {
+    auto_id: v.auto_id ? cislo(v.auto_id) : null,
+    cena_typ: v.cena_typ === 'spolu' ? 'spolu' : 'denna',
+    cena: v.cena === '' || v.cena == null ? null : Number(v.cena),
+  } : {
     auto_id: v.auto_id ? cislo(v.auto_id) : null,
     mesacna_cena: v.mesacna_cena === '' || v.mesacna_cena == null ? null : Number(v.mesacna_cena),
   }));
+  if (kratkodoba && !jeDatum(b.datum_do)) throw new ChybaDb('Pri krátkodobej zmluve zadajte deň vrátenia auta.');
   if (!jeDatum(b.datum_od)) throw new ChybaDb('Zadajte začiatok zmluvy.');
   if (b.datum_do && !jeDatum(b.datum_do)) throw new ChybaDb('Neplatný koniec zmluvy.');
   const ids = vozidla.map((v) => v.auto_id).filter(Boolean);
@@ -303,7 +316,7 @@ trasa('POST', '/api/zmluvy', async (_, b) => {
     const dni = b.datum_do ? Math.round((Date.parse(b.datum_do) - Date.parse(b.datum_od)) / 86400000) + 1 : null;
     await db.funkcia('_over_rezim_dph', { p_rezim: rezim, p_odberatel_id: b.odberatel_id ? cislo(b.odberatel_id) : null, p_dni: dni });
   }
-  const id = await db.funkcia('vytvor_zmluvu', {
+  const id = await db.funkcia(kratkodoba ? 'vytvor_kratkodobu_zmluvu' : 'vytvor_zmluvu', {
     p_cislo: String(b.cislo || '').trim() || null,
     p_odberatel_id: b.odberatel_id ? cislo(b.odberatel_id) : null,
     p_datum_od: b.datum_od, p_datum_do: b.datum_do || null,
@@ -313,7 +326,7 @@ trasa('POST', '/api/zmluvy', async (_, b) => {
   if (rezim !== 'standard') await db.uprav('zmluvy', `id=eq.${id}`, { rezim_dph: rezim });
   const splatnost = vyber(b, ['splatnost_dni']).splatnost_dni;
   if (splatnost != null) await db.uprav('zmluvy', `id=eq.${id}`, { splatnost_dni: splatnost });
-  if (b.obdobie === 'od_zaciatku') await db.uprav('zmluvy', `id=eq.${id}`, { obdobie: 'od_zaciatku' });
+  if (b.obdobie === 'od_zaciatku' && !kratkodoba) await db.uprav('zmluvy', `id=eq.${id}`, { obdobie: 'od_zaciatku' });
   return db.jeden('v_zmluvy', `id=eq.${id}`);
 });
 // Režim DPH zmluvy sa dá zmeniť, kým zmluva nemá faktúry (stráži databáza)
@@ -491,7 +504,7 @@ async function navrhDavky(mesiac) {
   }
   for (const x of polozky) { const c = nahradza[`${x.usek_id}|${String(x.mesiac).slice(0, 10)}`]; if (c) x.nahradza = c.join(', '); }
   const zmIds = [...new Set(polozky.map((x) => x.zmluva_id))];
-  const zmluvyInfo = zmIds.length ? await db.vyber('zmluvy', `id=in.(${zmIds.join(',')})&select=id,rezim_dph,splatnost_dni,fakturacia,datum_do`) : [];
+  const zmluvyInfo = zmIds.length ? await db.vyber('zmluvy', `id=in.(${zmIds.join(',')})&select=id,rezim_dph,splatnost_dni,fakturacia,datum_do,typ_zmluvy`) : [];
   const rezimy = Object.fromEntries(zmluvyInfo.map((z) => [z.id, z.rezim_dph]));
   const splatnostZmluvy = Object.fromEntries(zmluvyInfo.map((z) => [z.id, z.splatnost_dni]));
   const sadzbaPre = (zid) => (rezimy[zid] && rezimy[zid] !== 'standard' ? 0 : sadzbaSk);
@@ -523,7 +536,8 @@ async function navrhDavky(mesiac) {
       const m = new Date(`${mesiac.slice(0, 7)}-01T12:00:00`);
       const dalsiMesiac = new Date(m.getFullYear(), m.getMonth() + 1, 1, 12).toISOString().slice(0, 10);
       const zaciatokDalsej = x.fakturacia === 'vopred' ? dalsiMesiac : `${mesiac.slice(0, 7)}-01`;
-      pol.dalsia_davka = !zm.datum_do || zm.datum_do >= zaciatokDalsej ? dalsiMesiac : null;
+      pol.dalsia_davka = zm.typ_zmluvy !== 'kratkodoba' && (!zm.datum_do || zm.datum_do >= zaciatokDalsej) ? dalsiMesiac : null;
+      pol.kratkodoba = zm.typ_zmluvy === 'kratkodoba';
       pol.dalsie_obdobie = zaciatokDalsej;
     }
     (x.po_lehote && !pol.pripocitana ? doc.blokovane : doc.polozky).push(pol);
@@ -788,7 +802,7 @@ trasa('POST', '/api/demo-reset', async () => {
 
 // Doplní 6 ukážkových zmlúv bez mazania existujúcich dát (opakované kliknutie nič nepridá)
 trasa('POST', '/api/demo-doplnit', async () => {
-  const sprava = await db.funkcia('doplnit_ukazkove_zmluvy');
+  const sprava = `${await db.funkcia('doplnit_ukazkove_zmluvy')} ${await db.funkcia('doplnit_kratkodobe_zmluvy')}`;
   presunPdfDoUloziska().catch((e) => console.error('  Presun PDF do úložiska:', e.message));
   return { sprava };
 });

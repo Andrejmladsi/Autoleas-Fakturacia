@@ -240,6 +240,7 @@ code { background: #f1f5f9; border: 1px solid #e2e8f0; padding: 0 6px; border-ra
 
 /* ---------- Zmluvy a fakturačná dávka (verzia 4) ---------- */
 .zm-riadok { display: grid; grid-template-columns: 1fr 260px 36px; gap: 8px; margin-bottom: 6px; align-items: start; }
+.zm-riadok:has(.zm-cenatyp:not([hidden])) { grid-template-columns: 1fr 170px 220px 36px; }
 .zm-cena .zm-prepocet { font-size: 12px; margin-top: 2px; min-height: 14px; }
 .zm-koniec { display: flex; gap: 8px; }
 .zm-koniec input:disabled { opacity: .45; }
@@ -350,3 +351,4 @@ label.drop-velka { display: flex; align-items: center; gap: 12px; border: 2px da
 .drop-ikona { font-size: 24px; }
 label.drop-zona.drop-nad { background: var(--modra-svetla); border-color: var(--modra, #2563eb) !important; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
 label.drop-velka.drop-vybrane { border-color: #86d4a9; background: var(--zelena-bg); }
+.zm-fakturovat { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin: 10px 0; border: 1px solid var(--modra-svetla, #cfe0ff); background: #f3f7ff; border-radius: 10px; }

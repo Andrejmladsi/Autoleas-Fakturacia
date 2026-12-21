@@ -440,6 +440,18 @@ alter table public.dodatky add column if not exists podpisany boolean not null d
 alter table public.dodatky add column if not exists podpisany_kedy timestamptz;
 alter table public.dodatky add column if not exists podpisany_oznacil_id bigint references public.pouzivatelia(id);
 
+-- Verzia 34 (Andrej 21.12.2026): krátkodobé prenájmy sú tiež zmluvy. Krátkodobá zmluva má známy koniec
+-- a cenu za deň alebo dohodnutú sumu za celé obdobie. Fakturuje sa naraz za celé obdobie auta (nie po mesiacoch).
+alter table public.zmluvy add column if not exists typ_zmluvy text not null default 'dlhodoba';
+alter table public.zmluvy drop constraint if exists zmluvy_typ_check;
+alter table public.zmluvy add constraint zmluvy_typ_check check (typ_zmluvy in ('dlhodoba', 'kratkodoba') and (typ_zmluvy = 'dlhodoba' or datum_do is not null));
+alter table public.zmluvy_vozidla add column if not exists cena_typ text not null default 'mesacna';
+alter table public.zmluvy_vozidla add column if not exists denna_cena numeric(10,2);
+alter table public.zmluvy_vozidla add column if not exists suma_spolu numeric(12,2);
+alter table public.zmluvy_vozidla drop constraint if exists useky_cena_check;
+alter table public.zmluvy_vozidla add constraint useky_cena_check check (
+  (cena_typ = 'mesacna') or (cena_typ = 'denna' and denna_cena >= 0) or (cena_typ = 'spolu' and suma_spolu >= 0));
+
 -- ---------- Režim DPH (verzia 10) -------------------------------------
 -- standard      = slovenská DPH (vždy pri slovenskom odberateľovi a pri krátkodobom nájme do 30 dní,
 --                 lebo ten sa zdaňuje tam, kde sa auto odovzdá – § 16 ods. 2 zákona o DPH)
@@ -1317,7 +1329,7 @@ language sql stable set search_path = public as $$
       from public.zmluvy z join public.odberatelia o on o.id = z.odberatel_id, par
      where p_zmluva_id is null or z.id = p_zmluva_id
   ),
-  u as (select u.*, z.horizont, z.obdobie as typ_obdobia, z.datum_od as kotva
+  u as (select u.*, z.horizont, z.obdobie as typ_obdobia, z.datum_od as kotva, z.typ_zmluvy, z.fakturacia as z_fakturacia
           from public.zmluvy_vozidla u join z on z.id = u.zmluva_id),
   fakt as (
     -- Faktúra, ktorá sa nestihla odoslať do POHODY do 15 dní od dodania, sa nepočíta ako vyfakturovaná:
@@ -1331,12 +1343,19 @@ language sql stable set search_path = public as $$
   mes as (
     -- kľúč obdobia = mesiac jeho začiatku (pri kalendárnom období to je ten istý mesiac)
     select u.id as usek_id, g::date as mesiac
-      from u, generate_series(
+      from (select * from u where u.typ_zmluvy = 'dlhodoba') u, generate_series(
              date_trunc('month', (public.obdobie_fakturacie(u.typ_obdobia, u.kotva, u.datum_od)).zaciatok::timestamp),
              least(u.horizont, coalesce(date_trunc('month', (public.obdobie_fakturacie(u.typ_obdobia, u.kotva, u.datum_do)).zaciatok::timestamp)::date, u.horizont))::timestamp,
              interval '1 month') g
     union
-    select f.usek_id, f.mesiac from fakt f join u on u.id = f.usek_id where f.mesiac <= u.horizont
+    -- krátkodobá zmluva: jedno obdobie za celý čas auta (kľúč = mesiac začiatku). Za uplynulé obdobie
+    -- až po vrátení auta, vopred od mesiaca začiatku.
+    select u.id, date_trunc('month', u.datum_od::timestamp)::date
+      from u where u.typ_zmluvy = 'kratkodoba'
+       and case when u.z_fakturacia = 'pozadu' then u.datum_do <= p_den
+                else date_trunc('month', u.datum_od::timestamp)::date <= u.horizont end
+    union
+    select f.usek_id, f.mesiac from fakt f join u on u.id = f.usek_id where f.mesiac <= u.horizont or u.typ_zmluvy = 'kratkodoba'
   ),
   r as (
     select z.id as zmluva_id, z.cislo as zmluva_cislo, z.odberatel_id, z.odberatel_nazov as odberatel, z.fakturacia,
@@ -1353,7 +1372,15 @@ language sql stable set search_path = public as $$
       join z on z.id = u.zmluva_id
       join public.auta a on a.id = u.auto_id
       cross join lateral public.obdobie_mesiaca(u.typ_obdobia, u.kotva, mes.mesiac) ob
-      cross join lateral public.narok_obdobia(u.datum_od, u.datum_do, u.mesacna_cena, ob.zaciatok, ob.koniec) n
+      cross join lateral (
+        select * from public.narok_obdobia(u.datum_od, u.datum_do, u.mesacna_cena, ob.zaciatok, ob.koniec) where u.typ_zmluvy = 'dlhodoba'
+        union all
+        -- krátkodobá: dni vrátane prvého aj posledného dňa (deň vrátenia platí zákazník, PREDPOKLAD)
+        select u.datum_od, u.datum_do, u.datum_do - u.datum_od + 1, false,
+               case when u.cena_typ = 'denna' then u.denna_cena end,
+               case u.cena_typ when 'denna' then round((u.datum_do - u.datum_od + 1) * u.denna_cena, 2)
+                               when 'spolu' then u.suma_spolu else 0::numeric end
+         where u.typ_zmluvy = 'kratkodoba') n
       left join fakt on fakt.usek_id = mes.usek_id and fakt.mesiac = mes.mesiac
       left join public.dodatky d on d.id = coalesce(u.zmena_dodatok_id, u.dodatok_id)
   )
@@ -1394,17 +1421,21 @@ language sql stable set search_path = public as $$
   with n as (
     select x.*,
            format('nájom vozidla %s, EČV %s, VIN %s, obdobie %s', x.auto, coalesce(x.ecv, '—'), x.vin,
-             case when (x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura') and z.obdobie = 'od_zaciatku' then
+             case when z.typ_zmluvy = 'kratkodoba' then
+                    to_char(uv.datum_od, 'DD.MM.YYYY') || ' – ' || to_char(uv.datum_do, 'DD.MM.YYYY')
+                  when (x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura') and z.obdobie = 'od_zaciatku' then
                     to_char(ob.zaciatok, 'DD.MM.YYYY') || ' – ' || to_char(ob.koniec, 'DD.MM.YYYY')
                   when x.cely_mesiac or x.dni = 0 or x.druh <> 'faktura' then to_char(x.mesiac, 'MM/YYYY')
                   else to_char(x.obdobie_od, 'DD.MM.YYYY') || ' – ' || to_char(x.obdobie_do, 'DD.MM.YYYY') end) as zaklad_textu,
            (x.druh = 'faktura' and not x.cely_mesiac and x.dni > 0) as po_dnoch,
+           z.typ_zmluvy, uv.cena_typ, uv.denna_cena,
            case when x.dodatok_poradie > 0 then format(', dodatok č. %s', x.dodatok_poradie) else '' end as dodatok_text,
            -- číslo pôvodnej faktúry za to isté auto a mesiac (dobropis a doúčtovanie ho majú v texte)
            (select string_agg(distinct f.cislo, ', ') from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
              where pf.usek_id = x.usek_id and pf.mesiac = x.mesiac and f.typ = 'faktura' and f.stav = 'vystavena') as povodna
       from public.navrh_fakturacie(p_mesiac, p_den, p_zmluva_id) x
       join public.zmluvy z on z.id = x.zmluva_id
+      join public.zmluvy_vozidla uv on uv.id = x.usek_id
       cross join lateral public.obdobie_mesiaca(z.obdobie, z.datum_od, x.mesiac) ob
      where x.rozdiel <> 0
   )
@@ -1423,9 +1454,14 @@ language sql stable set search_path = public as $$
                    else n.dni || ' dní, ' || to_char(n.obdobie_od, 'DD.MM.') || '–' || to_char(n.obdobie_do, 'DD.MM.') end)
          end || n.dodatok_text,
          -- suma = mesačná × dni / 30 zaokrúhlená až na konci, preto 1 ks za vypočítanú sumu (nie dni × denná cena)
-         case when n.druh = 'dobropis' then -1 else 1 end::numeric,
-         case when n.druh = 'faktura' and not n.po_dnoch then 'mes.' else 'ks' end,
-         abs(n.rozdiel),
+         -- krátkodobá zmluva za deň: počet dní × denná cena (suma = dni × cena presne, zaokrúhlená na centy)
+         case when n.typ_zmluvy = 'kratkodoba' and n.cena_typ = 'denna' and n.druh = 'faktura' then n.dni::numeric
+              when n.druh = 'dobropis' then -1 else 1 end::numeric,
+         case when n.typ_zmluvy = 'kratkodoba' and n.cena_typ = 'denna' and n.druh = 'faktura' then 'deň'
+              when n.typ_zmluvy = 'kratkodoba' then 'ks'
+              when n.druh = 'faktura' and not n.po_dnoch then 'mes.' else 'ks' end,
+         case when n.typ_zmluvy = 'kratkodoba' and n.cena_typ = 'denna' and n.druh = 'faktura' then n.denna_cena
+              else abs(n.rozdiel) end,
          n.dodanie_povodne
     from n
    order by n.zmluva_cislo, (n.rozdiel < 0), n.mesiac, n.usek_id;
@@ -1643,6 +1679,51 @@ begin
   return public._vytvor_zmluvu(p_cislo, p_odberatel_id, p_datum_od, p_datum_do, p_fakturacia, p_poznamka, p_vozidla, v_uid);
 end $$;
 
+-- Krátkodobá zmluva (verzia 34): p_vozidla = [{"auto_id": 1, "cena_typ": "denna"|"spolu", "cena": 45}, ...]
+-- cena = cena za deň bez DPH alebo dohodnutá suma za celé obdobie bez DPH. Koniec (deň vrátenia) je povinný.
+create or replace function public._vytvor_kratkodobu_zmluvu(p_cislo text, p_odberatel_id bigint, p_datum_od date, p_datum_do date,
+  p_fakturacia text, p_poznamka text, p_vozidla jsonb, p_pouzivatel_id bigint)
+returns bigint language plpgsql set search_path = public as $$
+declare
+  v_id bigint;
+  v_v jsonb;
+  v_n int := 0;
+begin
+  if p_datum_do is null then raise exception 'Pri krátkodobej zmluve zadajte deň vrátenia auta.'; end if;
+  if jsonb_typeof(p_vozidla) <> 'array' or jsonb_array_length(p_vozidla) = 0 then raise exception 'Pridajte na zmluvu aspoň jedno auto.'; end if;
+  for v_v in select * from jsonb_array_elements(p_vozidla) loop
+    if coalesce(v_v ->> 'cena_typ', '') not in ('denna', 'spolu') then raise exception 'Pri každom aute vyberte cenu za deň alebo dohodnutú sumu.'; end if;
+    if coalesce(v_v ->> 'cena', '') = '' or (v_v ->> 'cena')::numeric < 0 then
+      raise exception 'Zadajte cenu pri každom aute (%).', case v_v ->> 'cena_typ' when 'denna' then 'za deň' else 'dohodnutá suma' end;
+    end if;
+  end loop;
+  v_id := public._vytvor_zmluvu(p_cislo, p_odberatel_id, p_datum_od, p_datum_do, p_fakturacia, p_poznamka,
+            (select jsonb_agg(jsonb_build_object('auto_id', e ->> 'auto_id', 'mesacna_cena', 0)) from jsonb_array_elements(p_vozidla) e),
+            p_pouzivatel_id);
+  perform set_config('app.dodatok', '1', true);
+  update public.zmluvy set typ_zmluvy = 'kratkodoba' where id = v_id;
+  for v_v in select * from jsonb_array_elements(p_vozidla) loop
+    update public.zmluvy_vozidla
+       set cena_typ = v_v ->> 'cena_typ',
+           denna_cena = case when v_v ->> 'cena_typ' = 'denna' then (v_v ->> 'cena')::numeric end,
+           suma_spolu = case when v_v ->> 'cena_typ' = 'spolu' then (v_v ->> 'cena')::numeric end
+     where zmluva_id = v_id and auto_id = (v_v ->> 'auto_id')::bigint;
+  end loop;
+  perform set_config('app.dodatok', '0', true);
+  return v_id;
+end $$;
+
+create or replace function public.vytvor_kratkodobu_zmluvu(p_cislo text, p_odberatel_id bigint, p_datum_od date, p_datum_do date,
+  p_fakturacia text, p_poznamka text, p_vozidla jsonb)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_uid bigint := public.aktualny_pouzivatel_id();
+begin
+  if v_uid is null or not exists (select 1 from public.pouzivatelia where id = v_uid and aktivny) then
+    raise exception 'Vyberte, kto pracuje (vľavo dole „Pracuje“).';
+  end if;
+  return public._vytvor_kratkodobu_zmluvu(p_cislo, p_odberatel_id, p_datum_od, p_datum_do, p_fakturacia, p_poznamka, p_vozidla, v_uid);
+end $$;
+
 -- Dodatok k zmluve.
 --   predlzenie        p_datum = nový posledný deň zmluvy
 --   skorsie_vratenie  p_datum = deň vrátenia (posledný deň nájmu); p_usek_id = auto, prázdne = všetky autá
@@ -1688,24 +1769,41 @@ begin
     if p_datum <= v_u.datum_do then
       raise exception 'Nový posledný deň musí byť neskôr ako doterajší (%).', to_char(v_u.datum_do, fd);
     end if;
-    update public.zmluvy_vozidla set datum_do = p_datum, zmena_dodatok_id = v_id where id = v_u.id;
+    if v_u.cena_typ = 'spolu' and (p_cena is null or p_cena < 0) then
+      raise exception 'Auto je za dohodnutú sumu. Zadajte cenu za dni navyše (bez DPH).';
+    end if;
+    update public.zmluvy_vozidla set datum_do = p_datum, zmena_dodatok_id = v_id,
+           -- krátkodobá zmluva za dohodnutú sumu: k sume sa pripočíta cena za dni navyše
+           suma_spolu = case when cena_typ = 'spolu' then suma_spolu + coalesce(p_cena, 0) else suma_spolu end
+     where id = v_u.id;
     if v_z.datum_do is not null and p_datum > v_z.datum_do then
       update public.zmluvy set datum_do = p_datum where id = p_zmluva_id;
     end if;
     v_popis := format('Predĺženie: %s %s (%s) do %s (pôvodne do %s)', v_a.znacka, v_a.model, coalesce(v_u.ecv_v_case, v_a.ecv, v_a.vin),
-                      to_char(p_datum, fd), to_char(v_u.datum_do, fd));
+                      to_char(p_datum, fd), to_char(v_u.datum_do, fd))
+               || case when v_u.cena_typ = 'spolu' then format(', za dni navyše %s € bez DPH', replace(p_cena::text, '.', ',')) else '' end;
 
   elsif p_typ = 'predlzenie' then
     if v_z.datum_do is null then raise exception 'Zmluva je na dobu neurčitú, predĺženie nie je potrebné.'; end if;
     if p_datum <= v_z.datum_do then
       raise exception 'Nový koniec zmluvy musí byť neskôr ako doterajší (%).', to_char(v_z.datum_do, fd);
     end if;
-    update public.zmluvy_vozidla set datum_do = p_datum, zmena_dodatok_id = v_id
+    if exists (select 1 from public.zmluvy_vozidla where zmluva_id = p_zmluva_id and datum_do = v_z.datum_do and cena_typ = 'spolu')
+       and (p_cena is null or p_cena < 0) then
+      raise exception 'Auto je za dohodnutú sumu. Zadajte cenu za dni navyše (bez DPH).';
+    end if;
+    if v_z.typ_zmluvy = 'kratkodoba' and p_cena is not null
+       and (select count(*) from public.zmluvy_vozidla where zmluva_id = p_zmluva_id and datum_do = v_z.datum_do and cena_typ = 'spolu') > 1 then
+      raise exception 'Pri viacerých autách za dohodnutú sumu predĺžte každé auto zvlášť (cena za dni navyše sa zadáva pri aute).';
+    end if;
+    update public.zmluvy_vozidla set datum_do = p_datum, zmena_dodatok_id = v_id,
+           suma_spolu = case when cena_typ = 'spolu' then suma_spolu + coalesce(p_cena, 0) else suma_spolu end
      where zmluva_id = p_zmluva_id and datum_do = v_z.datum_do;
     get diagnostics v_pocet = row_count;
     if v_pocet = 0 then raise exception 'Na zmluve nie je žiadne auto až do konca zmluvy, nie je čo predĺžiť.'; end if;
     update public.zmluvy set datum_do = p_datum where id = p_zmluva_id;
-    v_popis := format('Predĺženie zmluvy do %s (pôvodne do %s)', to_char(p_datum, fd), to_char(v_z.datum_do, fd));
+    v_popis := format('Predĺženie zmluvy do %s (pôvodne do %s)', to_char(p_datum, fd), to_char(v_z.datum_do, fd))
+               || case when p_cena is not null then format(', za dni navyše %s € bez DPH', replace(p_cena::text, '.', ',')) else '' end;
 
   elsif p_typ = 'skorsie_vratenie' then
     if exists (select 1 from public.zmluvy_vozidla where zmluva_id = p_zmluva_id and (p_usek_id is null or id = p_usek_id)
@@ -1733,17 +1831,33 @@ begin
     if v_u.datum_do is not null and p_datum > v_u.datum_do then
       raise exception 'Auto je na zmluve iba do %.', to_char(v_u.datum_do, fd);
     end if;
+    if v_u.cena_typ = 'spolu' then
+      raise exception 'Auto je na krátkodobej zmluve za dohodnutú sumu za celé obdobie. Výmenu auta alebo zmenu ceny tu nie je možné rozdeliť podľa dní. Dohodnite s účtovníčkou, ako ju vyfakturovať.';
+    end if;
     if p_typ = 'vymena_vozidla' then
       if p_auto_id is null or p_auto_id = v_u.auto_id then raise exception 'Vyberte nové auto.'; end if;
       select * into v_a2 from public.auta where id = p_auto_id;
     else
-      if p_cena is null or p_cena = v_u.mesacna_cena then raise exception 'Zadajte novú mesačnú cenu.'; end if;
+      if p_cena is null or p_cena = (case when v_u.cena_typ = 'denna' then v_u.denna_cena else v_u.mesacna_cena end) then
+        raise exception 'Zadajte novú %.', case when v_u.cena_typ = 'denna' then 'cenu za deň' else 'mesačnú cenu' end;
+      end if;
     end if;
     if p_cena is not null and p_cena < 0 then raise exception 'Cena nemôže byť záporná.'; end if;
     update public.zmluvy_vozidla set datum_do = p_datum - 1, zmena_dodatok_id = v_id where id = v_u.id;
-    insert into public.zmluvy_vozidla (zmluva_id, auto_id, datum_od, datum_do, mesacna_cena, dodatok_id)
-    values (p_zmluva_id, coalesce(p_auto_id, v_u.auto_id), p_datum, v_u.datum_do, coalesce(p_cena, v_u.mesacna_cena), v_id);
-    if p_typ = 'vymena_vozidla' then
+    if v_u.cena_typ = 'denna' then
+      insert into public.zmluvy_vozidla (zmluva_id, auto_id, datum_od, datum_do, mesacna_cena, dodatok_id, cena_typ, denna_cena)
+      values (p_zmluva_id, coalesce(p_auto_id, v_u.auto_id), p_datum, v_u.datum_do, 0, v_id, 'denna', coalesce(p_cena, v_u.denna_cena));
+    else
+      insert into public.zmluvy_vozidla (zmluva_id, auto_id, datum_od, datum_do, mesacna_cena, dodatok_id)
+      values (p_zmluva_id, coalesce(p_auto_id, v_u.auto_id), p_datum, v_u.datum_do, coalesce(p_cena, v_u.mesacna_cena), v_id);
+    end if;
+    if v_u.cena_typ = 'denna' then
+      v_popis := format('%s od %s: %s %s (%s)%s, za deň %s € → %s €',
+        case p_typ when 'vymena_vozidla' then 'Výmena vozidla' else 'Zmena ceny' end, to_char(p_datum, fd), v_a.znacka, v_a.model,
+        coalesce(v_u.ecv_v_case, v_a.ecv, v_a.vin),
+        case when p_typ = 'vymena_vozidla' then format(' za %s %s (%s)', v_a2.znacka, v_a2.model, coalesce(v_a2.ecv, v_a2.vin)) else '' end,
+        replace(v_u.denna_cena::text, '.', ','), replace(coalesce(p_cena, v_u.denna_cena)::text, '.', ','));
+    elsif p_typ = 'vymena_vozidla' then
       v_popis := format('Výmena vozidla od %s: %s %s (%s) za %s %s (%s), mesačne %s € → %s €',
         to_char(p_datum, fd), v_a.znacka, v_a.model, coalesce(v_u.ecv_v_case, v_a.ecv, v_a.vin),
         v_a2.znacka, v_a2.model, coalesce(v_a2.ecv, v_a2.vin),
@@ -2036,13 +2150,19 @@ select z.*,
           from public.zmluvy_vozidla u join public.auta a on a.id = u.auto_id
           join public.dodatky d on d.id = u.zmena_dodatok_id and d.typ = 'skorsie_vratenie'
          where u.zmluva_id = z.id and pk.datum is null) as vratene_auta,
-       (select count(*) from public.zmluvy_vozidla u where u.zmluva_id = z.id
-          and u.datum_od <= greatest(current_date, z.datum_od) and (u.datum_do is null or u.datum_do >= current_date)) as pocet_aut,
+       (select count(*) from public.zmluvy_vozidla u where u.zmluva_id = z.id and (z.typ_zmluvy = 'kratkodoba' or
+          u.datum_od <= greatest(current_date, z.datum_od) and (u.datum_do is null or u.datum_do >= current_date))) as pocet_aut,
        (select coalesce(sum(u.mesacna_cena), 0) from public.zmluvy_vozidla u where u.zmluva_id = z.id
           and u.datum_od <= greatest(current_date, z.datum_od) and (u.datum_do is null or u.datum_do >= current_date)) as mesacne_spolu,
        (select string_agg(coalesce(u.ecv_v_case, a.ecv, a.vin), ', ' order by u.datum_od) from public.zmluvy_vozidla u
-          join public.auta a on a.id = u.auto_id where u.zmluva_id = z.id
-          and u.datum_od <= greatest(current_date, z.datum_od) and (u.datum_do is null or u.datum_do >= current_date)) as auta_text,
+          join public.auta a on a.id = u.auto_id where u.zmluva_id = z.id and (z.typ_zmluvy = 'kratkodoba' or
+          u.datum_od <= greatest(current_date, z.datum_od) and (u.datum_do is null or u.datum_do >= current_date))) as auta_text,
+       -- krátkodobá zmluva: cena za celé obdobie bez DPH (dni × cena za deň alebo dohodnuté sumy)
+       (select sum(case u.cena_typ when 'denna' then round((u.datum_do - u.datum_od + 1) * u.denna_cena, 2) when 'spolu' then u.suma_spolu else 0 end)
+          from public.zmluvy_vozidla u where u.zmluva_id = z.id and z.typ_zmluvy = 'kratkodoba') as kratkodoba_spolu,
+       (select string_agg(case u.cena_typ when 'denna' then replace(u.denna_cena::text, '.', ',') || ' €/deň'
+                                          else 'suma ' || replace(u.suma_spolu::text, '.', ',') || ' €' end, ', ' order by u.datum_od)
+          from public.zmluvy_vozidla u where u.zmluva_id = z.id and z.typ_zmluvy = 'kratkodoba') as kratkodoba_ceny,
        (select count(*) from public.dodatky d where d.zmluva_id = z.id and d.typ <> 'skorsie_vratenie') as pocet_dodatkov,
        (select count(*) from public.zmluvy_prilohy pr where pr.zmluva_id = z.id and pr.dodatok_id is null) as pocet_priloh,
        (select count(*) from public.dodatky d where d.zmluva_id = z.id and not d.podpisany and d.typ <> 'skorsie_vratenie') as dodatky_bez_podpisu,
@@ -2064,7 +2184,7 @@ select z.*,
 create view public.v_zmluvy_vozidla with (security_invoker = true) as
 select u.*, a.vin, a.ecv as ecv_teraz, a.znacka, a.model,
        z.cislo as zmluva_cislo, o.nazov as odberatel,
-       d1.poradie as dodatok_poradie, d2.poradie as zmena_dodatok_poradie
+       d1.poradie as dodatok_poradie, d2.poradie as zmena_dodatok_poradie, z.typ_zmluvy
   from public.zmluvy_vozidla u
   join public.auta a on a.id = u.auto_id
   join public.zmluvy z on z.id = u.zmluva_id
@@ -2232,6 +2352,7 @@ begin
     execute 'revoke execute on function public._nadvazujuci_prenajom(public.prenajmy, date, text, bigint, text, numeric) from service_role';
     execute 'revoke execute on function public._vystav_davku(date, date, bigint, bigint[]) from service_role';
     execute 'revoke execute on function public._vytvor_zmluvu(text, bigint, date, date, text, text, jsonb, bigint) from service_role';
+    execute 'revoke execute on function public._vytvor_kratkodobu_zmluvu(text, bigint, date, date, text, text, jsonb, bigint) from service_role';
     execute 'revoke execute on function public._pridaj_dodatok(bigint, text, date, bigint, bigint, numeric, text, bigint, timestamptz) from service_role';
     -- zmluvy, autá na zmluve a dodatky sa menia iba cez funkcie (vytvor_zmluvu, pridaj_dodatok, zmaz_zmluvu)
     execute 'revoke insert, delete, truncate on public.zmluvy from service_role';
