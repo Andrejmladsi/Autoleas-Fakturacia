@@ -352,3 +352,4 @@ label.drop-velka { display: flex; align-items: center; gap: 12px; border: 2px da
 label.drop-zona.drop-nad { background: var(--modra-svetla); border-color: var(--modra, #2563eb) !important; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
 label.drop-velka.drop-vybrane { border-color: #86d4a9; background: var(--zelena-bg); }
 .zm-fakturovat { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin: 10px 0; border: 1px solid var(--modra-svetla, #cfe0ff); background: #f3f7ff; border-radius: 10px; }
+.nv-dodanie { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--text-2, #555); }

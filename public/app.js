@@ -1143,6 +1143,7 @@ stranky.nahlad = async () => {
   const zoznam = vsetky.filter(filtre[nahladFilter][1]);
   const aktualna = zoznam.find((f) => String(f.id) === String(nahladId)) || zoznam[0];
   const moznoKontrolovat = aktualna && aktualna.stav === 'vystavena' && !aktualna.prepadnuta && !aktualna.pohoda_davka;
+  const moznoMenitDodanie = moznoKontrolovat;
   if (!zoznam.some((f) => String(f.id) === String(nahladId))) nahladId = zoznam[0] ? zoznam[0].id : null;
   const i = zoznam.findIndex((f) => String(f.id) === String(nahladId));
   obsah.innerHTML = `
@@ -1161,6 +1162,7 @@ stranky.nahlad = async () => {
           : aktualna.skontrolovana_kedy ? `${stitok(['✓ Skontrolovaná', 's-zeleny'])} <span class="tlmene">${esc(aktualna.skontroloval || '')}, ${casText(aktualna.skontrolovana_kedy)}</span> <button class="male" id="nv-zrusit-kontrolu">Zrušiť kontrolu</button>`
           : '<button class="hlavne" id="nv-kontrola">✓ Skontrolované, ďalšia</button>'}
       </div>
+      ${moznoMenitDodanie ? `<div class="nv-dodanie">Dátum dodania: <b>${datum(aktualna.datum_dodania)}</b> <button class="male" id="nv-dodanie">Zmeniť dátum dodania</button></div>` : ''}
       <div class="inv-paper" id="nv-harok"><div class="nacitavam">Načítavam…</div></div></div>
     </div>` : '<div class="karta prazdne">Žiadne faktúry na zobrazenie.</div>'}`;
   obsah.querySelectorAll('[data-filter]').forEach((b) => { b.onclick = () => { nahladFilter = b.dataset.filter; nahladId = null; zobraz(); }; });
@@ -1181,11 +1183,43 @@ stranky.nahlad = async () => {
       stranky.nahlad();
     } catch (e) { hlasenie(e.message, 'chyba'); }
   };
+  const bD = $('#nv-dodanie'); if (bD) bD.onclick = () => zmenDodanie(aktualna).then((ok) => { if (ok) stranky.nahlad(); });
   const bK = $('#nv-kontrola'); if (bK) bK.onclick = () => kontrola(true);
   const bZ = $('#nv-zrusit-kontrolu'); if (bZ) bZ.onclick = () => kontrola(false);
   const data = await api(`/faktury/${nahladId}`);
   $('#nv-harok').innerHTML = upozornenieZakazu(data.faktura.odberatel_udaje || data.odberatel) + window.vykresliFakturu(data);
 };
+
+// Ručná zmena dátumu dodania (iba v rámci mesiaca a najviac 15 dní pred vystavením aj dneškom).
+async function zmenDodanie(f) {
+  if (!localStorage.getItem('pouzivatel')) { hlasenie('Najprv vyberte vľavo dole, kto pracuje.', 'chyba'); return false; }
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const den = (s) => { const [r, m, d] = String(s).slice(0, 10).split('-').map(Number); return new Date(r, m - 1, d); };
+  const lehota = 15;
+  const dod = den(f.datum_dodania);
+  const zaciatok = new Date(dod.getFullYear(), dod.getMonth(), 1);
+  const koniec = new Date(dod.getFullYear(), dod.getMonth() + 1, 0);
+  const dnes = den(iso(new Date()));
+  const vyst = den(f.datum_vystavenia);
+  const najskor = new Date(Math.max(vyst, dnes)); najskor.setDate(najskor.getDate() - lehota);
+  const od = new Date(Math.max(zaciatok, najskor));
+  const doD = f.prenajom_id ? new Date(Math.min(koniec, vyst)) : koniec;
+  const mesiac = `${String(dod.getMonth() + 1).padStart(2, '0')}/${dod.getFullYear()}`;
+  const ok = await okno({
+    nadpis: `Dátum dodania – ${f.cislo}`,
+    telo: `<p>Aktuálny dátum dodania: <b>${datum(f.datum_dodania)}</b></p>
+      <label>Nový dátum dodania<input type="date" name="datum" value="${f.datum_dodania.slice(0, 10)}" min="${iso(od)}" max="${iso(doD)}"></label>
+      <div class="tlmene" style="margin:6px 0 12px">Povolené od ${datum(iso(od))} do ${datum(iso(doD))}: iba v mesiaci ${mesiac} (hranica mesiaca je kľúčová pre DPH) a najviac ${lehota} dní pred vystavením aj pred dneškom (§ 73 zákona o DPH).</div>
+      <label>Dôvod (nepovinné)<input type="text" name="dovod" maxlength="300" placeholder="napr. podľa preberacieho protokolu"></label>
+      ${f.skontrolovana_kedy ? '<div class="pohoda-upoz" style="margin-top:10px">⚠ Faktúra je už skontrolovaná. Po zmene dátumu ju treba skontrolovať znova.</div>' : ''}`,
+    tlacidla: [{ text: 'Späť' }, { text: 'Uložiť dátum', trieda: 'hlavne', akcia: async (ctx) => {
+      await api(`/faktury/${f.id}/datum-dodania`, { method: 'POST', body: { datum: $('[name=datum]', ctx.el).value, dovod: $('[name=dovod]', ctx.el).value } });
+      ctx.zavri(true);
+    } }],
+  });
+  if (ok) hlasenie(`Dátum dodania faktúry ${f.cislo} bol zmenený a zapísaný do histórie.${f.skontrolovana_kedy ? ' Faktúru skontrolujte znova.' : ''}`, 'ok');
+  return ok;
+}
 
 // ---------- Export do POHODY ----------
 let vybraneNaExport = null;
@@ -1279,7 +1313,7 @@ stranky.pohoda = async () => {
 };
 
 // ---------- História zmien ----------
-const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], storno: ['Storno', 's-cerveny'], kontrola: ['Kontrola faktúry', 's-zeleny'], 'vrátenie': ['Vrátenie auta', 's-modry'], 'predĺženie': ['Predĺženie', 's-oranzovy'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] , nahradenie: ['Nahradenie faktúry', 's-oranzovy'] };
+const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], storno: ['Storno', 's-cerveny'], kontrola: ['Kontrola faktúry', 's-zeleny'], 'zmena dodania': ['Zmena dátumu dodania', 's-oranzovy'], 'vrátenie': ['Vrátenie auta', 's-modry'], 'predĺženie': ['Predĺženie', 's-oranzovy'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] , nahradenie: ['Nahradenie faktúry', 's-oranzovy'] };
 const NAZVY_POLI = { cislo: 'číslo', ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ', znacka: 'značka', model: 'model', meno: 'meno', priezvisko: 'priezvisko', krajina: 'krajina', splatnost_dni: 'splatnosť (dni)', obdobie: 'fakturačné obdobie', fakturacia: 'fakturácia', cena_typ: 'typ ceny', suma_spolu: 'dohodnutá suma', rezim_dph: 'režim DPH', efaktura_preverit: 'preveriť e-faktúru', podpisana: 'podpísaná' };
 function popisZmien(h) {
   if (h.popis) return esc(h.popis);
@@ -1309,7 +1343,7 @@ async function oknoHistorie(tabulka, id) {
 // Stránka História zmien: vyhľadávanie, filtre a postupné načítanie (verzia 20)
 const TYPY_ZAZNAMOV = { faktury: 'Faktúry a dobropisy', zmluvy: 'Zmluvy a dodatky', prenajmy: 'Krátkodobé prenájmy', odberatelia: 'Odberatelia', auta: 'Autá', system: 'Systém' };
 // Poradie akcií vo filtri: vytvorenie a zmeny údajov, fakturácia, zmluvy, prenájmy
-const PORADIE_AKCII = ['vytvorenie', 'zmena', 'zmazanie', 'vystavenie', 'kontrola', 'export do POHODY', 'nahradenie', 'storno', 'nová zmluva', 'dodatok', 'príloha', 'podpis', 'predĺženie', 'vrátenie', 'ukážkové dáta'];
+const PORADIE_AKCII = ['vytvorenie', 'zmena', 'zmazanie', 'vystavenie', 'kontrola', 'zmena dodania', 'export do POHODY', 'nahradenie', 'storno', 'nová zmluva', 'dodatok', 'príloha', 'podpis', 'predĺženie', 'vrátenie', 'ukážkové dáta'];
 const filterH = { q: '', akcie: [], tabulka: '', pouzivatel_id: '', od: '', do: '', zaznam: null };
 const STRANKA_HISTORIE = 100;
 const mesiacOd = (n) => { const d = new Date(dnes() + 'T12:00:00'); d.setDate(1); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 10); };

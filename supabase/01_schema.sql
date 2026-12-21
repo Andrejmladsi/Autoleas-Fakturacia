@@ -687,8 +687,11 @@ begin
   if tg_op = 'DELETE' then
     raise exception 'Faktúru nie je možné zmazať. Použite storno.';
   end if;
-  if (to_jsonb(new) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id' - 'nahradena_fakturou_id')
-     is distinct from (to_jsonb(old) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id' - 'nahradena_fakturou_id') then
+  -- Dátum dodania sa dá zmeniť iba funkciou zmen_datum_dodania (tá si zapne app.zmena_dodania a stráži pravidlá).
+  if (to_jsonb(new) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id' - 'nahradena_fakturou_id'
+        - case when current_setting('app.zmena_dodania', true) = '1' then 'datum_dodania' else '' end)
+     is distinct from (to_jsonb(old) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id' - 'nahradena_fakturou_id'
+        - case when current_setting('app.zmena_dodania', true) = '1' then 'datum_dodania' else '' end) then
     raise exception 'Vystavenú faktúru nie je možné upravovať.';
   end if;
   if old.pohoda_export_id is not null and new.pohoda_export_id is distinct from old.pohoda_export_id then
@@ -1185,6 +1188,58 @@ begin
   perform public.zapis_historiu('faktury', p_faktura_id, 'kontrola',
     format('%s %s %s', case when v_f.typ = 'dobropis' then 'Dobropis' else 'Faktúra' end, v_f.cislo,
            case when p_skontrolovana then 'skontrolovaná v náhľade, pripravená na export do POHODY' else '– kontrola zrušená' end));
+end $$;
+
+-- Ručná zmena dátumu dodania (Andrej 21.12.2026). Účtovníčka ju môže upraviť pred exportom
+-- do POHODY, ale platia rovnaké pravidlá ako pri automatickom posune:
+--  * faktúra ešte nie je v POHODE a nie je nahradená,
+--  * nový dátum ostáva v tom istom kalendárnom mesiaci (hranica mesiaca je kľúčová pre DPH),
+--  * najviac 15 dní pred vystavením aj pred dneškom (§ 73 zákona o DPH, inak ju nepustí export),
+--  * pri krátkodobom prenájme z archívu nie po dni vystavenia.
+-- Zmena zruší kontrolu faktúry (treba ju skontrolovať znova) a zapíše sa do histórie.
+create or replace function public.zmen_datum_dodania(p_faktura_id bigint, p_datum date, p_dovod text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_uid bigint := public.aktualny_pouzivatel_id();
+  v_f public.faktury;
+  v_lehota int := coalesce((select hodnota::int from public.nastavenia where kluc = 'lehota_fakturacie_dni'), 15);
+  v_min date;
+  v_druh text;
+begin
+  if v_uid is null or not exists (select 1 from public.pouzivatelia where id = v_uid and aktivny) then
+    raise exception 'Vyberte, kto pracuje (vľavo dole „Pracuje“).';
+  end if;
+  if p_datum is null then raise exception 'Zadajte nový dátum dodania.'; end if;
+  select * into v_f from public.faktury where id = p_faktura_id for update;
+  if not found then raise exception 'Faktúra neexistuje.'; end if;
+  v_druh := case when v_f.typ = 'dobropis' then 'Dobropis' else 'Faktúra' end;
+  if v_f.stav = 'nahradena' then raise exception '% % bola nahradená inou faktúrou, dátum už nie je možné meniť.', v_druh, v_f.cislo; end if;
+  if v_f.stav <> 'vystavena' then raise exception '% % nie je platná.', v_druh, v_f.cislo; end if;
+  if v_f.pohoda_export_id is not null then
+    raise exception '% % už bola exportovaná do POHODY. Dátum dodania sa dá zmeniť iba v POHODE.', v_druh, v_f.cislo;
+  end if;
+  if p_datum = v_f.datum_dodania then return; end if;
+  if date_trunc('month', p_datum) <> date_trunc('month', v_f.datum_dodania) then
+    raise exception 'Dátum dodania je možné posunúť iba v rámci toho istého mesiaca (%). Prechod do iného mesiaca mení obdobie DPH, preto nie je povolený.',
+      to_char(v_f.datum_dodania, 'MM/YYYY');
+  end if;
+  v_min := greatest(v_f.datum_vystavenia, current_date) - v_lehota;
+  if p_datum < v_min then
+    raise exception 'Dátum dodania môže byť najskôr % (najviac % dní pred vystavením a pred dneškom, § 73 zákona o DPH).',
+      to_char(v_min, 'DD.MM.YYYY'), v_lehota;
+  end if;
+  if v_f.prenajom_id is not null and p_datum > v_f.datum_vystavenia then
+    raise exception 'Pri prenájme nemôže byť dátum dodania po dni vystavenia (%).', to_char(v_f.datum_vystavenia, 'DD.MM.YYYY');
+  end if;
+  perform set_config('app.zmena_dodania', '1', true);
+  update public.faktury set datum_dodania = p_datum, skontrolovana_kedy = null, skontroloval_id = null where id = p_faktura_id;
+  perform set_config('app.zmena_dodania', '0', true);
+  perform public.zapis_historiu('faktury', p_faktura_id, 'zmena dodania',
+    format('%s %s: dátum dodania zmenený ručne %s → %s%s%s', v_druh, v_f.cislo,
+           to_char(v_f.datum_dodania, 'DD.MM.YYYY'), to_char(p_datum, 'DD.MM.YYYY'),
+           case when nullif(trim(p_dovod), '') is not null then '. Dôvod: ' || trim(p_dovod) else '' end,
+           case when v_f.skontrolovana_kedy is not null then '. Kontrola zrušená, treba skontrolovať znova.' else '' end),
+    jsonb_build_object('datum_dodania', jsonb_build_object('pred', v_f.datum_dodania, 'po', p_datum)));
 end $$;
 
 -- Zaznamená stiahnutie dávky XML pre POHODU a označí faktúry ako exportované.

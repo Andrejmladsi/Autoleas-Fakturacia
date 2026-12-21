@@ -340,6 +340,12 @@ trasa('POST', '/api/faktury/:id/kontrola', async (p, b) => {
   await db.funkcia('oznac_kontrolu', { p_faktura_id: cislo(p.id), p_skontrolovana: b.skontrolovana !== false });
   return db.jeden('v_faktury', `id=eq.${cislo(p.id)}&select=id,cislo,skontrolovana_kedy,skontroloval`);
 });
+// Ručná zmena dátumu dodania pred exportom do POHODY (pravidlá stráži databáza)
+trasa('POST', '/api/faktury/:id/datum-dodania', async (p, b) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.datum || ''))) throw new ChybaDb('Zadajte platný dátum dodania.');
+  await db.funkcia('zmen_datum_dodania', { p_faktura_id: cislo(p.id), p_datum: b.datum, p_dovod: b.dovod ? String(b.dovod).slice(0, 300) : null });
+  return db.jeden('v_faktury', `id=eq.${cislo(p.id)}&select=id,cislo,datum_dodania,skontrolovana_kedy`);
+});
 // Overenie IČ DPH zahraničnej firmy v systéme VIES (Európska komisia)
 // Našepkávanie adresy (ulica, obec, PSČ) pri zadávaní odberateľa
 trasa('GET', '/api/adresy', (_, __, q) => registre.hladajAdresu(q.get('q')));
