@@ -113,7 +113,7 @@ stranky.zmluvy = async () => {
         <td><b class="vaha-500">${esc(z.odberatel)}</b>${z.poznamka ? `<div class="tlmene orez" style="max-width:220px" title="${esc(z.poznamka)}">${esc(z.poznamka)}</div>` : ''}</td>
         <td class="nowrap">${esc(z.auta_text || '—')}<div class="tlmene">${z.pocet_aut} ${z.pocet_aut === 1 ? 'auto' : z.pocet_aut >= 2 && z.pocet_aut <= 4 ? 'autá' : 'áut'}</div>${z.vratene_auta ? `<div class="vratene-auta" title="Tieto autá boli vrátené skôr, zmluva pokračuje s ostatnými">↩ vrátené: ${esc(z.vratene_auta)}</div>` : ''}</td>
         <td class="nowrap">${datum(z.datum_od)}<div class="tlmene">${z.predcasne_ukoncena_k ? `<b style="color:var(--oranzova)">ukončená ${datum(z.predcasne_ukoncena_k)}</b>` : z.datum_do ? `do ${datum(z.datum_do)}` : 'na dobu neurčitú'}</div></td>
-        <td>${jeKratkodoba(z) ? stitok(['Krátkodobý', 's-oranzovy']) + ' ' : ''}${stitok(FAKTURACIA_KRATKO[z.fakturacia])}<div class="tlmene nowrap">${z.vyfakturovane_do ? `vyfakturované do ${mesiacKratko(z.vyfakturovane_do)}` : 'zatiaľ nefakturované'}</div></td>
+        <td>${jeKratkodoba(z) ? stitok(['Krátkodobý', 's-oranzovy']) + ' ' : ''}${stitok(FAKTURACIA_KRATKO[z.fakturacia])}${stavFakturacie(z)}</td>
         <td class="cislo">${jeKratkodoba(z) ? `${eur(z.kratkodoba_spolu)}<div class="tlmene">za prenájom</div>` : `${eur(z.mesacne_spolu)}<div class="tlmene">mesačne</div>`}</td>
         <td><div class="stitky">${stavZmluvy(z)}${stavPodpisu(z)}</div></td>
         <td class="akcie"><button class="male" data-detail="${z.id}">Detail</button></td></tr>`).join('')
@@ -378,6 +378,40 @@ function cenaUseku(u) {
   if (u.cena_typ === 'denna') return `${eur(u.denna_cena)}/deň`;
   if (u.cena_typ === 'spolu') return `suma ${eur(u.suma_spolu)}`;
   return `${eur(u.mesacna_cena)}/mes.`;
+}
+// Aktuálny stav fakturácie zmluvy v zozname (Andrej 21.12.2026): najprv to, čo na niečo čaká
+// (vystavenie v dávke, kontrola, export), potom posledný doklad v POHODE. Každý riadok = jeden doklad.
+const DOKLAD = (typ, pomerna) => (typ === 'dobropis' ? 'dobropis' : pomerna ? 'pomerná faktúra' : 'faktúra');
+const mesiaceText = (m) => (m.length > 1 ? `${mesiacKratko(m[0] + '-01')}–${mesiacKratko(m[m.length - 1] + '-01')}` : mesiacKratko(m[0] + '-01'));
+function stavFakturacie(z) {
+  const s = z.fakt_stav || { na_vystavenie: [], vystavene: [], posledny: null };
+  const riadok = (farba, text, title = '') => `<div class="fs-riadok fs-${farba}"${title ? ` title="${esc(title)}"` : ''}>${text}</div>`;
+  const r = [];
+  for (const d of s.vystavene) {
+    const odkaz = `<a href="#nahlad" data-otvor-fakturu="${d.id}">${esc(d.cislo)}</a>`;
+    r.push(d.faza === 'kontrola'
+      ? riadok('oranzova', `Na kontrolu: ${DOKLAD(d.typ)} ${odkaz}`, 'Vystavené, čaká na kontrolu v Náhľade faktúr')
+      : riadok('modra', `Na export: ${DOKLAD(d.typ)} ${odkaz}`, 'Skontrolované, čaká na export do POHODY'));
+  }
+  for (const v of s.na_vystavenie) {
+    if (v.druh === 'zmeskane') r.push(riadok('cervena', `Zmeškané ${mesiaceText(v.mesiace)}: pripočíta sa k ďalšej faktúre (${eur(v.suma)} <span class="fs-bez">bez DPH</span>)`, 'Faktúra sa nestihla vystaviť do 15 dní, suma sa pridá k najbližšej faktúre zmluvy'));
+    else {
+      // Doplatok = mesiac je už vyfakturovaný a dodatok (napr. vyššia cena) pridal rozdiel.
+      const doplatok = v.druh === 'faktura' && z.vyfakturovane_do && v.mesiace[0] <= String(z.vyfakturovane_do).slice(0, 7);
+      const doklad = doplatok ? 'doplatok' : DOKLAD(v.druh, v.pomerna && !jeKratkodoba(z));
+      r.push(riadok('modra', `Na vystavenie: ${doklad}${jeKratkodoba(z) ? '' : ` ${mesiaceText(v.mesiace)}`}, ${eur(v.suma)} <span class="fs-bez">bez DPH</span>`, 'Pripravené vo fakturačnej dávke tohto mesiaca'));
+    }
+  }
+  if (!r.length) {
+    if (s.posledny) {
+      const ukoncena = z.stav === 'ukoncena' || z.stav === 'predcasne_ukoncena';
+      r.push(riadok('zelena', ukoncena ? 'Vyúčtovaná, všetko v POHODE' : `Vyfakturované do ${mesiacKratko(z.vyfakturovane_do)}`));
+      r.push(`<div class="tlmene fs-posledny">posledný: ${DOKLAD(s.posledny.typ)} ${esc(s.posledny.cislo)}</div>`);
+    } else if (jeKratkodoba(z) && z.fakturacia === 'pozadu' && z.stav !== 'ukoncena') {
+      r.push(riadok('siva', `Zatiaľ nefakturované, vyfakturuje sa po vrátení auta (${datum(z.datum_do)})`));
+    } else r.push(riadok('siva', z.stav === 'pripravena' ? 'Zatiaľ nefakturované (zmluva ešte nezačala)' : 'Zatiaľ nefakturované'));
+  }
+  return `<div class="fs">${r.join('')}</div>`;
 }
 const jeKratkodoba = (z) => z.typ_zmluvy === 'kratkodoba';
 

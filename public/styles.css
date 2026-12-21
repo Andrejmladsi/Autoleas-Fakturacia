@@ -353,3 +353,16 @@ label.drop-zona.drop-nad { background: var(--modra-svetla); border-color: var(--
 label.drop-velka.drop-vybrane { border-color: #86d4a9; background: var(--zelena-bg); }
 .zm-fakturovat { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin: 10px 0; border: 1px solid var(--modra-svetla, #cfe0ff); background: #f3f7ff; border-radius: 10px; }
 .nv-dodanie { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--text-2, #555); }
+/* Stav fakturácie zmluvy v zozname */
+.fs { margin-top: 4px; display: grid; gap: 2px; font-size: 12px; line-height: 1.35; }
+.fs { min-width: 230px; max-width: 320px; }
+.fs-riadok { position: relative; padding-left: 12px; }
+.fs-bez { opacity: .75; font-size: 11px; }
+.fs-riadok::before { content: ''; position: absolute; left: 0; top: 5px; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.fs-riadok a { color: inherit; font-weight: 600; }
+.fs-modra { color: var(--modra-tmava); }
+.fs-oranzova { color: var(--oranzova); }
+.fs-cervena { color: var(--cervena); }
+.fs-zelena { color: var(--zelena); }
+.fs-siva { color: var(--sivy); }
+.fs-posledny { padding-left: 12px; font-size: 11.5px; }

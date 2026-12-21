@@ -271,7 +271,34 @@ function mesiacParam(s) {
   if (!m) return prvyDenMesiaca(dnes());
   return `${m[1]}-${m[2]}-01`;
 }
-trasa('GET', '/api/zmluvy', () => db.vyber('v_zmluvy', 'order=datum_od.desc,id.desc'));
+// Zoznam zmlúv s aktuálnym stavom fakturácie (Andrej 21.12.2026): čo čaká na vystavenie v dávke tohto mesiaca,
+// čo je vystavené a čaká na kontrolu alebo export, a posledný doklad, ktorý už je v POHODE.
+trasa('GET', '/api/zmluvy', async () => {
+  const [zmluvy, navrh, doklady] = await Promise.all([
+    db.vyber('v_zmluvy', 'order=datum_od.desc,id.desc'),
+    db.funkcia('polozky_navrhu', { p_mesiac: prvyDenMesiaca(dnes()) }),
+    db.vyber('v_faktury', 'zmluva_id=not.is.null&stav=eq.vystavena&select=id,cislo,typ,zmluva_id,spolu,datum_dodania,skontrolovana_kedy,pohoda_davka,prepadnuta&order=id.asc'),
+  ]);
+  const stav = {};
+  const pre = (id) => (stav[id] = stav[id] || { na_vystavenie: [], vystavene: [], posledny: null });
+  // Na vystavenie: položky dávky tohto mesiaca, zvlášť faktúra a dobropis; zmeškané (po lehote) samostatne.
+  const vystav = {};
+  for (const x of navrh) {
+    const druh = Number(x.rozdiel) < 0 ? 'dobropis' : x.po_lehote ? 'zmeskane' : 'faktura';
+    const k = `${x.zmluva_id}|${druh}`;
+    const v = vystav[k] = vystav[k] || { zmluva_id: x.zmluva_id, druh, suma: 0, pomerna: false, mesiace: new Set() };
+    v.suma = r2(v.suma + Number(x.rozdiel));
+    if (!x.cely_mesiac) v.pomerna = true;
+    v.mesiace.add(String(x.mesiac).slice(0, 7));
+  }
+  for (const v of Object.values(vystav)) pre(v.zmluva_id).na_vystavenie.push({ druh: v.druh, suma: v.suma, pomerna: v.pomerna, mesiace: [...v.mesiace].sort() });
+  for (const f of doklady) {
+    const d = { cislo: f.cislo, typ: f.typ, spolu: f.spolu, datum_dodania: f.datum_dodania };
+    if (f.pohoda_davka) pre(f.zmluva_id).posledny = d; // doklady sú zoradené od najstaršieho
+    else if (!f.prepadnuta) pre(f.zmluva_id).vystavene.push({ ...d, id: f.id, faza: f.skontrolovana_kedy ? 'export' : 'kontrola' });
+  }
+  return zmluvy.map((z) => ({ ...z, fakt_stav: stav[z.id] || { na_vystavenie: [], vystavene: [], posledny: null } }));
+});
 trasa('GET', '/api/zmluvy-auta', () => db.vyber('v_zmluvy_vozidla', 'order=datum_od.asc'));
 trasa('GET', '/api/zmluvy/:id', async (p) => {
   const id = cislo(p.id);
