@@ -22,7 +22,7 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 - **Export do POHODY**: vybrané faktúry sa uložia do **jedného XML súboru**, ktorý sa do POHODY naimportuje jedným krokom. Každá faktúra ide do POHODY iba raz.
 - **Odberatelia**: firmy a živnostníci sa zakladajú podľa **IČO** (údaje sa doplnia z verejných registrov), fyzické osoby cez vlastný formulár.
 - **Overenie e-faktúry**: podľa IČO alebo DIČ zistí, či firma prijíma e-faktúry v sieti Peppol, a priradí jej **Peppol ID**.
-- **Autá**: hlavným identifikátorom je **VIN**, EČV sa môže meniť. Tlačidlo **Zmena EČV** zapíše nové EČV, prenos z iného auta alebo vzájomnú výmenu s dátumom. Pri aute ostáva história, odkedy a dokedy malo ktoré EČV, a auto sa dá nájsť aj podľa starého EČV.
+- **Autá**: hlavným identifikátorom je **VIN**, EČV sa môže meniť. Tlačidlo **Zmena EČV** zapíše nové EČV, prenos z iného auta alebo vzájomnú výmenu s dátumom. Pri aute ostáva história, odkedy a dokedy malo ktoré EČV, a auto sa dá nájsť aj podľa starého EČV. Vyhľadávací riadok filtruje autá počas písania: „AA“ ukáže EČV, ktoré na AA začínajú, inak hľadá značku, model, VIN alebo toho, komu je auto dnes prenajaté.
 - **História zmien**: kto, kedy a čo zmenil, vyfakturoval alebo exportoval. Vyhľadávanie (číslo zmluvy či faktúry, EČV, VIN, firma, meno, IČO) a filtre podľa akcie, typu záznamu, používateľa a obdobia.
 - **Nastavenia a pravidlá**: údaje vašej firmy na faktúre, sadzba DPH, splatnosť a tlačidlo na obnovenie ukážkových dát pred prezentáciou.
 

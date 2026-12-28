@@ -3,7 +3,7 @@
 // Náhľad počíta databáza rovnakým výpočtom ako fakturačnú dávku, takže ukazuje presne to, čo dávka potom navrhne.
 
 function riadokPredaneho(a, p, ecvHistoria = []) {
-  return `<tr>
+  return `<tr data-auto="${a.id}">
     <td class="nowrap">${a.ecv ? `<b>${esc(a.ecv)}</b>` : '—'}${predosleEcv(ecvHistoria)}</td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}<div class="tlmene"><code>${esc(a.vin)}</code></div></td>
     <td>${stitok([`Predané ${datum(a.predane_dna)}`, 's-sivy'])}${p && p.poznamka ? `<div class="tlmene">${esc(p.poznamka)}</div>` : ''}</td>
     <td class="cislo"><span class="tlmene">—</span></td>
