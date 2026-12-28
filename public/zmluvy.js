@@ -468,10 +468,10 @@ async function detailZmluvy(id) {
       <thead><tr><th>Auto</th><th>EČV / VIN</th><th>Od</th><th>Do</th>${jeKratkodoba(z) ? '<th class="cislo">Cena</th><th class="cislo">Za obdobie</th>' : '<th class="cislo">Mesačne</th><th class="cislo">Denne (/30)</th>'}<th>Zmeny</th></tr></thead>
       <tbody>${d.auta.map((u) => `<tr style="${u.datum_do && u.datum_do < dnesD ? 'opacity:.6' : ''}">
         <td>${esc(u.znacka)} ${esc(u.model)}</td><td>${esc(u.ecv_v_case || u.ecv_teraz || '—')}<div class="tlmene"><code>${esc(u.vin)}</code></div></td>
-        <td>${datum(u.datum_od)}</td><td>${u.datum_do ? datum(u.datum_do) : 'neurčito'}</td>
+        <td>${datum(u.datum_od)}</td><td>${u.neodovzdane ? '—' : u.datum_do ? datum(u.datum_do) : 'neurčito'}</td>
         ${u.cena_typ && u.cena_typ !== 'mesacna' ? `<td class="cislo">${cenaUseku(u)}</td><td class="cislo">${u.cena_typ === 'denna' ? `${rozdielDni(u.datum_od, u.datum_do) + 1} dní · ${eur(Math.round((rozdielDni(u.datum_od, u.datum_do) + 1) * u.denna_cena * 100) / 100)}` : eur(u.suma_spolu)}</td>`
           : `<td class="cislo">${eur(u.mesacna_cena)}</td><td class="cislo">${eur(Math.round(u.mesacna_cena / 30 * 100) / 100)}</td>`}
-        <td class="tlmene">${[u.dodatok_poradie && `pridané dodatkom č. ${u.dodatok_poradie}`, u.zmena_dodatok_poradie === 0 ? `vrátené ${datum(u.datum_do)}` : u.zmena_dodatok_poradie && `zmenené dodatkom č. ${u.zmena_dodatok_poradie}`].filter(Boolean).join(', ') || 'pôvodná zmluva'}</td></tr>`).join('')}</tbody>
+        <td class="tlmene">${[u.dodatok_poradie && `pridané dodatkom č. ${u.dodatok_poradie}`, u.neodovzdane ? 'predané pred začiatkom nájmu, neodovzdané' : u.zmena_dodatok_poradie === 0 ? `vrátené ${datum(u.datum_do)}` : u.zmena_dodatok_poradie && `zmenené dodatkom č. ${u.zmena_dodatok_poradie}`].filter(Boolean).join(', ') || 'pôvodná zmluva'}</td></tr>`).join('')}</tbody>
     </table></div>
     <h3>Dodatky</h3>
     ${dodatkyZ.length ? `<ol class="zm-dodatky">${dodatkyZ.map((x) => `<li><b>Dodatok č. ${x.poradie}</b> · ${esc(TYP_DODATKU[x.typ])} · účinnosť ${datum(x.ucinnost)}

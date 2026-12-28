@@ -425,3 +425,14 @@ label.drop-velka.drop-vybrane { border-color: #86d4a9; background: var(--zelena-
 .nk-potvrdenie { display: flex; align-items: center; gap: 12px; }
 .nk-potvrdenie .zaskrtnutie { margin: 0; }
 @media (max-width: 1100px) { .nk-telo { grid-template-columns: 1fr; grid-template-rows: 38% 1fr; } .nk-pdf { border-right: 0; border-bottom: 1px solid var(--ciara); } .nk-polia { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Predaj vozidla (verzia 39) */
+.pv-najom { border: 1px solid var(--ciara); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.pv-najom .riadok { margin-top: 8px; }
+.pv-najom .pole { margin-bottom: 0; }
+.pv-buduci { margin-top: 6px; font-size: 13px; }
+.pv-ok { color: var(--zelena); background: var(--zelena-bg); border: 1px solid var(--zelena-ram); border-radius: 8px; padding: 9px 12px; font-size: 14px; }
+.pv-dobropis { background: var(--oranzova-bg); border: 1px solid var(--oranzova-ram); border-radius: 8px; padding: 9px 12px; font-size: 14px; margin-bottom: 10px; }
+.pv-potvrdenie { margin-top: 16px; font-weight: 600; }
+/* Autá: tlačidlá sa zalomia pod seba, aby boli viditeľné aj na menšej obrazovke */
+.tab-auta td.akcie { white-space: normal; min-width: 210px; }
+.tab-auta td.akcie button { margin: 2px 0; }

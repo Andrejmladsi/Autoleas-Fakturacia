@@ -166,7 +166,7 @@ trasa('GET', '/api/hladat', async (_, __, qs) => {
   const q = String(qs.get('q') || '').trim().slice(0, 80);
   if (bezDiakritiky(q).replace(/\s/g, '').length < 2) return { q, auta: [], odberatelia: [], zmluvy: [], faktury: [] };
   const [auta, odberatelia, zmluvy, useky, prenajmy, faktury] = await Promise.all([
-    db.vyber('auta', 'select=id,vin,ecv,znacka,model&order=znacka.asc,model.asc'),
+    db.vyber('auta', 'select=id,vin,ecv,znacka,model,predane_dna&order=znacka.asc,model.asc'),
     db.vyber('odberatelia', 'select=id,typ,nazov,ico,dic,ic_dph,ulica,mesto,psc,krajina,email,telefon&order=nazov.asc'),
     db.vyber('v_zmluvy', 'select=id,cislo,odberatel_id,odberatel,datum_od,datum_do,stav,auta_text,poznamka&order=cislo.desc'),
     db.vyber('v_zmluvy_vozidla', 'select=zmluva_id,auto_id,ecv_v_case,datum_od,datum_do,mesacna_cena,cena_typ,denna_cena,suma_spolu,zmluva_cislo,odberatel&order=datum_od.desc'),
@@ -248,6 +248,27 @@ trasa('POST', '/api/auta', (_, b) => db.vloz('auta', pripravAuto(b)));
 trasa('PUT', '/api/auta/:id', (p, b) => db.uprav('auta', `id=eq.${cislo(p.id)}`, pripravAuto(b)));
 trasa('DELETE', '/api/auta/:id', (p) => db.zmaz('auta', `id=eq.${cislo(p.id)}`));
 
+// Predaj vozidla (verzia 39): náhľad ukáže zmluvy a dobropisy skôr, ako sa niečo uloží. Pravidlá stráži databáza.
+trasa('GET', '/api/predaje', () => db.vyber('predaje', 'zrusene=is.null&select=id,auto_id,datum,poznamka,zapisane'));
+function parametrePredaja(p, b) {
+  if (!jeDatum(b.datum)) throw new ChybaDb('Zadajte deň predaja.');
+  const najmy = (Array.isArray(b.najmy) ? b.najmy : []).map((n) => {
+    const v = { usek_id: cislo(n.usek_id) };
+    if (n.datum) { if (!jeDatum(n.datum)) throw new ChybaDb('Zadajte platný posledný deň nájmu.'); v.datum = n.datum; }
+    if (n.suma !== undefined && n.suma !== null && n.suma !== '') {
+      if (!Number.isFinite(Number(n.suma))) throw new ChybaDb('Suma za skutočné dni nájmu musí byť číslo.');
+      v.suma = Number(n.suma);
+    }
+    return v;
+  });
+  return { p_auto_id: cislo(p.id), p_datum: b.datum, p_najmy: najmy };
+}
+trasa('POST', '/api/auta/:id/predaj/nahlad', (p, b) => db.funkcia('predaj_vozidla_nahlad', parametrePredaja(p, b)));
+trasa('POST', '/api/auta/:id/predaj', async (p, b) => ({
+  id: await db.funkcia('predaj_vozidla', { ...parametrePredaja(p, b), p_poznamka: String(b.poznamka || '').trim().slice(0, 300) || null }),
+}));
+trasa('DELETE', '/api/auta/:id/predaj', async (p) => ({ neobnovene: await db.funkcia('zrus_predaj', { p_auto_id: cislo(p.id) }) }));
+
 // Voľné autá v termíne (pre formulár nového prenájmu a zmluvy).
 // Krátkodobý prenájom: od – do (deň vrátenia je voľný). Zmluva (typ=zmluva): od – do vrátane, do môže chýbať (neurčito).
 trasa('GET', '/api/volne-auta', async (_, __, q) => {
@@ -263,7 +284,8 @@ trasa('GET', '/api/volne-auta', async (_, __, q) => {
     db.vyber('zmluvy_vozidla', `select=auto_id&${koniecU}or=(datum_do.is.null,datum_do.gte.${od})`),
   ]);
   const ids = new Set([...obsadeneP, ...obsadeneU].map((x) => x.auto_id));
-  return auta.filter((a) => !ids.has(a.id));
+  // predané auto je voľné najviac do dňa predaja
+  return auta.filter((a) => !ids.has(a.id) && (!a.predane_dna || (doo && doo <= a.predane_dna)));
 });
 
 // Zmluvy (dlhodobý nájom s mesačnou fakturáciou)
@@ -300,7 +322,7 @@ trasa('GET', '/api/zmluvy', async () => {
   }
   return zmluvy.map((z) => ({ ...z, fakt_stav: stav[z.id] || { na_vystavenie: [], vystavene: [], posledny: null } }));
 });
-trasa('GET', '/api/zmluvy-auta', () => db.vyber('v_zmluvy_vozidla', 'order=datum_od.asc'));
+trasa('GET', '/api/zmluvy-auta', () => db.vyber('v_zmluvy_vozidla', 'neodovzdane=is.false&order=datum_od.asc'));
 trasa('GET', '/api/zmluvy/:id', async (p) => {
   const id = cislo(p.id);
   const zmluva = await db.jeden('v_zmluvy', `id=eq.${id}`);
@@ -331,18 +353,18 @@ async function splatkySoStavom(filter) {
   if (!splatky.length) return [];
   const useky = [...new Set(splatky.map((x) => x.usek_id))].join(',');
   const [auta, polozky] = await Promise.all([
-    db.vyber('zmluvy_vozidla', `id=in.(${useky})&select=id,datum_do`),
+    db.vyber('zmluvy_vozidla', `id=in.(${useky})&select=id,datum_do,neodovzdane`),
     db.vyber('polozky_faktury', `usek_id=in.(${useky})&select=faktura_id,usek_id,mesiac,zaklad`),
   ]);
   const ids = [...new Set(polozky.map((x) => x.faktura_id))];
   const faktury = ids.length ? await db.vyber('v_faktury', `id=in.(${ids.join(',')})&select=id,cislo,typ,stav,prepadnuta,pohoda_davka`) : [];
   const tento = prvyDenMesiaca(dnes());
   return splatky.map((x) => {
-    const koniec = auta.find((a) => a.id === x.usek_id).datum_do;
+    const { datum_do: koniec, neodovzdane } = auta.find((a) => a.id === x.usek_id);
     const doklady = polozky.filter((p) => p.usek_id === x.usek_id && p.mesiac === x.mesiac)
       .map((p) => faktury.find((f) => f.id === p.faktura_id)).filter((f) => f && f.stav === 'vystavena' && !f.prepadnuta);
     const stav = doklady.some((f) => f.typ === 'faktura') ? 'vyfakturovana' : !x.fakturovat ? 'minula'
-      : koniec && koniec < x.obdobie_od ? 'vratene' : x.mesiac <= tento ? 'na_vystavenie' : 'buduca';
+      : neodovzdane || (koniec && koniec < x.obdobie_od) ? 'vratene' : x.mesiac <= tento ? 'na_vystavenie' : 'buduca';
     return { ...x, stav, doklady: doklady.map((f) => ({ id: f.id, cislo: f.cislo, typ: f.typ, pohoda: Boolean(f.pohoda_davka) })) };
   });
 }
