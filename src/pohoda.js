@@ -2,7 +2,7 @@
 // Formát je rovnaký ako v aplikácii TODOS Refakturácia a je overený proti oficiálnym XSD schémam
 // POHODY (priečinok schemas/, version_2). Import do POHODY: Súbor › Dátová komunikácia › XML import.
 const crypto = require('node:crypto');
-const { textFaktury } = require('../public/text-faktury.js');
+const { hlavicka, textPolozky, LIMITY: LIMITY_TEXTOV } = require('../public/text-faktury.js');
 const { efakturaZakaz } = require('../public/efaktura-zakaz.js');
 
 const NS = {
@@ -12,7 +12,7 @@ const NS = {
 };
 // Sadzby DPH v POHODE od 1. 1. 2025: 23 % = high, 19 % = low, 5 % = third, 0 % = none
 const SADZBY = { 23: 'high', 19: 'low', 5: 'third', 0: 'none' };
-const LIMITY = { textHlavicky: 240, textPolozky: 90, poznamkaPolozky: 90, firma: 255, meno: 64, mesto: 45, ulica: 64, psc: 15 };
+const LIMITY = { ...LIMITY_TEXTOV, firma: 255, meno: 64, mesto: 45, ulica: 64, psc: 15 };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const skrat = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -51,6 +51,15 @@ function skontroluj(f, polozky, n) {
   if (String(f.datum_vystavenia) < '2025-01-01') chyby.push('Faktúry vystavené pred 1. 1. 2025 sa neexportujú (iné sadzby DPH).');
   if (!(Number(f.dph_sadzba) in SADZBY)) chyby.push(`Sadzbu DPH ${f.dph_sadzba} % POHODA nepozná.`);
   if (!polozky.length) chyby.push('Faktúra nemá položky.');
+  // Nič sa nesmie skrátiť potichu: POHODA má pevné dĺžky polí
+  if (polozky.length && hlavicka(f, polozky).skratene) upozornenia.push(`Text faktúry je dlhší ako ${LIMITY.textHlavicky} znakov, do POHODY pôjde skrátený.`);
+  for (const p of polozky) {
+    const t = textPolozky(p);
+    if (t.skratene) upozornenia.push(`Text položky sa nezmestil do ${LIMITY.textPolozky} znakov, do POHODY pôjde skrátený: „${t.text}“.`);
+  }
+  for (const [pole, nazov, limit] of [['nazov', 'Názov', o.typ === 'osoba' ? LIMITY.meno : LIMITY.firma], ['ulica', 'Ulica', LIMITY.ulica], ['mesto', 'Mesto', LIMITY.mesto]]) {
+    if (String(o[pole] || '').trim().length > limit) upozornenia.push(`${nazov} odberateľa má viac ako ${limit} znakov, do POHODY pôjde skrátený text.`);
+  }
   const zahranicny = o.krajina && o.krajina !== 'SK';
   if (o.typ === 'firma' && !zahranicny && !/^\d{8}$/.test(o.ico || '')) chyby.push('Odberateľ (firma) nemá platné IČO.');
   const rezim = f.rezim_dph || 'standard';
@@ -68,41 +77,6 @@ function skontroluj(f, polozky, n) {
   if (zahranicny && rezim === 'standard') upozornenia.push('Zahraničný odberateľ so slovenskou DPH (krátkodobý nájom alebo fyzická osoba).');
   if (!/^\d{8}$/.test((f.dodavatel_udaje || {}).dodavatel_ico || '')) chyby.push('V nastaveniach chýba platné IČO vašej firmy (dodávateľa).');
   return { chyby, upozornenia };
-}
-
-// Text položky v jednotnom poradí model, EČV, VIN, obdobie (max. 90 znakov).
-// Podrobnosti (opravený nárok pri doúčtovaní, dodatok, dohodnutá suma) idú do poznámky položky.
-// Ak by sa text s VIN do 90 znakov nezmestil, VIN sa presunie do poznámky, aby obdobie ostalo v texte.
-// Výpočet sumy (napr. „(15 dní × 610 €/30)“) do faktúry nepatrí – staršie položky ho ešte majú v texte.
-const BEZ_VYPOCTU = / \(\d+ dní × [\d ,.]+ €\/30\)/g;
-function textPolozky(f, p) {
-  const popis = String(p.popis).replace(BEZ_VYPOCTU, '');
-  let r = null;
-  // "[Dobropis – |Doúčtovanie – ]Nájom/Prenájom vozidla X, EČV Y, VIN Z, obdobie …"
-  let m = popis.match(/^(.*?)((?:[Nn]|Pren)ájom) vozidla (.+?), EČV (.+?), VIN (\S+), (?:obdobie|za) (.+)$/);
-  if (m) r = { pred: m[1], druh: m[2], auto: m[3], ecv: m[4], vin: m[5], zvysok: m[6] };
-  // staršie faktúry (vystavené pred zjednotením textu): "Prenájom vozidla X, VIN Z, EČV Y, obdobie …"
-  m = !r && popis.match(/^(Prenájom) vozidla (.+?), VIN (\S+), EČV (.+?), obdobie (.+)$/);
-  if (m) r = { pred: '', druh: m[1], auto: m[2], ecv: m[4], vin: m[3], zvysok: m[5] };
-  if (!r) return { text: skrat(popis, LIMITY.textPolozky), poznamka: '' };
-  // zmeškaná položka: "… obdobie 11/2026 – nevyfakturované včas, pripočítané k faktúre za 12/2026"
-  const zm = r.zvysok.match(/ – (nevyfakturované včas.*)$/);
-  if (zm) r.zvysok = r.zvysok.slice(0, zm.index);
-  const i = r.zvysok.search(/ \(|, dodatok/);
-  const obdobie = i >= 0 ? r.zvysok.slice(0, i) : r.zvysok;
-  const detail = [i >= 0 ? r.zvysok.slice(i).replace(/^ \((.*?)\)/, '$1').replace(/^, /, '') : '', zm ? zm[1] : ''].filter(Boolean).join('; ');
-  const sVin = `${r.pred}${r.druh} ${r.auto}, ${r.ecv}, VIN ${r.vin}, ${obdobie}`;
-  if (sVin.length <= LIMITY.textPolozky) return { text: sVin, poznamka: skrat(detail, LIMITY.poznamkaPolozky) };
-  // Ani bez VIN sa nezmestí: vynechá sa číslo pôvodnej faktúry (je v hlavičke a v poznámke položky) a potom sa skráti názov auta, nikdy nie obdobie.
-  const zostav = (pred, auto) => `${pred}${r.druh} ${auto}, ${r.ecv}, ${obdobie}`;
-  let pred = r.pred, auto = r.auto, povodna = '';
-  if (zostav(pred, auto).length > LIMITY.textPolozky) pred = pred.replace(/ (k faktúre .+?) – $/, (_, k) => { povodna = k; return ' – '; });
-  const navyse = zostav(pred, auto).length - LIMITY.textPolozky;
-  if (navyse > 0) auto = skrat(auto, Math.max(auto.length - navyse, 8));
-  return {
-    text: skrat(zostav(pred, auto), LIMITY.textPolozky),
-    poznamka: skrat([`VIN ${r.vin}`, povodna, detail].filter(Boolean).join('; '), LIMITY.poznamkaPolozky),
-  };
 }
 
 function idDavky(faktury, datum) {
@@ -126,7 +100,7 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
     const kvdph = rezim !== 'standard' ? null : o.ic_dph ? n.pohoda_kvdph_platca : n.pohoda_kvdph_neplatca;
     const clenenie = rezim === 'prenesenie_eu' ? n.pohoda_clenenie_prenesenie : rezim === 'mimo_eu' ? n.pohoda_clenenie_mimo_eu : n.pohoda_clenenie_dph;
     const dobropis = f.typ === 'dobropis';
-    const textHlavicky = skrat(textFaktury(f, polozky), LIMITY.textHlavicky);
+    const textHlavicky = hlavicka(f, polozky).text;
     // Číslo z číselného radu Autoleas (napr. VF26001734). Staré interné čísla (len číslice) sa neposielajú.
     const cisloPohody = /^[A-Za-z]/.test(f.cislo || '') ? f.cislo : null;
     L.push(`  <dat:dataPackItem version="2.0" id="${esc(davka)}-${String(i + 1).padStart(3, '0')}">`);
@@ -177,7 +151,7 @@ function vytvorXml(faktury, polozkyPodla, n, { davka, aplikacia = 'Autoleas Fakt
     L.push('      </inv:invoiceHeader>');
     L.push('      <inv:invoiceDetail>');
     for (const p of polozky) {
-      const t = textPolozky(f, p);
+      const t = textPolozky(p);
       L.push('        <inv:invoiceItem>');
       L.push(`          <inv:text>${esc(t.text)}</inv:text>`);
       L.push(`          <inv:quantity>${Number(p.mnozstvo)}</inv:quantity>`);
