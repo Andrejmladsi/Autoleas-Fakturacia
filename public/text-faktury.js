@@ -1,7 +1,8 @@
 'use strict';
 // Text faktúry (hlavička) – rovnaký v náhľade aj v XML pre POHODU.
 // Vzor z POHODY Autoleas: "Fakturujeme Vám prenájom vozidla Škoda Kamiq s EČV: AA 044PV za obdobie 12/2026"
-// Dobropis: "Dobropis k faktúre VF26000001: prenájom vozidla … za obdobie …"
+// Dobropis (znenie Autoleas): "Oprava základu dane (dobropis) k dokladu por. číslo VF26000001: prenájom vozidla … za obdobie …"
+// (obdobie = dni, za ktoré sa peniaze vracajú)
 (function (koren) {
   const LIMIT = 240;
   const POPIS = /^(.*?)((?:[Nn]|Pren)ájom) vozidla (.+?), EČV (.+?), VIN (\S+), (?:obdobie|za) (.+)$/;
@@ -38,7 +39,12 @@
     const poznamka = zmeskane.length ? ` (vrátane obdobia ${zoznam(zmeskane)}, ktoré nebolo vyfakturované včas)` : '';
     const druhy = unik(r.map((x) => x.druh));
     const povodne = unik(r.map((x) => x.povodna).concat(f.typ === 'dobropis' ? [f.povodna_cislo] : []));
-    if (f.typ === 'dobropis') return orez(`Dobropis k faktúre ${zoznam(povodne) || '—'}: ${predmet}${zaObdobie}`);
+    if (f.typ === 'dobropis') {
+      const zvysok = `${povodne.length > 1 ? 'dokladom' : 'dokladu'} por. číslo ${zoznam(povodne) || '—'}: ${predmet}${zaObdobie}`;
+      const cely = `Oprava základu dane (dobropis) k ${zvysok}`;
+      // pri viacerých faktúrach sa radšej skráti úvod, aby sa neodrezalo obdobie
+      return orez(cely.length <= LIMIT ? cely : `Dobropis k ${zvysok}`);
+    }
     if (druhy.length === 1 && druhy[0] === 'Doúčtovanie') return orez(`Doúčtovanie k faktúre ${zoznam(povodne)}: ${predmet}${zaObdobie}`);
     return orez(`Fakturujeme Vám ${predmet}${zaObdobie}${poznamka}`);
   }
