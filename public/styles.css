@@ -366,3 +366,62 @@ label.drop-velka.drop-vybrane { border-color: #86d4a9; background: var(--zelena-
 .fs-zelena { color: var(--zelena); }
 .fs-siva { color: var(--sivy); }
 .fs-posledny { padding-left: 12px; font-size: 11.5px; }
+
+/* Náhradné vozidlá: vloženie PDF a kontrolné okno (verzia 37) */
+.nk-vloz { display: flex; align-items: center; gap: 14px; padding: 18px 20px; margin-bottom: 16px; border: 2px dashed var(--modra-ram); border-radius: var(--r); background: var(--modra-svetla); cursor: pointer; font-weight: 400; color: var(--text); }
+.nk-vloz:hover, .nk-vloz:focus-visible, .nk-vloz.drop-nad { border-color: var(--modra); }
+.nk-vloz .tlmene { display: block; margin-top: 2px; }
+.nk-vloz-ikona { font-size: 26px; }
+.nk-citam { max-width: 520px; }
+.nk-pruh { height: 8px; border-radius: 4px; background: var(--ciara-2); overflow: hidden; margin: 14px 0 8px; }
+.nk-pruh span { display: block; height: 100%; width: 3%; background: var(--modra); transition: width .2s; }
+.okno.nk-okno { width: min(1720px, calc(100vw - 24px)); height: calc(100vh - 24px); max-height: none; overflow: hidden; }
+.nk-okno h2 .tlmene { font-weight: 400; font-size: 13px; }
+.nk-telo { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(320px, 40%) 1fr; }
+.nk-pdf { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--ciara); background: #e9ecf1; }
+.nk-pdf-lista { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: #fff; border-bottom: 1px solid var(--ciara); }
+.nk-pdf-okno { flex: 1; min-height: 0; overflow: auto; }
+.nk-strana { position: relative; }
+.nk-strana canvas { display: block; }
+.nk-ramik { position: absolute; border: 3px solid var(--modra); border-radius: 4px; background: rgba(37, 99, 235, .1); pointer-events: none; }
+.nk-udaje { overflow: auto; padding: 14px 18px 20px; }
+.nk-sekcia { margin-top: 14px; }
+.okno .nk-sekcia h3 { margin: 0 0 8px; }
+.nk-polia { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; }
+.nk-pole label { font-size: 12px; margin-bottom: 3px; }
+.nk-pole input { padding: 7px 9px; }
+.nk-pole input[data-pole=vin] { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.nk-okno input.nk-over { background: var(--oranzova-bg); border-color: #f59e0b; }
+.nk-okno input.nk-chyba { background: var(--cervena-bg); border-color: #ef4444; }
+.nk-suhrn { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.nk-karta { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--r-s); border: 1px solid var(--ciara); }
+.nk-karta > b { font-size: 28px; line-height: 1; }
+.nk-karta span { font-weight: 600; }
+.nk-karta small { display: block; font-weight: 400; color: var(--text-2); font-size: 12.5px; }
+.nk-k-minule { background: #f1f3f6; }
+.nk-k-davka { background: var(--zelena-bg); border-color: var(--zelena-ram); }
+.nk-k-davka > b { color: var(--zelena); }
+.nk-hranica { margin: 8px 0 0; }
+.nk-tab th, .nk-tab td { padding: 3px 3px; white-space: nowrap; }
+.nk-tab th { font-size: 12px; }
+.nk-tab input:not([type=checkbox]) { padding: 5px 6px; font-size: 13px; width: 100%; min-width: 0; }
+.nk-tab input.nk-d { min-width: 84px; }
+.nk-tab input.nk-s { min-width: 70px; text-align: right; }
+.nk-tab input.nk-p { min-width: 36px; text-align: right; }
+.nk-tab .nk-por { text-align: right; padding-right: 8px; color: var(--sivy); }
+.nk-tab tr.nk-stara input, .nk-tab tr.nk-minula:not(.nk-zaradena) input { color: var(--sivy); }
+.nk-tab .nk-akcia label { display: inline-flex; align-items: center; gap: 4px; margin: 0 6px 0 0; font-weight: 400; font-size: 12px; }
+.nk-tab .nk-akcia input { width: auto; }
+.nk-skupina td { padding: 7px 8px !important; font-size: 13px; }
+.nk-sk-minule td { background: #f1f3f6; }
+.nk-sk-davka td { background: var(--zelena-bg); color: #065f46; }
+.nk-sk-chyba td { background: var(--cervena-bg); color: #991b1b; }
+.nk-firma { line-height: 1.55; }
+.nk-sprava { border: 1px solid var(--ciara); border-radius: var(--r-s); padding: 9px 12px; margin-top: 10px; font-size: 13.5px; background: #f8fafc; }
+.nk-sprava.chyba { background: var(--cervena-bg); border-color: var(--cervena-ram); color: #991b1b; }
+.nk-sprava.over { background: var(--oranzova-bg); border-color: var(--oranzova-ram); color: #78350f; }
+.nk-sprava ul { margin: 4px 0 0; padding-left: 18px; }
+.nk-pata { align-items: center; }
+.nk-potvrdenie { display: flex; align-items: center; gap: 12px; }
+.nk-potvrdenie .zaskrtnutie { margin: 0; }
+@media (max-width: 1100px) { .nk-telo { grid-template-columns: 1fr; grid-template-rows: 38% 1fr; } .nk-pdf { border-right: 0; border-bottom: 1px solid var(--ciara); } .nk-polia { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

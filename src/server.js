@@ -14,6 +14,7 @@ const registre = require('./registre');
 const pohoda = require('./pohoda');
 const { vytvorZip } = require('./zip');
 const { efakturaZakaz } = require('../public/efaktura-zakaz.js');
+const kalendar = require('../public/kalendar-pravidla.js');
 const ulozisko = require('./ulozisko');
 const { aktualizujDatabazu } = require('./migracie');
 let stavMigracii = { stav: 'nenastavene', sprava: '' };
@@ -230,7 +231,7 @@ trasa('POST', '/api/odberatelia/:id/overit-efakturu', async (p) => {
 // Vyhľadanie v registroch (IČO / DIČ)
 trasa('GET', '/api/register', async (_, __, q) => {
   try {
-    const vysledok = await registre.vyhladaj(q.get('q'));
+    const vysledok = await registre.vyhladaj(q.get('q'), { icDphZPdf: q.get('ic_dph') });
     const f = vysledok.firma || {};
     const filtre = [f.ico && `ico.eq.${f.ico}`, f.dic && `dic.eq.${f.dic}`].filter(Boolean);
     vysledok.existujuci = filtre.length ? await db.jeden('odberatelia', `or=(${filtre.join(',')})`) : null;
@@ -319,7 +320,92 @@ trasa('GET', '/api/zmluvy/:id', async (p) => {
     x.podpisany_oznacil = mena[x.podpisany_oznacil_id] || null;
     x.vytvoril = mena[x.vytvoril_id] || null;
   }
-  return { zmluva, auta, dodatky, faktury, rozpis, historia, prilohy: prilohy.filter((pr) => !pr.dodatok_id) };
+  const splatky = zmluva.typ_zmluvy === 'nahradne' ? await splatkySoStavom(`zmluva_id=eq.${id}`) : undefined;
+  return { zmluva, auta, dodatky, faktury, rozpis, historia, splatky, prilohy: prilohy.filter((pr) => !pr.dodatok_id) };
+});
+
+// ---------- Náhradné vozidlá: splátkové kalendáre (verzia 37) ----------
+// Splátky s aktuálnym stavom: minula (nefakturuje sa), vyfakturovana, vratene (po vrátení auta), na_vystavenie, buduca
+async function splatkySoStavom(filter) {
+  const splatky = await db.vyber('splatky', `${filter ? filter + '&' : ''}order=zmluva_id.asc,poradie.asc`);
+  if (!splatky.length) return [];
+  const useky = [...new Set(splatky.map((x) => x.usek_id))].join(',');
+  const [auta, polozky] = await Promise.all([
+    db.vyber('zmluvy_vozidla', `id=in.(${useky})&select=id,datum_do`),
+    db.vyber('polozky_faktury', `usek_id=in.(${useky})&select=faktura_id,usek_id,mesiac,zaklad`),
+  ]);
+  const ids = [...new Set(polozky.map((x) => x.faktura_id))];
+  const faktury = ids.length ? await db.vyber('v_faktury', `id=in.(${ids.join(',')})&select=id,cislo,typ,stav,prepadnuta,pohoda_davka`) : [];
+  const tento = prvyDenMesiaca(dnes());
+  return splatky.map((x) => {
+    const koniec = auta.find((a) => a.id === x.usek_id).datum_do;
+    const doklady = polozky.filter((p) => p.usek_id === x.usek_id && p.mesiac === x.mesiac)
+      .map((p) => faktury.find((f) => f.id === p.faktura_id)).filter((f) => f && f.stav === 'vystavena' && !f.prepadnuta);
+    const stav = doklady.some((f) => f.typ === 'faktura') ? 'vyfakturovana' : !x.fakturovat ? 'minula'
+      : koniec && koniec < x.obdobie_od ? 'vratene' : x.mesiac <= tento ? 'na_vystavenie' : 'buduca';
+    return { ...x, stav, doklady: doklady.map((f) => ({ id: f.id, cislo: f.cislo, typ: f.typ, pohoda: Boolean(f.pohoda_davka) })) };
+  });
+}
+trasa('GET', '/api/nahradne', async () => {
+  const [zmluvy, splatky, vozidla] = await Promise.all([
+    db.vyber('v_zmluvy', 'typ_zmluvy=eq.nahradne&order=datum_od.desc,id.desc'),
+    splatkySoStavom(''),
+    db.vyber('v_zmluvy_vozidla', 'typ_zmluvy=eq.nahradne&select=zmluva_id,znacka,model,vin,ecv_v_case,ecv_teraz'),
+  ]);
+  return zmluvy.map((z) => ({ ...z, auto: vozidla.find((v) => v.zmluva_id === z.id) || {}, splatky: splatky.filter((x) => x.zmluva_id === z.id) }));
+});
+// Porovnanie prečítaného kalendára s databázou: duplicita, auto podľa VIN aj EČV, obsadený termín, odberateľ podľa IČO
+trasa('GET', '/api/nahradne/kontrola', async (_, __, q) => {
+  const cisloK = kalendar.upravCislo(q.get('cislo')), vin = kalendar.upravVin(q.get('vin')), ecv = kalendar.upravEcv(q.get('ecv'));
+  const ico = kalendar.cislice(q.get('ico')), od = q.get('od'), doo = q.get('do');
+  const [duplicita, auto, autoEcv, odberatel] = await Promise.all([
+    cisloK ? db.jeden('v_zmluvy', `cislo=eq.${encodeURIComponent(cisloK)}&select=id,cislo,odberatel,typ_zmluvy`) : null,
+    kalendar.tvarVin(vin) ? db.jeden('auta', `vin=eq.${vin}&select=id,vin,ecv,znacka,model`) : null,
+    kalendar.platneEcv(ecv) ? db.jeden('auta', `ecv=eq.${encodeURIComponent(ecv)}&stav=neq.vyradene&select=id,vin,ecv,znacka,model`) : null,
+    /^\d{8}$/.test(ico) ? db.jeden('odberatelia', `ico=eq.${ico}`) : null,
+  ]);
+  let obsadene = [];
+  if (auto && jeDatum(od) && jeDatum(doo)) {
+    obsadene = (await db.vyber('v_zmluvy_vozidla', `auto_id=eq.${auto.id}&datum_od=lte.${doo}&select=zmluva_id,zmluva_cislo,odberatel,datum_od,datum_do,typ_zmluvy`))
+      .filter((u) => !u.datum_do || u.datum_do >= od);
+  }
+  return { duplicita, auto, auto_ecv: autoEcv && (!auto || autoEcv.id !== auto.id) ? autoEcv : null, obsadene, odberatel };
+});
+// Zápis skontrolovaného kalendára. Rovnaké kontroly ako v prehliadači sa tu zopakujú, o zaradení splátok rozhoduje server.
+trasa('POST', '/api/nahradne', async (_, b) => {
+  const k = b.kalendar || {};
+  k.cislo = kalendar.upravCislo(k.cislo);
+  k.vin = kalendar.upravVin(k.vin);
+  k.ecv = kalendar.upravEcv(k.ecv);
+  k.splatky = (Array.isArray(k.splatky) ? k.splatky : []).map((x, i) => ({
+    poradie: i + 1, datum_dodania: x.datum_dodania, datum_splatnosti: x.datum_splatnosti, obdobie_od: x.obdobie_od, obdobie_do: x.obdobie_do,
+    zaklad: Number(x.zaklad), dph_sadzba: x.dph_sadzba == null || x.dph_sadzba === '' ? null : Number(x.dph_sadzba),
+    dph: x.dph == null || x.dph === '' ? null : Number(x.dph), spolu: x.spolu == null || x.spolu === '' ? null : Number(x.spolu), zaradit: x.zaradit === true,
+  }));
+  const { chyby } = kalendar.skontroluj(k);
+  if (chyby.length) throw new ChybaDb(`Kalendár sa nedá uložiť: ${chyby[0]}`);
+  const d = dnes();
+  const splatky = k.splatky.map(({ zaradit, ...x }) => {
+    const z = kalendar.zaradenie(x.datum_dodania, d);
+    return { ...x, fakturovat: z === 'davka' || (z === 'minula' && zaradit) };
+  });
+  let odberatel = null, odberatelId = null;
+  if (b.odberatel_id) {
+    const o = await db.jeden('odberatelia', `id=eq.${cislo(b.odberatel_id)}&select=id,ico`);
+    if (!o || o.ico !== k.ico) throw new ChybaDb('Vybraný odberateľ má iné IČO ako splátkový kalendár.');
+    odberatelId = o.id;
+  }
+  if (b.odberatel) {
+    odberatel = pripravOdberatela({ ...b.odberatel, typ: 'firma' });
+    if (odberatel.ico !== k.ico) throw new ChybaDb('Odberateľ má iné IČO ako splátkový kalendár.');
+    if (!odberatel.nazov) throw new ChybaDb('Chýba názov odberateľa. Vyhľadajte ho v registroch podľa IČO.');
+  }
+  if (!odberatelId && !odberatel) throw new ChybaDb('Chýba odberateľ. Vyhľadajte ho v registroch podľa IČO.');
+  const id = await db.funkcia('vytvor_nahradne', { p: {
+    cislo: k.cislo, poznamka: String(b.poznamka || '').trim() || null, odberatel_id: odberatelId, odberatel,
+    auto: { vin: k.vin, ecv: k.ecv, znacka: String(k.znacka).trim(), model: String(k.model).trim() }, splatky,
+  } });
+  return { id, fakturovat: splatky.filter((x) => x.fakturovat).length, minule: splatky.filter((x) => !x.fakturovat).length };
 });
 trasa('POST', '/api/zmluvy', async (_, b) => {
   const kratkodoba = b.typ_zmluvy === 'kratkodoba';
@@ -436,7 +522,7 @@ function bezpecnyNazov(t) {
 function datumSk(d) { const [r, m, de] = String(d).slice(0, 10).split('-'); return `${de}.${m}.${r}`; }
 trasa('GET', '/api/register-zmluv', async () => {
   const [zmluvy, useky, prilohy, dodatky] = await Promise.all([
-    db.vyber('v_zmluvy', 'select=id,cislo,odberatel,datum_do,stav&order=cislo.asc'),
+    db.vyber('v_zmluvy', 'select=id,cislo,odberatel,datum_do,stav,typ_zmluvy&order=cislo.asc'),
     db.vyber('v_zmluvy_vozidla', 'select=zmluva_id,auto_id,ecv_v_case,ecv_teraz,vin,datum_od&order=datum_od.asc,id.asc'),
     db.vyber('zmluvy_prilohy', 'select=id,zmluva_id,dodatok_id&order=nahrane.asc,id.asc'),
     db.vyber('dodatky', 'select=id,poradie,typ,ucinnost'),
@@ -462,7 +548,8 @@ trasa('GET', '/api/register-zmluv', async () => {
     }
     if (!auta.length) auta.push('bez auta');
     const koniec = z.datum_do ? `do ${datumSk(z.datum_do)}` : 'neurčito';
-    const priecinok = ['ukoncena', 'predcasne_ukoncena'].includes(z.stav) ? `${koren}/Ukončené zmluvy` : koren;
+    const zaklad0 = z.typ_zmluvy === 'nahradne' ? `${koren}/Náhradné vozidlá` : koren;
+    const priecinok = ['ukoncena', 'predcasne_ukoncena'].includes(z.stav) ? `${zaklad0}/Ukončené zmluvy` : zaklad0;
     const vsetky = pdf.map((x, i) => ({ id: x.id, pripona: pdf.length > 1 ? `, PDF ${i + 1} z ${pdf.length}` : '' }));
     for (const x of pdfDodatkov) {
       const rovnake = pdfDodatkov.filter((y) => y.dodatok_id === x.dodatok_id);
@@ -538,6 +625,10 @@ async function navrhDavky(mesiac) {
   for (const x of polozky) { const c = nahradza[`${x.usek_id}|${String(x.mesiac).slice(0, 10)}`]; if (c) x.nahradza = c.join(', '); }
   const zmIds = [...new Set(polozky.map((x) => x.zmluva_id))];
   const zmluvyInfo = zmIds.length ? await db.vyber('zmluvy', `id=in.(${zmIds.join(',')})&select=id,rezim_dph,splatnost_dni,fakturacia,datum_do,typ_zmluvy`) : [];
+  // Náhradné vozidlá: číslo splátky a splatnosť podľa splátkového kalendára (ak ešte neuplynula)
+  const zNahradne = zmluvyInfo.filter((z) => z.typ_zmluvy === 'nahradne').map((z) => z.id);
+  const splatky = zNahradne.length ? await db.vyber('splatky', `zmluva_id=in.(${zNahradne.join(',')})&select=usek_id,mesiac,poradie,datum_splatnosti`) : [];
+  for (const x of polozky) x.splatka = splatky.find((y) => y.usek_id === x.usek_id && y.mesiac === x.mesiac) || null;
   const rezimy = Object.fromEntries(zmluvyInfo.map((z) => [z.id, z.rezim_dph]));
   const splatnostZmluvy = Object.fromEntries(zmluvyInfo.map((z) => [z.id, z.splatnost_dni]));
   const sadzbaPre = (zid) => (rezimy[zid] && rezimy[zid] !== 'standard' ? 0 : sadzbaSk);
@@ -555,7 +646,7 @@ async function navrhDavky(mesiac) {
     if (!doklady.has(kluc)) {
       doklady.set(kluc, {
         kluc, zmluva_id: x.zmluva_id, zmluva_cislo: x.zmluva_cislo, odberatel: x.odberatel, fakturacia: x.fakturacia,
-        typ: dobropis ? 'dobropis' : 'faktura', polozky: [], blokovane: [],
+        typ: dobropis ? 'dobropis' : 'faktura', nahradne: zNahradne.includes(x.zmluva_id), polozky: [], blokovane: [],
       });
     }
     const doc = doklady.get(kluc);
@@ -588,7 +679,8 @@ async function navrhDavky(mesiac) {
       cislo: null, typ: doc.typ, zmluva_cislo: doc.zmluva_cislo, datum_vystavenia: d,
       datum_dodania: dodania.length ? dodania[dodania.length - 1] : null,
       dodanie_povodne: (() => { const p = doc.polozky.find((x) => x.datum_dodania === (dodania.length ? dodania[dodania.length - 1] : null)); return p ? p.dodanie_povodne : null; })(),
-      datum_splatnosti: splatnost(splatnostZmluvy[doc.zmluva_id]),
+      datum_splatnosti: (doc.typ === 'faktura' && doc.polozky.map((p) => p.splatka && p.splatka.datum_splatnosti).filter((x) => x && x >= d).sort().pop())
+        || splatnost(splatnostZmluvy[doc.zmluva_id]),
       zaklad: sucet('zaklad'), dph_sadzba: sadzba, rezim_dph, dph: dphZo(sucet('zaklad'), sadzba),
       spolu: r2(sucet('zaklad') + dphZo(sucet('zaklad'), sadzba)), stav: 'navrh',
       efaktura: o.typ === 'firma' && o.efaktura === 'prijima' && Boolean(o.peppol_id) && !(efakturaZakaz(o) || {}).zakaz,
@@ -614,7 +706,7 @@ trasa('GET', '/api/davka', async (_, __, q) => {
   const dodatkyBezPodpisu = (await db.vyber('v_zmluvy', 'dodatky_bez_podpisu=gt.0&select=id,cislo,odberatel,stav,dodatky_bez_podpisu&order=cislo.asc'))
     .filter((z) => z.stav !== 'ukoncena' || vDavke.has(z.id))
     .map((z) => ({ ...z, v_davke: vDavke.has(z.id) }));
-  const bezPodpisu = (await db.vyber('v_zmluvy', 'podpisana=is.false&select=id,cislo,odberatel,stav,pocet_priloh&order=cislo.asc'))
+  const bezPodpisu = (await db.vyber('v_zmluvy', 'podpisana=is.false&typ_zmluvy=neq.nahradne&select=id,cislo,odberatel,stav,pocet_priloh&order=cislo.asc'))
     .filter((z) => z.stav !== 'ukoncena' || vDavke.has(z.id))
     .map((z) => ({ ...z, v_davke: vDavke.has(z.id) }));
   for (const x of doklady) x.bez_podpisu = bezPodpisu.find((z) => z.id === x.zmluva_id) || null;
@@ -629,6 +721,8 @@ trasa('GET', '/api/davka', async (_, __, q) => {
     if (x.mesiac > v.mesiac) { v.mesiac = x.mesiac; v.suma = 0; }
     if (x.mesiac === v.mesiac) v.suma = r2(v.suma + Number(x.vyfakturovane));
   }
+  const nahradne = new Set((await db.vyber('v_zmluvy', 'typ_zmluvy=eq.nahradne&select=id')).map((z) => z.id));
+  for (const v of Object.values(vyfakturovane)) v.nahradne = nahradne.has(v.zmluva_id);
   return {
     mesiac, dnes: dnes(), doklady, bezPodpisu, dodatkyBezPodpisu, neodoslane: doklady.neodoslane || [],
     vyfakturovane: Object.values(vyfakturovane).sort((a, b) => a.zmluva_cislo.localeCompare(b.zmluva_cislo)),
@@ -846,7 +940,7 @@ trasa('POST', '/api/demo-uzavriet-stare', async () => ({ sprava: await db.funkci
 // ---------------------------------------------------------------------
 // HTTP server
 // ---------------------------------------------------------------------
-const TYPY = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
+const TYPY = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.gz': 'application/gzip', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 
 function posli(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });

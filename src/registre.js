@@ -5,6 +5,8 @@
 //  - Peppol Directory (OpenPeppol): či firma prijíma e-faktúry cez sieť Peppol
 //  - Photon (komoot, dáta © prispievatelia OpenStreetMap, ODbL): našepkávanie slovenských adries s PSČ
 
+const { nazovNaPorovnanie } = require('../public/kalendar-pravidla.js');
+
 const TIMEOUT_MS = 12000;
 
 async function ziskajJson(url) {
@@ -182,8 +184,10 @@ async function overEfakturu(dic) {
   };
 }
 
-// Spoločné vyhľadanie podľa IČO alebo DIČ
-async function vyhladaj(vstup) {
+// Spoločné vyhľadanie podľa IČO alebo DIČ.
+// icDphZPdf = IČ DPH prečítané zo splátkového kalendára. Použije sa iba vtedy, keď DIČ nie je v registri účtovných závierok
+// (alebo register neodpovedá), a iba ak ho VIES pozná pod rovnakým názvom firmy, aký je v registri právnických osôb.
+async function vyhladaj(vstup, { icDphZPdf = null } = {}) {
   const q = String(vstup || '').replace(/\s+/g, '').toUpperCase().replace(/^SK/, '');
   const zdroje = [];
   const chyby = [];
@@ -209,6 +213,12 @@ async function vyhladaj(vstup) {
       return { najdene: false, firma, zdroje, chyby, sprava: chyby.length ? chyby.join(' ') : 'Firma s týmto IČO sa v registroch nenašla.' };
     }
   }
+  const dicZPdf = (String(icDphZPdf || '').replace(/\s/g, '').toUpperCase().match(/^SK(\d{10})$/) || [])[1];
+  if (ico && dicZPdf && !firma.dic) {
+    const v = await vies(dicZPdf).catch(() => null);
+    if (v && v.platne && v.nazov && nazovNaPorovnanie(v.nazov) === nazovNaPorovnanie(firma.nazov)) { firma.dic = dicZPdf; firma.dic_z_pdf = true; }
+    else chyby.push(v ? `IČ DPH z PDF (SK${dicZPdf}) sa nepodarilo priradiť k tejto firme.` : 'DIČ sa nepodarilo zistiť ani overiť (registre neodpovedajú). Skúste to znova.');
+  } else if (dicZPdf && firma.dic && dicZPdf !== firma.dic) firma.dic_nesuhlasi = dicZPdf;
   dic = firma.dic;
   let efaktura = null;
   if (dic) {

@@ -10,6 +10,7 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 
 - **Prehľad**: prenajaté autá, čo treba vyfakturovať a dokedy, a čo ešte čaká na export do POHODY. Úhrady a splatnosti aplikácia nesleduje, tie ostávajú v POHODE.
 - **Zmluvy**: dlhodobý nájom s jedným alebo viacerými autami a mesačnou cenou. Každá zmluva sa fakturuje buď **vopred** (začiatkom mesiaca), alebo **za uplynulý mesiac**.
+- **Náhradné vozidlá**: splátkové kalendáre pre pobočky. Vložíte PDF (aj naskenované), aplikácia ho prečíta, ukáže minulé a budúce splátky a po vašej kontrole ich zaradí do fakturačnej dávky.
   Zmeny sa robia **dodatkami**: predĺženie, výmena vozidla (za rovnakú alebo inú cenu), zmena ceny. **Skoršie vrátenie** nie je dodatok, zapíše sa ako vrátenie vozidla (protokol PDF je nepovinný). Všetko je dostupné cez tlačidlo „Vrátenie / zmena vozidla“.
 - **PDF a podpis zmluvy**: k zmluve sa priloží PDF a účtovník zaškrtne, že je kompletne podpísaná (kto a kedy, ostane v histórii).
   Zoznam zmlúv aj fakturačná dávka upozornia na zmluvy, ktorým chýba PDF alebo podpis.
@@ -199,6 +200,11 @@ Dôležité:
 | Odovzdanie v ten istý deň | Deň vrátenia platí pôvodný zákazník, nový od ďalšieho dňa: zmluva začína najskôr deň po vrátení z krátkodobého prenájmu. |
 | Zmluvy: dátumy | Dátum dodania: vopred = prvý deň prenájmu v mesiaci, za uplynulý mesiac = posledný deň prenájmu v mesiaci. Dobropis má dátum dodania dnešný. *(predpoklad pri dobropise)* |
 | Zmluvy: zmeškaný mesiac | Položka po lehote 15 dní sa nevystaví so starým dátumom, ale pripočíta sa k najbližšej faktúre tej istej zmluvy (faktúra za 2 mesiace, uvedené v texte). |
+| Náhradné vozidlá: čítanie PDF | PDF sa číta priamo v prehliadači (súbor sa nikam neposiela, netreba nič inštalovať). Neisté polia sú žlté, chyby červené. Uložiť sa dá až po zaškrtnutí, že údaje sú porovnané s PDF. |
+| Náhradné vozidlá: minulé splátky | Do dávky idú iba splátky s dátumom dodania od 1. dňa aktuálneho mesiaca, najskôr od 1.1.2027. Staršie ostanú iba v evidencii. Splátku z roku 2027, ktorá je už po mesiaci, možno pred uložením zaradiť ručne. Splátky z roku 2026 sa zaradiť nedajú. *(predpoklad)* |
+| Náhradné vozidlá: faktúra | Každá splátka je samostatná faktúra. Suma, dátum dodania a splatnosť sú z kalendára. Variabilný symbol je číslo faktúry ako pri ostatných faktúrach. *(predpoklad)* |
+| Náhradné vozidlá: odberateľ | Z PDF sa berie iba IČO, ostatné údaje a Peppol ID sú z verejných registrov. IČ DPH z PDF sa použije iba vtedy, keď Register účtovných závierok neodpovedá a názov firmy vo VIES sa zhoduje. |
+| Náhradné vozidlá: zmeny | Skoršie vrátenie sa zapíše v detaile kalendára, začatá splátka sa prepočíta na dni (splátka / 30 × dni). Pri inej zmene sa zapíše vrátenie a nahrá nový kalendár. Kalendár bez faktúry možno zmazať. |
 | Splatnosť | Predvolená z Nastavení (14 dní), pri zmluve a krátkodobom prenájme sa dá nastaviť iná. Iba údaj do XML. |
 | Číslovanie | Číslo z radu `VF` + rok + 6 číslic (napr. `VF26001734`), rovnaké v aplikácii aj v POHODE, každý rok od začiatku. Dobropisy v rovnakom rade. *(predpoklad pri dobropisoch)* |
 | Odberatelia bez e-faktúry | Faktúra sa vystaví každému, nič sa neblokuje. SIS a Vojenské spravodajstvo: výrazné upozornenie, že sa e-faktúra neposiela (§ 85o ods. 2 zákona o DPH). Ministerstvo obrany SR (podľa názvu alebo IČO 30845572) a odberatelia označení v karte: menej výrazné upozornenie na preverenie. |
@@ -241,6 +247,7 @@ Zápis do Peppol Directory nie je povinný. Ak tam firma nie je, aplikácia uká
 - `src/ulozisko.js`: PDF zmlúv a dodatkov v Supabase Storage (súkromný bucket `zmluvy-pdf`, vytvorí sa sám). Nahrávanie aj otváranie ide iba cez server aplikácie (tajný kľúč). Staršie PDF z databázy sa po štarte presunú do úložiska; záznam sa prepíše až po overení kontrolným súčtom. Keď úložisko nie je dostupné, PDF sa uloží do databázy. Iná adresa úložiska: `SUPABASE_STORAGE_URL`.
 - `src/registre.js`: vyhľadávanie v registroch (RPO, RegisterUZ, VIES, Peppol Directory).
 - `src/pohoda.js`: tvorba XML pre POHODU (dataPack version 2.0). Schémy POHODY sú v priečinku `schemas/`, kontrola cez `validovat-xml.bat` (využíva .NET vo Windows, nič netreba inštalovať).
+- Splátkové kalendáre: tabuľka `splatky` (zmluva s typom `nahradne`), pravidlá v `public/kalendar-pravidla.js` (spoločné pre server aj prehliadač), čítanie PDF v `public/citac-kalendara.js`. Knižnice v `public/kniznice` (pdf.js, Tesseract.js, jazykové dáta `slk` a `eng`) majú licenciu Apache 2.0.
 - Zmluvy: tabuľky `zmluvy`, `zmluvy_vozidla` (auto na zmluve od – do za mesačnú cenu), `dodatky`, `fakturacne_davky`. Funkcie `vytvor_zmluvu`, `pridaj_dodatok`,
   `navrh_fakturacie` (nárok vs. vyfakturované po autách a mesiacoch), `polozky_navrhu` a `vystav_davku`. Dobropis ide do POHODY ako `issuedCreditNotice` so záporným množstvom.
 - `supabase/02_demo_data.sql`: funkcia `naplnit_demo_data()` (zmaže dáta a vloží ukážkové). Pri prvom spustení dáta vloží, ak je databáza prázdna.
