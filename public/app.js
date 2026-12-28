@@ -1725,6 +1725,8 @@ stranky.nastavenia = async () => {
           <button class="hlavne" id="doplnit-demo">Doplniť ukážkové zmluvy</button>
           <p class="tlmene" style="margin-top:18px"><b>Uzavrieť staré ukážkové faktúry</b> – ukážkové faktúry s dátumom dodania starším ako 15 dní sa už do POHODY poslať nedajú. Toto ich označí ako „už v POHODE“. Ak ich neuzavriete, fakturačná dávka ich pripočíta k najbližšej faktúre zmluvy (ako skutočnú neodoslanú faktúru). Nič sa nezmaže. Iba pre ukážkové dáta.</p>
           <button id="uzavriet-stare">Uzavrieť staré ukážkové faktúry</button>
+          <p class="tlmene" style="margin-top:18px"><b>Obnoviť ukážkové dáta</b> – zmaže všetky údaje v databáze (aj tie, ktoré ste zadali sami) a vloží znova fiktívne ukážkové dáta s dátumami podľa dnešného dňa.</p>
+          <button class="nebezpecne" id="reset">Obnoviť ukážkové dáta</button>
         </div>
       </div>
     </div>`;
@@ -1745,6 +1747,11 @@ stranky.nastavenia = async () => {
     if (!pracuje()) return;
     if (!(await potvrd('Uzavrieť staré ukážkové faktúry', 'Faktúry, ktoré čakajú na export a majú dátum dodania starší ako 15 dní, sa označia ako <b>už prenesené do POHODY</b> (zapíše sa do histórie). Skutočné XML sa pre ne nevyrobí. Pokračovať?', 'Áno, uzavrieť'))) return;
     try { const r = await api('/demo-uzavriet-stare', { method: 'POST' }); hlasenie(r.sprava, 'ok'); } catch (e) { hlasenie(e.message, 'chyba'); }
+  };
+  $('#reset').onclick = async () => {
+    if (await potvrd('Obnoviť ukážkové dáta', 'Všetky odberatelia, autá, prenájmy a faktúry sa <b>zmažú</b> a nahradia ukážkovými. Pokračovať?', 'Áno, obnoviť', 'nebezpecne')) {
+      try { const r = await api('/demo-reset', { method: 'POST' }); hlasenie(r.sprava, 'ok'); location.hash = '#prehlad'; zobraz(); } catch (e) { hlasenie(e.message, 'chyba'); }
+    }
   };
 };
 

@@ -3219,10 +3219,6 @@ begin
     execute 'revoke execute on function public._obnov_ecv_najmov(bigint, date) from service_role';
     -- história a faktúry sa cez aplikáciu nedajú priamo prepisovať
     execute 'revoke update, delete, truncate on public.historia from service_role';
-    -- obnovenie ukážkových dát maže aj históriu, appka ho spustiť nesmie (funkcia je v 02_demo_data.sql)
-    if to_regprocedure('public.naplnit_demo_data()') is not null then
-      execute 'revoke execute on function public.naplnit_demo_data() from service_role';
-    end if;
     execute 'revoke insert, delete, truncate on public.faktury, public.polozky_faktury from service_role';
     execute 'revoke insert, update, delete, truncate on public.pohoda_exporty from service_role';
   end if;

@@ -979,6 +979,15 @@ trasa('GET', '/api/pohoda/exporty/:id', async (p) => {
   return { subor: e.nazov_suboru, xml: e.xml };
 });
 
+// Obnovenie ukážkových dát (zmaže všetko a vloží demo dáta)
+trasa('POST', '/api/demo-reset', async () => {
+  const cesty = (await db.vyber('zmluvy_prilohy', 'ulozisko=not.is.null&select=ulozisko')).map((x) => x.ulozisko);
+  const sprava = await db.funkcia('naplnit_demo_data');
+  await ulozisko.zmaz(cesty).catch((e) => console.error('  Úložisko PDF:', e.message));
+  presunPdfDoUloziska().catch((e) => console.error('  Presun PDF do úložiska:', e.message));
+  return { sprava };
+});
+
 // Doplní 6 ukážkových zmlúv bez mazania existujúcich dát (opakované kliknutie nič nepridá)
 trasa('POST', '/api/demo-doplnit', async () => {
   const sprava = `${await db.funkcia('doplnit_ukazkove_zmluvy')} ${await db.funkcia('doplnit_kratkodobe_zmluvy')}`;
