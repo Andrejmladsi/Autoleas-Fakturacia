@@ -221,7 +221,8 @@ begin
     new.ecv := nullif(upper(regexp_replace(new.ecv, '[\s-]', '', 'g')), '');
     if new.ecv ~ '^[A-Z0-9]{7}$' then new.ecv := substr(new.ecv, 1, 2) || ' ' || substr(new.ecv, 3); end if;
   end if;
-  if new.stav <> 'vyradene'
+  -- Bez EČV môže auto ostať iba po prenose tabuliek na iné vozidlo (zmen_ecv si zapne príznak app.ecv_zmena).
+  if new.stav <> 'vyradene' and coalesce(current_setting('app.ecv_zmena', true), '') <> '1'
      and (tg_op = 'INSERT' or new.ecv is distinct from old.ecv or new.stav is distinct from old.stav)
      and (new.ecv is null or new.ecv !~ '^[A-Z0-9]{2} [A-Z0-9]{5}$') then
     raise exception 'EČV je povinné a musí mať 8 znakov, tretí je medzera (napr. BL 123AB).';
@@ -246,6 +247,310 @@ update public.auta a set stav = 'aktivne'
  where a.stav <> 'aktivne' and a.ecv is not null
    and not exists (select 1 from public.auta b where b.ecv = a.ecv and b.id <> a.id and b.stav <> 'vyradene');
 select set_config('app.bez_historie', '', true);
+
+-- ---------- História EČV (verzia 38) ----------------------------------
+-- Kto mal ktoré EČV a od kedy do kedy. platne_od = prvý deň s týmto EČV (prázdne = od začiatku evidencie),
+-- platne_do = posledný deň (prázdne = platí dodnes). auta.ecv je vždy EČV z otvoreného záznamu.
+-- Mení sa iba cez zmen_ecv, oprav_ecv, zrus_zmenu_ecv a nove_auto_s_ecv (Andrej 28.12.2026).
+create table if not exists public.ecv_zmeny (
+  id             bigint generated always as identity primary key,
+  auto_id        bigint not null references public.auta(id) on delete cascade,
+  datum          date not null,          -- prvý deň s novým EČV
+  popis          text not null,
+  pouzivatel_id  bigint references public.pouzivatelia(id),
+  kedy           timestamptz not null default now(),
+  zrusena_kedy   timestamptz
+);
+create table if not exists public.ecv_historia (
+  id          bigint generated always as identity primary key,
+  auto_id     bigint not null references public.auta(id) on delete cascade,
+  ecv         text not null,
+  platne_od   date,
+  platne_do   date,
+  zmena_id    bigint references public.ecv_zmeny(id) on delete set null,  -- zápis, ktorým EČV na aute začalo
+  ukoncila_id bigint references public.ecv_zmeny(id) on delete set null,  -- zápis, ktorým EČV na aute skončilo
+  constraint ecv_historia_datumy check (platne_od is null or platne_do is null or platne_do >= platne_od),
+  -- PRAVIDLO: auto má v jeden deň iba jedno EČV a jedno EČV je v jeden deň iba na jednom aute.
+  constraint ecv_historia_auto exclude using gist (auto_id with =, daterange(platne_od, platne_do, '[]') with &&),
+  constraint ecv_historia_ecv exclude using gist (ecv with =, daterange(platne_od, platne_do, '[]') with &&)
+);
+create index if not exists ix_ecv_zmeny_auto on public.ecv_zmeny(auto_id);
+
+create or replace function public._dnes() returns date language sql stable as $$
+  select (now() at time zone 'Europe/Bratislava')::date;
+$$;
+create or replace function public._tvar_ecv(p text) returns text language sql immutable as $$
+  select case when v ~ '^[A-Z0-9]{7}$' then substr(v, 1, 2) || ' ' || substr(v, 3) else nullif(v, '') end
+    from (select upper(regexp_replace(coalesce(p, ''), '[\s-]', '', 'g')) as v) x;
+$$;
+-- EČV auta v daný deň
+create or replace function public.ecv_k_dnu(p_auto_id bigint, p_den date) returns text
+language sql stable set search_path = public as $$
+  select h.ecv from public.ecv_historia h where h.auto_id = p_auto_id and daterange(h.platne_od, h.platne_do, '[]') @> p_den;
+$$;
+-- EČV auta za obdobie. Ak sa v ňom EČV menilo, vypíšu sa všetky v poradí: „BL 123AB / BL 456CD“.
+create or replace function public.ecv_za_obdobie(p_auto_id bigint, p_od date, p_do date) returns text
+language sql stable set search_path = public as $$
+  select string_agg(x.ecv, ' / ' order by x.od nulls first)
+    from (select h.ecv, min(coalesce(h.platne_od, '-infinity'::date)) as od from public.ecv_historia h
+           where h.auto_id = p_auto_id and p_od is not null and daterange(h.platne_od, h.platne_do, '[]') && daterange(p_od, greatest(p_od, p_do), '[]')
+           group by h.ecv) x;
+$$;
+
+-- Nové auto dostane záznam v histórii samo. Priama zmena stĺpca ecv mimo zmen_ecv sa berie ako oprava preklepu.
+create or replace function public.trg_ecv_historia() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(current_setting('app.ecv_zmena', true), '') = '1' then return new; end if;
+  if tg_op = 'UPDATE' then
+    if new.ecv is not distinct from old.ecv then return new; end if;
+    if new.ecv is not null then
+      update public.ecv_historia set ecv = new.ecv where auto_id = new.id and platne_do is null;
+      if found then return new; end if;
+    else
+      delete from public.ecv_historia where auto_id = new.id and platne_do is null;
+      return new;
+    end if;
+  end if;
+  if new.ecv is not null then
+    -- EČV, ktoré predtým malo iné auto, má nové auto až odo dňa po jeho uvoľnení
+    insert into public.ecv_historia (auto_id, ecv, platne_od)
+    values (new.id, new.ecv, (select max(x.d) + 1 from (
+      select platne_do as d from public.ecv_historia where ecv = new.ecv
+      union all select platne_do from public.ecv_historia where auto_id = new.id) x));
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_ecv_historia on public.auta;
+create trigger trg_ecv_historia after insert or update on public.auta
+  for each row execute function public.trg_ecv_historia();
+
+-- Prvé naplnenie: aktuálne EČV všetkých áut a staršie zmeny, ktoré sú v histórii zmien (deň zmeny = deň zápisu).
+do $$
+declare
+  a record; r record; v_od date; v_zaznamy jsonb; e jsonb; v_minule jsonb := '[]'::jsonb;
+begin
+  for a in select * from public.auta x where x.ecv is not null and not exists (select 1 from public.ecv_historia h where h.auto_id = x.id) loop
+    v_od := null; v_zaznamy := '[]'::jsonb;
+    for r in
+      select d, (array_agg(pred order by kedy, id))[1] as pred, (array_agg(po order by kedy desc, id desc))[1] as po
+        from (select h.id, h.kedy, (h.kedy at time zone 'Europe/Bratislava')::date as d,
+                     public._tvar_ecv(h.zmeny -> 'ecv' ->> 'pred') as pred, public._tvar_ecv(h.zmeny -> 'ecv' ->> 'po') as po
+                from public.historia h
+               where h.tabulka = 'auta' and h.zaznam_id = a.id and h.akcia = 'zmena' and h.zmeny ? 'ecv') x
+       where pred is distinct from po
+       group by d order by d
+    loop
+      if r.pred is not distinct from r.po then continue; end if;
+      if r.pred is not null then
+        v_zaznamy := v_zaznamy || jsonb_build_object('auto_id', a.id, 'ecv', r.pred, 'od', v_od, 'do', r.d - 1);
+      end if;
+      v_od := r.d;
+    end loop;
+    begin
+      insert into public.ecv_historia (auto_id, ecv, platne_od) values (a.id, a.ecv, v_od);
+      v_minule := v_minule || v_zaznamy;
+    exception when exclusion_violation then null; -- vyradené auto s rovnakým EČV ako auto v prevádzke
+    end;
+  end loop;
+  for e in select * from jsonb_array_elements(v_minule) loop
+    begin
+      insert into public.ecv_historia (auto_id, ecv, platne_od, platne_do)
+      values ((e ->> 'auto_id')::bigint, e ->> 'ecv', (e ->> 'od')::date, (e ->> 'do')::date);
+    exception when exclusion_violation or check_violation then null; -- staré zápisy si odporujú, ostanú iba v histórii zmien
+    end;
+  end loop;
+end $$;
+
+-- EČV na zmluvách a prenájmoch (ecv_v_case) = EČV v posledný deň nájmu, pri bežiacich aktuálne.
+create or replace function public._obnov_ecv_najmov(p_auto_id bigint, p_od date default null) returns void
+language plpgsql set search_path = public as $$
+declare v_d text := current_setting('app.dodatok', true); v_h text := current_setting('app.bez_historie', true);
+begin
+  perform set_config('app.dodatok', '1', true);
+  perform set_config('app.bez_historie', '1', true);
+  update public.zmluvy_vozidla u set ecv_v_case = public.ecv_k_dnu(u.auto_id, least(u.datum_do, public._dnes()))
+   where u.auto_id = p_auto_id and (p_od is null or u.datum_do is null or u.datum_do >= p_od)
+     and u.ecv_v_case is distinct from public.ecv_k_dnu(u.auto_id, least(u.datum_do, public._dnes()));
+  update public.prenajmy p set ecv_v_case = public.ecv_k_dnu(p.auto_id, least(p.datum_do, public._dnes()))
+   where p.auto_id = p_auto_id and p.stav <> 'zruseny' and (p_od is null or p.datum_do >= p_od)
+     and p.ecv_v_case is distinct from public.ecv_k_dnu(p.auto_id, least(p.datum_do, public._dnes()));
+  perform set_config('app.dodatok', coalesce(v_d, ''), true);
+  perform set_config('app.bez_historie', coalesce(v_h, ''), true);
+end $$;
+
+-- Prepíše auta.ecv podľa otvorených záznamov (naraz pre všetky dotknuté autá, aby sa EČV dali aj vymeniť).
+create or replace function public._nastav_ecv_aut(p_auta bigint[]) returns void
+language plpgsql set search_path = public as $$
+declare v_h text := current_setting('app.bez_historie', true);
+begin
+  perform set_config('app.ecv_zmena', '1', true);
+  perform set_config('app.bez_historie', '1', true);
+  update public.auta set ecv = null where id = any(p_auta) and ecv is not null;
+  update public.auta a set ecv = h.ecv from public.ecv_historia h where a.id = any(p_auta) and h.auto_id = a.id and h.platne_do is null;
+  perform set_config('app.bez_historie', coalesce(v_h, ''), true);
+  perform set_config('app.ecv_zmena', '', true);
+end $$;
+
+-- Zmena EČV od dňa p_datum (prvý deň s novým EČV).
+-- Ak má EČV teraz iné auto, p_povodne určí, čo dostane: 'nove' (p_povodne_ecv), 'vymena' (EČV tohto auta), 'bez' (zatiaľ nič).
+create or replace function public._zmen_ecv(p_auto_id bigint, p_ecv text, p_datum date, p_povodne text, p_povodne_ecv text,
+  p_poznamka text, p_uid bigint)
+returns bigint language plpgsql set search_path = public as $$
+declare
+  a public.auta; b public.auta; k record;
+  v_ecv text := public._tvar_ecv(p_ecv);
+  v_ecv_b text;
+  v_id bigint; v_popis text; v_dodatok text;
+  fd text := 'DD.MM.YYYY';
+begin
+  perform pg_advisory_xact_lock(424244);
+  select * into a from public.auta where id = p_auto_id for update;
+  if not found then raise exception 'Auto neexistuje.'; end if;
+  if coalesce(v_ecv, '') !~ '^[A-Z0-9]{2} [A-Z0-9]{5}$' then raise exception 'Nové EČV musí mať 8 znakov, tretí je medzera (napr. BL 123AB).'; end if;
+  if v_ecv = a.ecv then raise exception 'Auto už má EČV %.', v_ecv; end if;
+  if p_datum is null then raise exception 'Zadajte dátum, od ktorého má auto nové EČV.'; end if;
+  if p_datum > public._dnes() then raise exception 'Dátum zmeny EČV nemôže byť v budúcnosti. Zmenu zapíšte v deň, keď sa EČV naozaj vymení.'; end if;
+
+  select x.* into b from public.ecv_historia h join public.auta x on x.id = h.auto_id
+   where h.ecv = v_ecv and h.platne_do is null and h.auto_id <> a.id for update of x;
+  if found then
+    if p_povodne = 'nove' then
+      v_ecv_b := public._tvar_ecv(p_povodne_ecv);
+      if coalesce(v_ecv_b, '') !~ '^[A-Z0-9]{2} [A-Z0-9]{5}$' then raise exception 'Zadajte nové EČV pre auto % % (8 znakov, tretí je medzera).', b.znacka, b.model; end if;
+      if v_ecv_b = v_ecv then raise exception 'Pôvodné auto nemôže dostať to isté EČV, ktoré sa z neho presúva.'; end if;
+    elsif p_povodne = 'vymena' then
+      if a.ecv is null then raise exception 'Toto auto nemá EČV, ktoré by sa dalo vymeniť.'; end if;
+      v_ecv_b := a.ecv;
+    elsif p_povodne is distinct from 'bez' then
+      raise exception 'EČV % má teraz auto % % (VIN %). Vyberte, čo bude s týmto autom.', v_ecv, b.znacka, b.model, b.vin;
+    end if;
+  end if;
+
+  -- zmena musí byť neskôr ako začiatok doterajšieho EČV oboch áut
+  for k in select h.ecv, h.platne_od, x.znacka, x.model from public.ecv_historia h join public.auta x on x.id = h.auto_id
+            where h.auto_id in (a.id, b.id) and h.platne_do is null and h.platne_od >= p_datum loop
+    raise exception 'Auto % % má EČV % až od %. Dátum zmeny musí byť neskorší. Ak bol predošlý zápis chybný, zrušte ho v histórii auta.',
+      k.znacka, k.model, k.ecv, to_char(k.platne_od, fd);
+  end loop;
+  for k in select h.ecv, h.platne_do, x.znacka, x.model from public.ecv_historia h join public.auta x on x.id = h.auto_id
+            where h.auto_id in (a.id, b.id) and h.platne_do >= p_datum loop
+    raise exception 'Auto % % malo do % EČV %. Dátum zmeny musí byť neskorší.', k.znacka, k.model, to_char(k.platne_do, fd), k.ecv;
+  end loop;
+  -- nové EČV nesmie mať v tom čase iné auto
+  for k in select h.ecv, h.platne_do, x.id, x.znacka, x.model, x.vin from public.ecv_historia h join public.auta x on x.id = h.auto_id
+            where h.ecv in (v_ecv, v_ecv_b) and coalesce(h.platne_do, 'infinity'::date) >= p_datum
+              and not (h.platne_do is null and x.id in (a.id, coalesce(b.id, 0))) loop
+    if k.platne_do is null then
+      raise exception 'EČV % má teraz auto % % (VIN %). Najprv zapíšte zmenu EČV tohto auta.', k.ecv, k.znacka, k.model, k.vin;
+    end if;
+    raise exception 'EČV % malo do % auto % % (VIN %). Zmena môže platiť najskôr od %.', k.ecv, to_char(k.platne_do, fd), k.znacka, k.model, k.vin, to_char(k.platne_do + 1, fd);
+  end loop;
+
+  v_dodatok := case when nullif(trim(coalesce(p_poznamka, '')), '') is not null then '. ' || trim(p_poznamka) else '' end;
+  v_popis := format('EČV %s → %s od %s', coalesce(a.ecv, '—'), v_ecv, to_char(p_datum, fd))
+    || case when b.id is null then ''
+            when p_povodne = 'vymena' then format(' (vzájomná výmena s autom %s %s, VIN %s)', b.znacka, b.model, b.vin)
+            else format(' (presunuté z auta %s %s, VIN %s)', b.znacka, b.model, b.vin) end || v_dodatok;
+  insert into public.ecv_zmeny (auto_id, datum, popis, pouzivatel_id) values (a.id, p_datum, v_popis, p_uid) returning id into v_id;
+  update public.ecv_historia set platne_do = p_datum - 1, ukoncila_id = v_id where auto_id in (a.id, b.id) and platne_do is null;
+  insert into public.ecv_historia (auto_id, ecv, platne_od, zmena_id) values (a.id, v_ecv, p_datum, v_id);
+  if v_ecv_b is not null then
+    insert into public.ecv_historia (auto_id, ecv, platne_od, zmena_id) values (b.id, v_ecv_b, p_datum, v_id);
+  end if;
+  perform public._nastav_ecv_aut(array_remove(array[a.id, b.id], null));
+  perform public._obnov_ecv_najmov(a.id, p_datum);
+  perform public.zapis_historiu('auta', a.id, 'zmena EČV', v_popis);
+  if b.id is not null then
+    perform public._obnov_ecv_najmov(b.id, p_datum);
+    perform public.zapis_historiu('auta', b.id, 'zmena EČV',
+      format('EČV %s → %s od %s (EČV %s presunuté na auto %s %s, VIN %s)', v_ecv, coalesce(v_ecv_b, 'bez EČV'), to_char(p_datum, fd), v_ecv, a.znacka, a.model, a.vin) || v_dodatok);
+  end if;
+  return v_id;
+end $$;
+
+create or replace function public.zmen_ecv(p_auto_id bigint, p_ecv text, p_datum date, p_povodne text default null,
+  p_povodne_ecv text default null, p_poznamka text default null)
+returns bigint language plpgsql security definer set search_path = public as $$
+begin
+  return public._zmen_ecv(p_auto_id, p_ecv, p_datum, p_povodne, p_povodne_ecv, p_poznamka, public._overeny_pouzivatel());
+end $$;
+
+-- Nové auto, ktoré preberá EČV z iného auta.
+create or replace function public.nove_auto_s_ecv(p_vin text, p_ecv text, p_znacka text, p_model text, p_datum date,
+  p_povodne text, p_povodne_ecv text default null, p_poznamka text default null)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_uid bigint := public._overeny_pouzivatel(); v_id bigint;
+begin
+  perform set_config('app.ecv_zmena', '1', true);
+  insert into public.auta (vin, ecv, znacka, model) values (p_vin, null, p_znacka, p_model) returning id into v_id;
+  perform set_config('app.ecv_zmena', '', true);
+  perform public._zmen_ecv(v_id, p_ecv, p_datum, p_povodne, p_povodne_ecv, p_poznamka, v_uid);
+  return v_id;
+end $$;
+
+-- Oprava preklepu: auto také EČV nikdy nemalo, opraví sa aktuálny záznam bez dátumu zmeny.
+create or replace function public.oprav_ecv(p_auto_id bigint, p_ecv text)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_uid bigint := public._overeny_pouzivatel();
+  v_ecv text := public._tvar_ecv(p_ecv);
+  h public.ecv_historia; k record;
+begin
+  perform pg_advisory_xact_lock(424244);
+  select * into h from public.ecv_historia where auto_id = p_auto_id and platne_do is null for update;
+  if not found then raise exception 'Auto teraz nemá EČV. Zapíšte ho ako zmenu EČV s dátumom.'; end if;
+  if coalesce(v_ecv, '') !~ '^[A-Z0-9]{2} [A-Z0-9]{5}$' then raise exception 'EČV musí mať 8 znakov, tretí je medzera (napr. BL 123AB).'; end if;
+  if v_ecv = h.ecv then raise exception 'Auto už má EČV %.', v_ecv; end if;
+  select x.znacka, x.model, x.vin into k from public.ecv_historia e join public.auta x on x.id = e.auto_id
+   where e.ecv = v_ecv and daterange(e.platne_od, e.platne_do, '[]') && daterange(h.platne_od, null, '[]') limit 1;
+  if found then
+    raise exception 'EČV % má v tom čase v evidencii auto % % (VIN %). Ak sa tabuľky naozaj presunuli, zapíšte to ako zmenu EČV.', v_ecv, k.znacka, k.model, k.vin;
+  end if;
+  update public.ecv_historia set ecv = v_ecv where id = h.id;
+  perform public._nastav_ecv_aut(array[p_auto_id]);
+  perform public._obnov_ecv_najmov(p_auto_id, h.platne_od);
+  perform public.zapis_historiu('auta', p_auto_id, 'zmena EČV', format('Oprava preklepu v EČV: %s → %s', h.ecv, v_ecv));
+end $$;
+
+-- Zruší posledný zápis zmeny EČV (zlý dátum, zlé auto…). Všetky autá, ktorých sa týkal, dostanú späť pôvodné EČV.
+create or replace function public.zrus_zmenu_ecv(p_zmena_id bigint)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_uid bigint := public._overeny_pouzivatel();
+  z public.ecv_zmeny; v_auta bigint[]; v_a bigint; k record;
+begin
+  perform pg_advisory_xact_lock(424244);
+  select * into z from public.ecv_zmeny where id = p_zmena_id for update;
+  if not found or z.zrusena_kedy is not null then raise exception 'Tento zápis zmeny EČV už neexistuje alebo bol zrušený.'; end if;
+  select array_agg(distinct auto_id) into v_auta from public.ecv_historia where zmena_id = z.id or ukoncila_id = z.id;
+  select x.znacka, x.model, h.ecv, h.platne_od into k from public.ecv_historia h join public.auta x on x.id = h.auto_id
+   where h.zmena_id is distinct from z.id and h.platne_od >= z.datum
+     and (h.auto_id = any(v_auta) or h.ecv in (select ecv from public.ecv_historia where ukoncila_id = z.id))
+   order by h.platne_od desc limit 1;
+  if found then
+    raise exception 'Zápis nie je možné zrušiť, lebo po ňom nasledovala ďalšia zmena: % % má EČV % od %. Zrušte najprv tú.', k.znacka, k.model, k.ecv, to_char(k.platne_od, 'DD.MM.YYYY');
+  end if;
+  delete from public.ecv_historia where zmena_id = z.id;
+  update public.ecv_historia set platne_do = null, ukoncila_id = null where ukoncila_id = z.id;
+  update public.ecv_zmeny set zrusena_kedy = now() where id = z.id;
+  perform public._nastav_ecv_aut(v_auta);
+  foreach v_a in array v_auta loop
+    perform public._obnov_ecv_najmov(v_a, z.datum);
+    perform public.zapis_historiu('auta', v_a, 'zmena EČV', format('Zrušený zápis: %s. Auto má znova EČV %s', z.popis, coalesce((select ecv from public.auta where id = v_a), '—')));
+  end loop;
+end $$;
+
+drop view if exists public.v_ecv_historia;
+create view public.v_ecv_historia with (security_invoker = true) as
+select h.*, a.znacka, a.model, a.vin, z.popis, z.kedy, pu.meno as zapisal,
+       -- zápis, ktorý sa pri tomto aute dá zrušiť (iba posledný)
+       case when h.platne_do is null then h.zmena_id
+            when not exists (select 1 from public.ecv_historia n where n.auto_id = h.auto_id and n.platne_od > h.platne_do) then h.ukoncila_id end as posledna_zmena_id
+  from public.ecv_historia h
+  join public.auta a on a.id = h.auto_id
+  left join public.ecv_zmeny z on z.id = h.zmena_id
+  left join public.pouzivatelia pu on pu.id = z.pouzivatel_id;
 
 -- ---------- Prenájmy --------------------------------------------------
 -- Počet fakturovaných dní = vrátenie − prevzatie (v deň vrátenia môže auto
@@ -640,8 +945,9 @@ begin
   if tg_op = 'INSERT' then
     new.vytvoril_id := coalesce(new.vytvoril_id, public.aktualny_pouzivatel_id());
   end if;
-  if tg_op = 'INSERT' or old.auto_id is distinct from new.auto_id then
-    new.ecv_v_case := v_auto.ecv;
+  -- EČV platné v posledný deň prenájmu (pri bežiacom dnešné), nie to, ktoré má auto v čase zápisu
+  if tg_op = 'INSERT' or (old.auto_id, old.datum_do) is distinct from (new.auto_id, new.datum_do) then
+    new.ecv_v_case := public.ecv_k_dnu(new.auto_id, least(new.datum_do, public._dnes()));
   end if;
 
   -- PRAVIDLO 2: auto v servise alebo vyradené sa nedá prenajať.
@@ -866,8 +1172,11 @@ begin
   if new.datum_od < v_z.datum_od then
     raise exception 'Auto nemôže byť na zmluve skôr, ako zmluva začína (%).', to_char(v_z.datum_od, 'DD.MM.YYYY');
   end if;
+  -- EČV platné v posledný deň nájmu (pri bežiacom dnešné), nie to, ktoré má auto v čase zápisu
+  if tg_op = 'INSERT' or (old.auto_id, old.datum_do) is distinct from (new.auto_id, new.datum_do) then
+    new.ecv_v_case := public.ecv_k_dnu(new.auto_id, least(new.datum_do, public._dnes()));
+  end if;
   if tg_op = 'INSERT' or old.auto_id is distinct from new.auto_id then
-    new.ecv_v_case := v_auto.ecv;
     if v_auto.stav <> 'aktivne' then
       raise exception 'Auto % (VIN %) je v stave „%“ a nedá sa dať na zmluvu.',
         coalesce(v_auto.ecv, 'bez EČV'), v_auto.vin, case v_auto.stav when 'servis' then 'v servise' else 'vyradené' end;
@@ -1032,7 +1341,7 @@ begin
   values (v_id,
           -- jednotné poradie textu položky: model, EČV, VIN, obdobie
           format('Prenájom vozidla %s %s, EČV %s, VIN %s, obdobie %s – %s',
-                 v_auto.znacka, v_auto.model, coalesce(v_p.ecv_v_case, v_auto.ecv, '—'), v_auto.vin,
+                 v_auto.znacka, v_auto.model, coalesce(public.ecv_za_obdobie(v_auto.id, v_p.datum_od, v_p.datum_do), v_p.ecv_v_case, '—'), v_auto.vin,
                  to_char(v_p.datum_od, 'DD.MM.YYYY'), to_char(v_p.datum_do, 'DD.MM.YYYY'))
             || case when v_p.cena_typ = 'spolu' then format(' (%s, dohodnutá suma)', public._dni_text(v_dni)) else '' end,
           case when v_p.cena_typ = 'spolu' then 1 else v_dni end,
@@ -1470,7 +1779,9 @@ language sql stable set search_path = public as $$
   ),
   r as (
     select z.id as zmluva_id, z.cislo as zmluva_cislo, z.odberatel_id, z.odberatel_nazov as odberatel, z.fakturacia,
-           u.id as usek_id, u.auto_id, a.znacka || ' ' || a.model as auto, coalesce(u.ecv_v_case, a.ecv) as ecv, a.vin,
+           u.id as usek_id, u.auto_id, a.znacka || ' ' || a.model as auto, 
+           -- EČV, ktoré malo auto vo fakturovanom období (pri zmene počas obdobia všetky)
+           coalesce(public.ecv_za_obdobie(u.auto_id, coalesce(n.obdobie_od, u.datum_do, u.datum_od), coalesce(n.obdobie_do, u.datum_do, u.datum_od)), u.ecv_v_case) as ecv, a.vin,
            u.mesacna_cena, mes.mesiac, n.obdobie_od, n.obdobie_do, n.dni, n.cely_mesiac, n.denna,
            n.suma as narok, coalesce(fakt.suma, 0) as vyfakturovane,
            -- Centový rozdiel zo zaokrúhlenia sa neopravuje: staršie faktúry sa počítali ako zaokrúhlená denná cena × dni
@@ -2091,17 +2402,24 @@ begin
   end if;
 
   v_ecv := case when v_ecv ~ '^[A-Z0-9]{7}$' then substr(v_ecv, 1, 2) || ' ' || substr(v_ecv, 3) else v_ecv end;
+  select * into v_a from public.auta where vin = v_vin;
   select * into v_ine from public.auta where ecv = v_ecv and vin <> v_vin and stav <> 'vyradene' limit 1;
-  if found then
-    raise exception 'EČV % má v databáze iné auto (% %, VIN %). Skontrolujte VIN a EČV v PDF. Ak sa tabuľky naozaj presunuli, najprv opravte EČV pôvodného auta v záložke Autá.',
+  -- staršie EČV toho istého auta (tabuľky už medzitým prešli inam) nevadí, údaje v evidencii sa nemenia
+  if v_ine.id is not null and not exists (select 1 from public.ecv_historia where auto_id = v_a.id and ecv = v_ecv) then
+    raise exception 'EČV % má v databáze iné auto (% %, VIN %). Skontrolujte VIN a EČV v PDF. Ak sa tabuľky naozaj presunuli, najprv zapíšte zmenu EČV v záložke Autá.',
       v_ecv, v_ine.znacka, v_ine.model, v_ine.vin;
   end if;
   select * into v_a from public.auta where vin = v_vin;
   if not found then
     if v_vin !~ '^[A-HJ-NPR-Z0-9]{17}$' then raise exception 'VIN musí mať 17 znakov bez písmen I, O a Q.'; end if;
     insert into public.auta (vin, ecv, znacka, model) values (v_vin, v_ecv, p -> 'auto' ->> 'znacka', p -> 'auto' ->> 'model') returning * into v_a;
-  elsif v_a.ecv is distinct from v_ecv then
-    update public.auta set ecv = v_ecv where id = v_a.id;
+  elsif not exists (select 1 from public.ecv_historia where auto_id = v_a.id and ecv = v_ecv) then
+    -- iné EČV ako v evidencii: platí od začiatku kalendára. Ak je v evidencii EČV s novším dátumom, ostáva to z evidencie.
+    select least(min((e ->> 'obdobie_od')::date), public._dnes()) into v_od from jsonb_array_elements(p -> 'splatky') e;
+    if not exists (select 1 from public.ecv_historia where auto_id = v_a.id and platne_do is null and platne_od >= v_od) then
+      select greatest(v_od, max(platne_do) + 1) into v_od from public.ecv_historia where auto_id = v_a.id or ecv = v_ecv;
+      perform public._zmen_ecv(v_a.id, v_ecv, v_od, null, null, format('Podľa splátkového kalendára %s', v_cislo), v_uid);
+    end if;
   end if;
 
   select min((e ->> 'obdobie_od')::date), max((e ->> 'obdobie_do')::date), count(*), count(*) filter (where (e ->> 'fakturovat')::boolean)
@@ -2308,7 +2626,9 @@ select f.*,
        coalesce(a.vin, (select string_agg(distinct av.vin, ', ') from public.polozky_faktury pf
                           join public.zmluvy_vozidla u on u.id = pf.usek_id join public.auta av on av.id = u.auto_id
                          where pf.faktura_id = f.id)) as vin,
-       coalesce(p.ecv_v_case, (select string_agg(distinct coalesce(u.ecv_v_case, '—'), ', ') from public.polozky_faktury pf
+       -- EČV z textu vystavenej faktúry, neskoršia zmena EČV ho neovplyvní
+       coalesce((select string_agg(distinct substring(pf.popis from 'EČV ([^,]+),'), ', ') from public.polozky_faktury pf where pf.faktura_id = f.id),
+                p.ecv_v_case, (select string_agg(distinct coalesce(u.ecv_v_case, '—'), ', ') from public.polozky_faktury pf
                           join public.zmluvy_vozidla u on u.id = pf.usek_id where pf.faktura_id = f.id)) as ecv,
        z.cislo as zmluva_cislo,
        pov.cislo as povodna_cislo,
@@ -2386,6 +2706,9 @@ select z.*,
        (select count(*) from public.dodatky d where d.zmluva_id = z.id and d.typ <> 'skorsie_vratenie') as pocet_dodatkov,
        (select count(*) from public.zmluvy_prilohy pr where pr.zmluva_id = z.id and pr.dodatok_id is null) as pocet_priloh,
        (select count(*) from public.dodatky d where d.zmluva_id = z.id and not d.podpisany and d.typ <> 'skorsie_vratenie') as dodatky_bez_podpisu,
+       -- predošlé EČV áut počas nájmu, aby sa zmluva dala nájsť aj podľa nich
+       (select string_agg(distinct h.ecv, ', ') from public.zmluvy_vozidla u join public.ecv_historia h on h.auto_id = u.auto_id
+         where u.zmluva_id = z.id and h.platne_do >= u.datum_od and h.platne_do < coalesce(u.datum_do, 'infinity'::date)) as ecv_predtym,
        (select meno from public.pouzivatelia where id = z.podpisana_oznacil_id) as podpisana_oznacil,
        (select max(pf.mesiac) from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
           where f.zmluva_id = z.id and f.stav = 'vystavena' and f.typ = 'faktura') as vyfakturovane_do,
@@ -2404,7 +2727,10 @@ select z.*,
 create view public.v_zmluvy_vozidla with (security_invoker = true) as
 select u.*, a.vin, a.ecv as ecv_teraz, a.znacka, a.model,
        z.cislo as zmluva_cislo, o.nazov as odberatel,
-       d1.poradie as dodatok_poradie, d2.poradie as zmena_dodatok_poradie, z.typ_zmluvy
+       d1.poradie as dodatok_poradie, d2.poradie as zmena_dodatok_poradie, z.typ_zmluvy,
+       -- predošlé EČV počas nájmu, napr. „BL 123AB (do 14.12.2026)“
+       (select string_agg(h.ecv || ' (do ' || to_char(h.platne_do, 'DD.MM.YYYY') || ')', ', ' order by h.platne_do) from public.ecv_historia h
+         where h.auto_id = u.auto_id and h.platne_do >= u.datum_od and h.platne_do < coalesce(u.datum_do, 'infinity'::date)) as ecv_predtym
   from public.zmluvy_vozidla u
   join public.auta a on a.id = u.auto_id
   join public.zmluvy z on z.id = u.zmluva_id
@@ -2460,7 +2786,8 @@ language sql stable set search_path = public as $$
                             from public.prenajmy p join public.auta a on a.id = p.auto_id
                             join public.odberatelia o on o.id = p.odberatel_id
                             left join public.faktury f on f.prenajom_id = p.id where p.id = p_id)
-    when 'auta' then (select concat_ws(' ', a.ecv, a.vin, a.znacka, a.model) from public.auta a where a.id = p_id)
+    when 'auta' then (select concat_ws(' ', a.ecv, a.vin, a.znacka, a.model,
+                               (select string_agg(h.ecv, ' ') from public.ecv_historia h where h.auto_id = a.id)) from public.auta a where a.id = p_id)
     when 'odberatelia' then (select concat_ws(' ', o.nazov, o.ico, o.dic, o.ic_dph, o.meno, o.priezvisko)
                                from public.odberatelia o where o.id = p_id)
     when 'zmluvy' then (select concat_ws(' ', zm.cislo, o.nazov, o.ico, o.meno, o.priezvisko,
@@ -2534,6 +2861,15 @@ language sql stable set search_path = public as $$
   )
 $$;
 
+-- jednorazovo (verzia 38): bežiace zmluvy ukazujú aktuálne EČV auta (predtým EČV z času založenia zmluvy)
+do $$
+declare r record;
+begin
+  if exists (select 1 from public.nastavenia where kluc = '_migracia_v38') then return; end if;
+  for r in select id from public.auta loop perform public._obnov_ecv_najmov(r.id, public._dnes()); end loop;
+  insert into public.nastavenia (kluc, hodnota) values ('_migracia_v38', '1');
+end $$;
+
 -- =====================================================================
 -- BEZPEČNOSŤ
 -- Riadkové zabezpečenie (RLS) je zapnuté a pre verejný kľúč (anon) nie je
@@ -2556,6 +2892,8 @@ alter table public.dodatky         enable row level security;
 alter table public.fakturacne_davky enable row level security;
 alter table public.zmluvy_prilohy  enable row level security;
 alter table public.splatky         enable row level security;
+alter table public.ecv_zmeny       enable row level security;
+alter table public.ecv_historia    enable row level security;
 
 do $$
 begin
@@ -2578,6 +2916,11 @@ begin
     -- zmluvy, autá na zmluve a dodatky sa menia iba cez funkcie (vytvor_zmluvu, pridaj_dodatok, zmaz_zmluvu)
     execute 'revoke insert, delete, truncate on public.zmluvy from service_role';
     execute 'revoke insert, update, delete, truncate on public.zmluvy_vozidla, public.dodatky, public.fakturacne_davky, public.zmluvy_prilohy, public.splatky from service_role';
+    -- EČV sa mení iba cez zmen_ecv, oprav_ecv, zrus_zmenu_ecv a nove_auto_s_ecv
+    execute 'revoke insert, update, delete, truncate on public.ecv_zmeny, public.ecv_historia from service_role';
+    execute 'revoke execute on function public._zmen_ecv(bigint, text, date, text, text, text, bigint) from service_role';
+    execute 'revoke execute on function public._nastav_ecv_aut(bigint[]) from service_role';
+    execute 'revoke execute on function public._obnov_ecv_najmov(bigint, date) from service_role';
     -- história a faktúry sa cez aplikáciu nedajú priamo prepisovať
     execute 'revoke update, delete, truncate on public.historia from service_role';
     execute 'revoke insert, delete, truncate on public.faktury, public.polozky_faktury from service_role';

@@ -71,7 +71,7 @@ const ZORADENIE_ZMLUV = {
   auta: ['počet áut (najviac)', (a, b) => Number(b.pocet_aut) - Number(a.pocet_aut) || porovnaj(a.cislo, b.cislo)],
   vyfakturovane: ['vyfakturované do (najstaršie)', (a, b) => porovnaj(a.vyfakturovane_do || '0000', b.vyfakturovane_do || '0000') || porovnaj(a.cislo, b.cislo)],
 };
-const textZmluvy = (z) => bezDiakritikyText(`${z.cislo} ${z.typ_zmluvy === 'kratkodoba' ? 'kratkodoby prenajom' : ''} ${z.odberatel} ${z.auta_text || ''} ${String(z.auta_text || '').replace(/\s/g, '')} ${z.vratene_auta || ''} ${z.poznamka || ''}`);
+const textZmluvy = (z) => bezDiakritikyText(`${z.cislo} ${z.typ_zmluvy === 'kratkodoba' ? 'kratkodoby prenajom' : ''} ${z.odberatel} ${z.auta_text || ''} ${String(z.auta_text || '').replace(/\s/g, '')} ${z.vratene_auta || ''} ${z.ecv_predtym || ''} ${String(z.ecv_predtym || '').replace(/\s/g, '')} ${z.poznamka || ''}`);
 stranky.zmluvy = async () => {
   const vsetky = (await api('/zmluvy')).filter((z) => z.typ_zmluvy !== 'nahradne'); // náhradné vozidlá majú vlastnú stránku
   const filtre = {
@@ -467,7 +467,7 @@ async function detailZmluvy(id) {
     <div class="tabulka-obal"><table>
       <thead><tr><th>Auto</th><th>EČV / VIN</th><th>Od</th><th>Do</th>${jeKratkodoba(z) ? '<th class="cislo">Cena</th><th class="cislo">Za obdobie</th>' : '<th class="cislo">Mesačne</th><th class="cislo">Denne (/30)</th>'}<th>Zmeny</th></tr></thead>
       <tbody>${d.auta.map((u) => `<tr style="${u.datum_do && u.datum_do < dnesD ? 'opacity:.6' : ''}">
-        <td>${esc(u.znacka)} ${esc(u.model)}</td><td>${esc(u.ecv_v_case || u.ecv_teraz || '—')}<div class="tlmene"><code>${esc(u.vin)}</code></div></td>
+        <td>${esc(u.znacka)} ${esc(u.model)}</td><td>${esc(u.ecv_v_case || u.ecv_teraz || '—')}${u.ecv_predtym ? `<div class="tlmene">predtým ${esc(u.ecv_predtym)}</div>` : ''}<div class="tlmene"><code>${esc(u.vin)}</code></div></td>
         <td>${datum(u.datum_od)}</td><td>${u.datum_do ? datum(u.datum_do) : 'neurčito'}</td>
         ${u.cena_typ && u.cena_typ !== 'mesacna' ? `<td class="cislo">${cenaUseku(u)}</td><td class="cislo">${u.cena_typ === 'denna' ? `${rozdielDni(u.datum_od, u.datum_do) + 1} dní · ${eur(Math.round((rozdielDni(u.datum_od, u.datum_do) + 1) * u.denna_cena * 100) / 100)}` : eur(u.suma_spolu)}</td>`
           : `<td class="cislo">${eur(u.mesacna_cena)}</td><td class="cislo">${eur(Math.round(u.mesacna_cena / 30 * 100) / 100)}</td>`}
@@ -818,7 +818,7 @@ async function zmenaVozidla(autoId) {
       <div class="zv-tlacidla">${x.typ === 'zmluva'
         ? x.u.typ_zmluvy === 'nahradne' ? `<button class="hlavne" data-zv="${i}:skorsie_vratenie">Skoršie vrátenie</button>`
         : `<button class="hlavne" data-zv="${i}:skorsie_vratenie">Skoršie vrátenie</button><button data-zv="${i}:predlzenie">Predĺženie</button><button data-zv="${i}:vymena_vozidla">Výmena auta</button><button data-zv="${i}:zmena_ceny">Zmena ceny</button>`
-        : `<button class="hlavne" data-zv="${i}:vratenie">Vrátenie auta</button><button data-zv="${i}:predlzit">Predĺžiť</button>`}</div></div>`;
+        : `<button class="hlavne" data-zv="${i}:vratenie">Vrátenie auta</button><button data-zv="${i}:predlzit">Predĺžiť</button>`}<button data-zv="${i}:ecv">Zmena EČV</button></div></div>`;
   const telo = zoznam.length
     ? `${autoId ? '' : '<input class="hladat zv-hladat" placeholder="Hľadať EČV, VIN, auto alebo odberateľa…" autofocus>'}
        <div class="zv-zoznam">${zoznam.map(html).join('')}</div>
@@ -840,6 +840,7 @@ async function zmenaVozidla(autoId) {
       const [i, akcia] = b.dataset.zv.split(':');
       const x = zoznam[Number(i)];
       el.remove();
+      if (akcia === 'ecv') return formZmenaEcv(x.a.id);
       if (x.typ === 'prenajom') return akcia === 'vratenie' ? vratenieAuta(x.r) : predlzeniePrenajmu(x.r);
       let dz;
       try { dz = await api(`/zmluvy/${x.u.zmluva_id}`); } catch (e) { return hlasenie(e.message, 'chyba'); }
