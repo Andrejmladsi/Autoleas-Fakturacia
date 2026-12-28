@@ -1513,6 +1513,7 @@ stranky.historia = async () => {
 
 // ---------- Autá ----------
 let filterAut = 'evidencia'; // 'evidencia' = autá Autoleasu, 'predane' = predané
+let hladatAuta = '';
 stranky.auta = async () => {
   const [vsetkyAuta, prenajmy, useky, predaje, ecvHistoria] = await Promise.all([api('/auta'), api('/prenajmy'), api('/zmluvy-auta'), api('/predaje'), api('/ecv-historia')]);
   const pocetPredanych = vsetkyAuta.filter((a) => a.predane_dna).length;
@@ -1538,18 +1539,42 @@ stranky.auta = async () => {
   obsah.innerHTML = `
     <div class="hlavicka"><div><h1>Autá</h1><div class="podnadpis">Vozový park na prenájom. Auto je určené číslom VIN, EČV sa môže meniť.</div></div>
       <button class="hlavne" id="novy">+ Nové auto</button></div>
-    <div class="filtre">${pocetPredanych ? `<button data-filter-aut="evidencia" class="${filterAut === 'evidencia' ? 'zvoleny' : ''}">V evidencii <span class="h-pocet">${vsetkyAuta.length - pocetPredanych}</span></button><button data-filter-aut="predane" class="${filterAut === 'predane' ? 'zvoleny' : ''}">Predané <span class="h-pocet">${pocetPredanych}</span></button>` : `<span class="tlmene">${zoznam.length} áut</span>`}<span class="spacer"></span>${vyberZoradenia('auta', ZORADENIE_AUT)}</div>
+    <div class="filtre"><input id="auta-hladat" class="hladat" type="search" style="max-width:420px;flex:1 1 300px" autocomplete="off" placeholder="Hľadať: začiatok EČV, auto, VIN, komu je prenajaté…" value="${esc(hladatAuta)}">
+      <span class="tlmene" id="auta-pocet"></span></div>
+    <div class="filtre">${pocetPredanych ? `<button data-filter-aut="evidencia" class="${filterAut === 'evidencia' ? 'zvoleny' : ''}">V evidencii <span class="h-pocet" id="auta-pocet-evidencia">${vsetkyAuta.length - pocetPredanych}</span></button><button data-filter-aut="predane" class="${filterAut === 'predane' ? 'zvoleny' : ''}">Predané <span class="h-pocet" id="auta-pocet-predane">${pocetPredanych}</span></button>` : `<span class="tlmene">${zoznam.length} áut</span>`}<span class="spacer"></span>${vyberZoradenia('auta', ZORADENIE_AUT)}</div>
     <div class="karta tabulka-obal"><table>
       <thead><tr><th>EČV</th><th>Auto / VIN</th><th>Dnes</th><th class="cislo">Aktuálna cena bez DPH</th><th></th></tr></thead>
-      <tbody>${zoznam.map((a) => { if (a.predane_dna) return riadokPredaneho(a, predaje.find((p) => p.auto_id === a.id), ecvHistoria.filter((h) => h.auto_id === a.id)); const t = teraz(a), n = dalsie(a); return `<tr>
+      <tbody>${zoznam.map((a) => { if (a.predane_dna) return riadokPredaneho(a, predaje.find((p) => p.auto_id === a.id), ecvHistoria.filter((h) => h.auto_id === a.id)); const t = teraz(a), n = dalsie(a); return `<tr data-auto="${a.id}">
         <td class="nowrap">${a.ecv ? `<b>${esc(a.ecv)}</b>` : stitok(['bez EČV', 's-cerveny'])}${predosleEcv(ecvHistoria.filter((h) => h.auto_id === a.id))}</td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}<div class="tlmene"><code>${esc(a.vin)}</code></div></td>
         <td>${t ? `${stitok([t.zmluva ? 'Na zmluve' : 'Krátkodobý prenájom', 's-oranzovy'])}<div class="tlmene orez" style="max-width:220px" title="${esc(t.odberatel)}">${esc(t.odberatel)}</div><div class="tlmene">${t.zmluva ? esc(t.zmluva) + ' · ' : ''}${t.datum_do ? 'do ' + datum(t.datum_do) : 'na dobu neurčitú'}</div>${t.po_termine ? stitok(['Po termíne vrátenia', 's-cerveny']) : ''}` : a.stav === 'aktivne' ? stitok(['Voľné', 's-zeleny']) : stitok(STAV_AUTA[a.stav])}</td>
         <td class="cislo auta-cena">${t ? `${cenaText(t)}<div class="tlmene">${t.zmluva ? (t.krat ? (t.za === 'deň' ? 'cena za deň (krátkodobý prenájom)' : 'dohodnutá suma (krátkodobý prenájom)') : 'mesačná cena zo zmluvy') : t.za === 'deň' ? 'denná sadzba prenájmu' : 'dohodnutá suma prenájmu'}</div>` : '<span class="tlmene">—</span>'}
           ${n ? `<div class="tlmene" title="${esc(n.odberatel)}">ďalej od ${datum(n.datum_od)}: ${eur(n.cena)} / ${n.za}${n.zmluva ? ` (${esc(n.zmluva)})` : ''}</div>` : ''}</td>
         <td class="akcie auta-akcie">${t ? `<button class="male tl-zmena" data-zmena-auta="${a.id}">Vrátenie / zmena</button> ` : ''}<button class="male" data-zmena-ecv="${a.id}">Zmena EČV</button> <button class="male" data-upravit="${a.id}">Upraviť</button> <button class="male" data-predaj="${a.id}">Predaj</button> <button class="male" data-historia="${a.id}">História</button> <button class="male nebezpecne" data-zmazat="${a.id}">Zmazať</button></td>
-      </tr>`; }).join('') || '<tr><td colspan="5" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}</tbody>
+      </tr>`; }).join('') || '<tr><td colspan="5" class="prazdne">Zatiaľ žiadne autá.</td></tr>'}<tr id="auta-nic" hidden><td colspan="5" class="prazdne"></td></tr></tbody>
     </table></div>`;
   $('#novy').onclick = () => formAuto();
+  // Hľadanie bez prekreslenia stránky (kurzor ostane v poli): skryjú sa riadky, ktoré nevyhovujú.
+  const naHladanie = vsetkyAuta.map((a) => {
+    const t = a.predane_dna ? null : teraz(a);
+    return { id: a.id, ecv: a.ecv, vin: a.vin, stareEcv: ecvHistoria.filter((h) => h.auto_id === a.id && h.platne_do).map((h) => h.ecv),
+      texty: [a.znacka, a.model, ...(t ? [t.odberatel, t.zmluva] : [])] };
+  });
+  const idPredanych = new Set(vsetkyAuta.filter((a) => a.predane_dna).map((a) => a.id));
+  const slovoAuta = (n) => (n === 1 ? 'auto' : n >= 2 && n <= 4 ? 'autá' : 'áut');
+  const filtrujAuta = () => {
+    hladatAuta = $('#auta-hladat').value;
+    const najdene = najdiAuta(naHladanie, hladatAuta);
+    const predanych = [...najdene].filter((id) => idPredanych.has(id)).length;
+    const vEvidencii = najdene.size - predanych;
+    const [tu, inde] = filterAut === 'predane' ? [predanych, vEvidencii] : [vEvidencii, predanych];
+    obsah.querySelectorAll('tr[data-auto]').forEach((r) => { r.hidden = !najdene.has(Number(r.dataset.auto)); });
+    if (pocetPredanych) { $('#auta-pocet-evidencia').textContent = vEvidencii; $('#auta-pocet-predane').textContent = predanych; }
+    const hlada = Boolean(hladatAuta.trim());
+    $('#auta-pocet').textContent = hlada ? `${tu} ${slovoAuta(tu)}` : '';
+    $('#auta-nic').hidden = !(hlada && !tu && zoznam.length);
+    $('#auta-nic td').textContent = `Hľadaniu „${hladatAuta.trim()}“ tu nevyhovuje žiadne auto.${inde ? ` ${filterAut === 'predane' ? 'V evidencii' : 'Medzi predanými'}: ${inde} ${slovoAuta(inde)}.` : ''}`;
+  };
+  $('#auta-hladat').oninput = filtrujAuta; filtrujAuta();
   obsah.querySelectorAll('[data-filter-aut]').forEach((b) => { b.onclick = () => { filterAut = b.dataset.filterAut; stranky.auta(); }; });
   obsah.querySelectorAll('[data-predaj]').forEach((b) => { b.onclick = () => predajVozidla(zoznam.find((a) => String(a.id) === b.dataset.predaj)); });
   obsah.querySelectorAll('[data-zrus-predaj]').forEach((b) => { b.onclick = () => zrusPredaj(zoznam.find((a) => String(a.id) === b.dataset.zrusPredaj)); });
