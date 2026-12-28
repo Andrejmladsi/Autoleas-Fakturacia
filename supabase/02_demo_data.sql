@@ -548,7 +548,8 @@ begin
     execute 'revoke execute on function public.doplnit_kratkodobe_zmluvy() from anon, authenticated, public';
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    execute 'grant execute on function public.naplnit_demo_data() to service_role';
+    -- Zmazala by aj históriu zmien, preto ju appka volať nesmie (iba majiteľ projektu v Supabase, SQL Editor).
+    execute 'revoke execute on function public.naplnit_demo_data() from service_role';
     execute 'grant execute on function public.doplnit_ukazkove_zmluvy() to service_role';
     execute 'grant execute on function public.uzavriet_stare_ukazkove() to service_role';
     execute 'grant execute on function public.doplnit_kratkodobe_zmluvy() to service_role';
@@ -558,7 +559,7 @@ end $$;
 -- Pri prvom spustení naplníme databázu (ak je prázdna).
 do $$
 begin
-  if not exists (select 1 from public.odberatelia) then
+  if not exists (select 1 from public.odberatelia) and not exists (select 1 from public.historia) then
     raise notice '%', public.naplnit_demo_data();
   else
     raise notice 'Dáta už existujú – nič sa nemenilo.';

@@ -24,7 +24,7 @@ dáta sú uložené v bezplatnej databáze **Supabase** v EÚ.
 - **Overenie e-faktúry**: podľa IČO alebo DIČ zistí, či firma prijíma e-faktúry v sieti Peppol, a priradí jej **Peppol ID**.
 - **Autá**: hlavným identifikátorom je **VIN**, EČV sa môže meniť. Tlačidlo **Zmena EČV** zapíše nové EČV, prenos z iného auta alebo vzájomnú výmenu s dátumom. Pri aute ostáva história, odkedy a dokedy malo ktoré EČV, a auto sa dá nájsť aj podľa starého EČV. Vyhľadávací riadok filtruje autá počas písania: „AA“ ukáže EČV, ktoré na AA začínajú, inak hľadá značku, model, VIN alebo toho, komu je auto dnes prenajaté.
 - **História zmien**: kto, kedy a čo zmenil, vyfakturoval alebo exportoval. Vyhľadávanie (číslo zmluvy či faktúry, EČV, VIN, firma, meno, IČO) a filtre podľa akcie, typu záznamu, používateľa a obdobia.
-- **Nastavenia a pravidlá**: údaje vašej firmy na faktúre, sadzba DPH, splatnosť a tlačidlo na obnovenie ukážkových dát pred prezentáciou.
+- **Nastavenia a pravidlá**: údaje vašej firmy na faktúre, sadzba DPH, splatnosť a doplnenie ukážkových zmlúv.
 
 ---
 
@@ -126,7 +126,7 @@ stiahnuť ZIP z GitHubu, prekopírovať súbory do priečinka aplikácie a v Sup
 
 ## Pred prezentáciou
 
-- V **Nastavenia a pravidlá** kliknite na **Obnoviť ukážkové dáta**. Všetky dáta sa vrátia do pôvodného stavu a dátumy sa posunú podľa dnešného dňa.
+- V Supabase otvorte **SQL Editor** a spustite `select public.naplnit_demo_data();`. Pozor, zmaže všetky údaje aj históriu zmien, preto to v aplikácii nejde. Všetky dáta sa vrátia do pôvodného stavu a dátumy sa posunú podľa dnešného dňa.
 - Bezplatný projekt Supabase sa po **7 dňoch bez používania uspí**. Ak aplikácia hlási, že sa nevie spojiť,
   prihláste sa do Supabase a pri projekte kliknite **Restore project**. Ideálne aplikáciu otvorte deň pred prezentáciou.
 
