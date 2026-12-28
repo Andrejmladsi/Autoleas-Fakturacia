@@ -436,3 +436,4 @@ label.drop-velka.drop-vybrane { border-color: #86d4a9; background: var(--zelena-
 /* Autá: tlačidlá sa zalomia pod seba, aby boli viditeľné aj na menšej obrazovke */
 .tab-auta td.akcie { white-space: normal; min-width: 210px; }
 .tab-auta td.akcie button { margin: 2px 0; }
+.tab-auta td.cislo { white-space: normal; max-width: 210px; }
