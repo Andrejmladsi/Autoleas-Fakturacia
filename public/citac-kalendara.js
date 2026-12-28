@@ -367,12 +367,20 @@
     if (!v || !v.iste) istota.vin = { moznosti: [...new Set([k.vin, ...viny.filter(P.tvarVin)])], sprava: 'VIN je na skene ťažko čitateľný. Porovnajte ho s PDF znak po znaku.' };
     // EČV: porovnáva sa aj s názvom súboru (napr. „SK 26999 BL123AB.pdf“)
     const zNazvu = (String(subor.name || '').toUpperCase().match(/(?:^|[^A-Z0-9])([A-Z]{2})[\s_-]?(\d{3}[A-Z]{2})(?=[^A-Z0-9]|$)/) || []).slice(1).join('');
+    const nazovEcv = zNazvu ? opravEcv(zNazvu) : '';
     const ecvCit = texty('ecv').concat(zoStrany(miesta.ecv || { x0: 0, x1: 0, y0: 0, y1: 0 })).map((t) => opravEcv(t)).filter(Boolean);
-    if (zNazvu) ecvCit.push(opravEcv(zNazvu));
-    const e = vyber(ecvCit, (x) => x);
-    k.ecv = e.hodnota || P.upravEcv(texty('ecv')[0] || '');
-    // istá je iba EČV, ktorá sa zhoduje s názvom súboru, alebo ju rovnako prečítali aspoň štyri z piatich čítaní
-    if (!(zNazvu ? e.hodnota === opravEcv(zNazvu) && e.hlasy >= 3 : e.hlasy >= 4)) istota.ecv = e;
+    // hlavné čítanie = porovnanie so vzorom písma, ostatné čítania ho potvrdzujú
+    const tvar = miesta.ecv ? await vzorEcv(obraz, maska, miesta.ecv, ecvCit.map((x) => x.replace(/\s/g, ''))) : null;
+    if (tvar && tvar.zhoda >= 0.55) {
+      k.ecv = P.upravEcv(tvar.ecv);
+      const iste = nazovEcv ? nazovEcv === k.ecv : tvar.zhoda >= 0.7 && tvar.odstup >= 0.12;
+      if (!iste) istota.ecv = { moznosti: [...new Set([k.ecv, nazovEcv, ...ecvCit])].filter(Boolean) };
+    } else {
+      const e = vyber(nazovEcv ? [...ecvCit, nazovEcv] : ecvCit, (x) => x);
+      k.ecv = e.hodnota || P.upravEcv(texty('ecv')[0] || '');
+      // istá je iba EČV, ktorá sa zhoduje s názvom súboru, alebo ju rovnako prečítali aspoň štyri z piatich čítaní
+      if (!(nazovEcv ? e.hodnota === nazovEcv && e.hlasy >= 3 : e.hlasy >= 4)) istota.ecv = e;
+    }
     const cisloNazvu = (String(subor.name || '').match(/(?:^|\D)(\d{5})(?=\D|$)/) || [])[1];
     if (cisloNazvu && k.cislo && !k.cislo.endsWith(cisloNazvu)) istota.cislo = { moznosti: [k.cislo, `SG ${cisloNazvu}`], sprava: `V názve súboru je číslo ${cisloNazvu}, v PDF som prečítal ${k.cislo}.` };
     else if (cisloNazvu && k.cislo) delete istota.cislo;
@@ -452,6 +460,132 @@
     const [vin, c] = z[0];
     const zhodne = cit.filter((t) => t === vin).length;
     return { vin, iste: zhodne >= 2 && cenaTvaru(vin) === 0 && (!z[1] || z[1][1] - c > 2) };
+  }
+
+  // ---------- EČV podľa tvaru znakov ----------
+  // Kalendáre sú písané písmom Calibri. Každý znak sa porovná so vzorom písmena (na 1., 2., 6. a 7. mieste)
+  // alebo číslice (na 3. až 5. mieste) a vyberie sa sedem znakov, ktoré spolu najlepšie kryjú obraz v PDF.
+  const PISMENA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', CISLICE = '0123456789';
+  let pismoP = null;
+  const vzory = new Map();
+  function pismo() {
+    if (!pismoP) {
+      const f = new FontFace('VzorEcv', `url(${ZAKLAD}/pismo-ecv/carlito-bold-ecv.woff2)`);
+      pismoP = f.load().then((x) => { document.fonts.add(x); return true; }).catch(() => { pismoP = null; return false; });
+    }
+    return pismoP;
+  }
+  // Vzory znakov vo veľkosti em (v bodoch obrazu): { sirka, w, h, d } – d je krytie 0 až 1, mierne rozmazané ako na skene
+  // hrubka = o koľko bodov je tlač hrubšia (kópie a čiernobiele skeny písmo zhrubnú)
+  function vzorPisma(em, hrubka) {
+    const kluc = `${em}|${hrubka}`;
+    if (vzory.has(kluc)) return vzory.get(kluc);
+    const v = {}, h = Math.ceil(em * 0.64) + 6, zaklad = h - 3;
+    for (const z of PISMENA + CISLICE) {
+      const c = novePlatno(em + 8, h), g = c.getContext('2d', { willReadFrequently: true });
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = '#000'; g.font = `${em}px VzorEcv`; g.filter = 'blur(0.9px)';
+      const sirka = g.measureText(z).width, w = Math.round(sirka);
+      g.fillText(z, 0, zaklad);
+      if (hrubka) { g.lineWidth = hrubka; g.lineJoin = 'round'; g.strokeText(z, 0, zaklad); }
+      const px = g.getImageData(0, 0, w, h).data, d = new Float32Array(w * h);
+      for (let i = 0; i < d.length; i++) d[i] = 1 - px[i * 4] / 255;
+      v[z] = { sirka, w, h, d };
+    }
+    vzory.set(kluc, v);
+    return v;
+  }
+  async function vzorEcv(obraz, maska, o, citania = []) {
+    if (!(await pismo())) return null;
+    const x0 = Math.max(0, Math.round(o.x0)), y0 = Math.max(0, Math.round(o.y0)), y1 = Math.min(obraz.H, Math.round(o.y1));
+    const w = Math.min(obraz.W, Math.round(o.x1), x0 + 270) - x0, h = y1 - y0;
+    if (w < 80 || h < 24) return null;
+    // krytie 0 (papier) až 1 (tlač) podľa najsvetlejších a najtmavších bodov výrezu
+    const hod = new Float32Array(w * h), hist = new Uint32Array(256);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) hist[obraz.s[(y0 + y) * obraz.W + x0 + x]]++;
+    const kvantil = (q) => { let n = 0; for (let i = 0; i < 256; i++) { n += hist[i]; if (n >= q * w * h) return i; } return 255; };
+    const papier = kvantil(0.7), tlac = Math.min(kvantil(0.02), papier - 30);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y0 + y) * obraz.W + x0 + x;
+      hod[y * w + x] = maska[i] ? 0 : Math.max(0, Math.min(1, (papier - obraz.s[i]) / (papier - tlac)));
+    }
+    // Najlepšia cesta cez sedem znakov; medzi znakmi smie byť odchýlka 2 body.
+    // znaky v zakaz sa na danom mieste nesmú použiť (na zistenie, o koľko horšia je ďalšia možnosť)
+    const cesta = (V, cena, prazdne, miesto = -1, zakaz = []) => {
+      let vrstva = Array.from({ length: w }, (_, x) => ({ c: x < 60 ? prazdne(0, x) : 1e9, p: null, z: '' }));
+      for (let i = 0; i < 7; i++) {
+        const nova = Array.from({ length: w }, () => ({ c: 1e9, p: null }));
+        for (const z of (i >= 2 && i <= 4 ? CISLICE : PISMENA)) {
+          if (miesto === i && zakaz.includes(z)) continue;
+          for (let x = 0; x < w; x++) {
+            const n = vrstva[x].c + cena[z][x];
+            if (n > 1e8) continue;
+            const k0 = Math.round(x + V[z].sirka);
+            for (let d = -2; d <= 2; d++) {
+              const k = k0 + d, c = n + Math.abs(d) * 0.6;
+              if (k >= 0 && k < w && c < nova[k].c) nova[k] = { c, p: vrstva[x], z, od: x };
+            }
+          }
+        }
+        vrstva = nova;
+      }
+      let naj = null;
+      for (let x = 0; x < w; x++) { const c = vrstva[x].c + prazdne(x, x + 14); if (c < 1e8 && (!naj || c < naj.c)) naj = { c, koniec: vrstva[x] }; }
+      return naj;
+    };
+    let naj = null;
+    const skus = (em, hrubka, posunyY, krok) => {
+      const V = vzorPisma(em, hrubka), vh = V.A.h;
+      for (const dy of posunyY) {
+        if (dy < 0 || dy + vh > h) continue;
+        // tmavosť stĺpcov (prázdne miesto pred a za EČV musí byť naozaj prázdne)
+        const st = new Float32Array(w + 1);
+        for (let x = 0; x < w; x++) { let n = 0; for (let y = 0; y < vh; y++) { const q = hod[(dy + y) * w + x]; n += q * q; } st[x + 1] = st[x] + n; }
+        const prazdne = (a, b) => st[Math.max(0, Math.min(w, b))] - st[Math.max(0, Math.min(w, a))];
+        const cena = {};
+        for (const z of PISMENA + CISLICE) {
+          const t = V[z], c = cena[z] = new Float32Array(w).fill(1e9);
+          for (let x = 0; x + t.w <= w; x++) {
+            let n = 0;
+            for (let y = 0; y < vh; y += krok) { const r = (dy + y) * w + x, q = y * t.w; for (let i = 0; i < t.w; i += krok) { const e = hod[r + i] - t.d[q + i]; n += e * e; } }
+            c[x] = n * krok * krok;
+          }
+        }
+        const c = cesta(V, cena, prazdne);
+        if (c && (!naj || c.c < naj.c)) naj = { ...c, em, hrubka, V, cena, dy, prazdne };
+      }
+    };
+    // hrubé hľadanie veľkosti a polohy (každý druhý bod), potom hrúbka tlače a presná veľkosť a poloha
+    for (let em = 34; em <= 46; em += 2) skus(em, 1.5, Array.from({ length: Math.ceil(h / 2) }, (_, i) => i * 2), 2);
+    if (!naj) return null;
+    let { em, dy } = naj;
+    naj = null;
+    for (const hr of [0, 1.5, 3, 4.5]) skus(em, hr, [dy], 1);
+    const { hrubka } = naj;
+    for (const e of [em - 1, em, em + 1]) skus(e, hrubka, [dy - 1, dy, dy + 1], 1);
+    const znaky = [];
+    for (let u = naj.koniec; u && u.z; u = u.p) znaky.unshift(u);
+    const tlac1 = (z) => naj.V[z].d.reduce((n, x) => n + x * x, 0);
+    const tlaceneho = znaky.reduce((n, u) => n + tlac1(u.z), 0);
+    // Pre každé miesto: o koľko horšie sedia iné znaky (v podiele tlače jedného znaku). Pri tesnom výsledku rozhodnú
+    // ostatné čítania (citania = EČV prečítané inými spôsobmi), každé zhodné čítanie váži 0,03.
+    const text = znaky.map((u) => u.z);
+    const hlasy = (i, z) => citania.filter((t) => t.length === 7 && t[i] === z).length;
+    let odstup = 9;
+    const vysledok = text.map((z, i) => {
+      const moznosti = [{ z, o: 0 }], zakaz = [z];
+      for (let n = 0; n < 3; n++) {
+        const d = cesta(naj.V, naj.cena, naj.prazdne, i, zakaz);
+        if (!d) break;
+        let u = d.koniec; for (let j = 6; j > i; j--) u = u.p;
+        moznosti.push({ z: u.z, o: (d.c - naj.c) / (tlaceneho / 7) }); zakaz.push(u.z);
+      }
+      for (const m of moznosti) m.o -= hlasy(i, m.z) * 0.03;
+      moznosti.sort((a, b) => a.o - b.o);
+      odstup = Math.min(odstup, moznosti[1].o - moznosti[0].o);
+      return moznosti[0].z;
+    });
+    return { ecv: vysledok.join(''), zhoda: 1 - naj.c / tlaceneho, odstup };
   }
 
   // Zámeny podobných znakov podľa tvaru EČV: 2 písmená, 3 číslice, 2 písmená
