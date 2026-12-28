@@ -1,7 +1,7 @@
 /* Náhľad faktúry v rozložení, ako ju vytlačí POHODA (prevzaté z aplikácie TODOS Refakturácia) */
 .inv-sheet { position: relative; width: 794px; min-height: 1060px; margin: 0 auto; background: #fff; box-shadow: 0 4px 22px rgba(0,0,0,.18); padding: 34px 40px 24px; font: 12px/1.3 Arial, Helvetica, sans-serif; color: #000; overflow: hidden; text-align: left; }
 .inv-watermark { position: absolute; top: 44%; left: 50%; transform: translate(-50%, -50%) rotate(-28deg); font: 700 120px Arial, sans-serif; color: rgba(176, 1, 0, .07); letter-spacing: 10px; pointer-events: none; white-space: nowrap; }
-.inv-watermark.storno { color: rgba(176, 1, 0, .16); font-size: 110px; }
+.inv-watermark.neplatna { color: rgba(176, 1, 0, .16); font-size: 110px; }
 .inv-head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 3px; }
 .inv-iname { font-size: 17px; font-weight: 700; }
 .inv-title { font-size: 17px; font-weight: 700; color: #1a1a8c; }

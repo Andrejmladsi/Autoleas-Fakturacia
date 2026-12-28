@@ -1007,7 +1007,7 @@ begin
     end if;
   end if;
 
-  -- PRAVIDLO: vyfakturovaný prenájom sa už nedá meniť (faktúry sa nestornujú, opravuje sa dobropisom v POHODE).
+  -- PRAVIDLO: vyfakturovaný prenájom sa už nedá meniť (opravuje sa dobropisom).
   if tg_op = 'UPDATE' and exists (
        select 1 from public.faktury f where f.prenajom_id = new.id and f.stav = 'vystavena')
      and (new.datum_od, new.datum_do, new.denna_sadzba, new.auto_id, new.odberatel_id, new.stav = 'zruseny', new.rezim_dph, new.cena_typ, new.suma_spolu)
@@ -1030,13 +1030,13 @@ drop trigger if exists trg_kontrola_prenajmu on public.prenajmy;
 create trigger trg_kontrola_prenajmu before insert or update on public.prenajmy
   for each row execute function public.kontrola_prenajmu();
 
--- PRAVIDLO: vystavená faktúra sa nedá prepísať ani zmazať (iba stornovať).
+-- PRAVIDLO: vystavená faktúra sa nedá prepísať, zmazať ani zneplatniť, opravuje sa dobropisom.
 create or replace function public.ochrana_faktury() returns trigger
 language plpgsql set search_path = public as $$
 begin
   if current_setting('app.bez_historie', true) = '1' then return coalesce(new, old); end if;
   if tg_op = 'DELETE' then
-    raise exception 'Faktúru nie je možné zmazať. Použite storno.';
+    raise exception 'Faktúru nie je možné zmazať. Chyba sa opravuje dobropisom.';
   end if;
   -- Dátum dodania sa dá zmeniť iba funkciou zmen_datum_dodania (tá si zapne app.zmena_dodania a stráži pravidlá).
   if (to_jsonb(new) - 'stav' - 'pohoda_export_id' - 'skontrolovana_kedy' - 'skontroloval_id' - 'nahradena_fakturou_id'
@@ -1048,8 +1048,8 @@ begin
   if old.pohoda_export_id is not null and new.pohoda_export_id is distinct from old.pohoda_export_id then
     raise exception 'Faktúra % už bola exportovaná do POHODY.', old.cislo;
   end if;
-  if old.stav = 'stornovana' and new.stav <> 'stornovana' then
-    raise exception 'Stornovanú faktúru nie je možné obnoviť.';
+  if (old.stav = 'stornovana') is distinct from (new.stav = 'stornovana') then
+    raise exception 'Stav vystavenej faktúry nie je možné zmeniť. Chyba sa opravuje dobropisom.';
   end if;
   if old.stav = 'nahradena' and (new.stav <> 'nahradena' or new.nahradena_fakturou_id is distinct from old.nahradena_fakturou_id) then
     raise exception 'Nahradenú faktúru nie je možné obnoviť.';
@@ -1485,7 +1485,7 @@ begin
     v_popis := v_popis || format('. Prenájom bol už vyfakturovaný (%s), dni navyše sú v novom prenájme #%s.', v_fa, v_novy);
   else
     perform set_config('app.bez_historie', '', true);
-    raise exception 'Prenájom je už vyfakturovaný (faktúra %) do %. Faktúry sa nestornujú, rozdiel za skoršie vrátenie riešte dobropisom v POHODE.', v_fa, to_char(v_p.datum_do, fd);
+    raise exception 'Prenájom je už vyfakturovaný (faktúra %) do %. Rozdiel za skoršie vrátenie riešte dobropisom v POHODE.', v_fa, to_char(v_p.datum_do, fd);
   end if;
   perform set_config('app.bez_historie', '', true);
   perform public.zapis_historiu('prenajmy', v_p.id, 'vrátenie', v_popis);
@@ -1537,7 +1537,8 @@ begin
   return coalesce(v_novy, v_p.id);
 end $$;
 
--- Faktúry sa nestornujú (Andrej 17.12.2026): funkcia storna bola odstránená. Staré stornované faktúry v databáze ostávajú len na čítanie.
+-- Faktúry sa nestornujú (Andrej 17.12.2026): funkcia storna bola odstránená. Staré stornované faktúry ostávajú v tabuľke (číslo je obsadené),
+-- ale aplikácia ich nikde neukazuje: v_faktury, v_historia a hladaj_historiu ich vynechávajú (Andrej 28.12.2026).
 drop function if exists public.stornuj_fakturu(bigint, text);
 drop function if exists public.stornuj_fakturu(bigint);
 
@@ -1553,7 +1554,7 @@ begin
   end if;
   select * into v_f from public.faktury where id = p_faktura_id for update;
   if not found then raise exception 'Faktúra neexistuje.'; end if;
-  if v_f.stav = 'stornovana' then raise exception 'Faktúra je stornovaná.'; end if;
+  if v_f.stav = 'stornovana' then raise exception 'Faktúra neexistuje.'; end if;
   if v_f.stav = 'nahradena' then
     raise exception 'Faktúra % bola nahradená faktúrou % (nebola včas odoslaná do POHODY).', v_f.cislo, (select cislo from public.faktury where id = v_f.nahradena_fakturou_id);
   end if;
@@ -1639,7 +1640,7 @@ begin
   select string_agg(cislo, ', ') into v_zle from public.faktury
    where id = any(p_faktury) and (pohoda_export_id is not null or stav <> 'vystavena');
   if v_zle is not null then
-    raise exception 'Faktúry % už boli exportované, nahradené alebo stornované. Dvojitý export nie je povolený.', v_zle;
+    raise exception 'Faktúry % už boli exportované alebo nahradené. Dvojitý export nie je povolený.', v_zle;
   end if;
   if (select count(*) from public.faktury where id = any(p_faktury)) <> array_length(p_faktury, 1) then
     raise exception 'Niektorá z vybraných faktúr neexistuje.';
@@ -2923,7 +2924,8 @@ select f.*,
   left join public.zmluvy z on z.id = f.zmluva_id
   left join public.faktury pov on pov.id = f.povodna_faktura_id
   left join public.pouzivatelia pu on pu.id = f.vystavil_id
-  left join public.pohoda_exporty pe on pe.id = f.pohoda_export_id;
+  left join public.pohoda_exporty pe on pe.id = f.pohoda_export_id
+ where f.stav <> 'stornovana';
 
 create view public.v_prehlad with (security_invoker = true) as
 select
@@ -3020,6 +3022,13 @@ select u.*, a.vin, a.ecv as ecv_teraz, a.znacka, a.model,
   left join public.dodatky d1 on d1.id = u.dodatok_id
   left join public.dodatky d2 on d2.id = u.zmena_dodatok_id;
 
+-- Staré storná a celá história takých faktúr sa nikde neukazujú (Andrej 28.12.2026). Záznamy v tabuľke ostávajú.
+create or replace function public.skryty_zaznam(p_tabulka text, p_id bigint, p_akcia text) returns boolean
+language sql stable set search_path = public as $$
+  select p_akcia = 'storno'
+      or (p_tabulka = 'faktury' and exists (select 1 from public.faktury f where f.id = p_id and f.stav = 'stornovana'))
+$$;
+
 create view public.v_historia with (security_invoker = true) as
 select h.*,
        coalesce(case h.tabulka
@@ -3045,7 +3054,8 @@ select h.*,
                 else (select h2.zmeny from public.historia h2
                        where h2.tabulka = h.tabulka and h2.zaznam_id = h.zaznam_id and h2.akcia in ('zmazanie', 'vytvorenie')
                        order by h2.kedy desc, h2.id desc limit 1) end as udaje
-  ) s on true;
+  ) s on true
+ where not public.skryty_zaznam(h.tabulka, h.zaznam_id, h.akcia);
 
 -- Vyhľadávanie v histórii zmien (verzia 20): filtre podľa akcie, typu záznamu,
 -- účtovníka, dátumu a fulltext cez číslo zmluvy/faktúry, EČV, VIN, firmu, meno FO, IČO.
@@ -3067,7 +3077,7 @@ language sql stable set search_path = public as $$
     when 'prenajmy' then (select concat_ws(' ', 'prenajom', p.id, a.ecv, a.vin, a.znacka, a.model, o.nazov, o.ico, o.meno, o.priezvisko, f.cislo)
                             from public.prenajmy p join public.auta a on a.id = p.auto_id
                             join public.odberatelia o on o.id = p.odberatel_id
-                            left join public.faktury f on f.prenajom_id = p.id where p.id = p_id)
+                            left join public.faktury f on f.prenajom_id = p.id and f.stav = 'vystavena' where p.id = p_id)
     when 'auta' then (select concat_ws(' ', a.ecv, a.vin, a.znacka, a.model,
                                (select string_agg(h.ecv, ' ') from public.ecv_historia h where h.auto_id = a.id)) from public.auta a where a.id = p_id)
     when 'odberatelia' then (select concat_ws(' ', o.nazov, o.ico, o.dic, o.ic_dph, o.meno, o.priezvisko)
@@ -3101,7 +3111,8 @@ language sql stable set search_path = public as $$
   zaklad as materialized (
     select h.id, h.kedy, h.tabulka, h.zaznam_id, h.akcia, h.popis, h.zmeny
       from public.historia h
-     where (p_tabulka is null or h.tabulka = p_tabulka)
+     where not public.skryty_zaznam(h.tabulka, h.zaznam_id, h.akcia)
+       and (p_tabulka is null or h.tabulka = p_tabulka)
        and (p_zaznam_id is null or h.zaznam_id = p_zaznam_id)
        and (p_pouzivatel_id is null or h.pouzivatel_id = p_pouzivatel_id)
        and (p_od is null or h.kedy >= (p_od::timestamp at time zone 'Europe/Bratislava'))

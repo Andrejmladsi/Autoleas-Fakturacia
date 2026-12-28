@@ -92,7 +92,6 @@ function lehotaFakturacie(r, dnesD = dnes()) {
   return stitok([`Fakturovať do ${datum(r.fakturovat_do)}`, 's-oranzovy']);
 }
 function stavFaktury(f) {
-  if (f.stav === 'stornovana') return stitok(['Stornovaná', 's-sivy']);
   if (f.stav === 'nahradena') return `<span title="Nebola včas odoslaná do POHODY, jej suma je vo faktúre ${esc(f.nahradena_cislo || '')}">${stitok(['Nahradená', 's-sivy'])}</span>`;
   if (f.prepadnuta) return `<span title="Uplynulo viac ako 15 dní od dodania. Suma sa pripočíta k najbližšej faktúre zmluvy vo fakturačnej dávke.">${stitok(['Neodoslaná včas', 's-cerveny'])}</span>`;
   // Úhrady a splatnosti sleduje POHODA. Tu vidíme iba to, či je doklad už v POHODE.
@@ -413,7 +412,7 @@ async function vystavFakturu(prenajomId) {
               <tr><td>Spolu</td><td><b>${eur(f.spolu)}</b></td></tr>
               <tr><td>Vystavuje</td><td>${esc(menoPouzivatela())}</td></tr>
             </table>
-            <p class="tlmene">Faktúra dostane číslo z číselného radu Autoleas (rovnaké ako v POHODE), variabilný symbol sú číslice z čísla. Vystavenú faktúru už nie je možné upravovať ani stornovať. Opravy sa robia dobropisom.</p>
+            <p class="tlmene">Faktúra dostane číslo z číselného radu Autoleas (rovnaké ako v POHODE), variabilný symbol sú číslice z čísla. Vystavenú faktúru už nie je možné upravovať. Opravy sa robia dobropisom.</p>
             <label class="zaskrtnutie"><input type="checkbox" id="vf-kontrola"> Faktúru som skontroloval(a) v náhľade</label>
             <p class="tlmene">Zaškrtnutie je potrebné iba pre <b>Vystaviť a stiahnuť XML</b>. Bez neho faktúru skontrolujete neskôr v Náhľade faktúr.</p>
           </div>
@@ -1313,7 +1312,7 @@ stranky.pohoda = async () => {
 };
 
 // ---------- História zmien ----------
-const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], storno: ['Storno', 's-cerveny'], kontrola: ['Kontrola faktúry', 's-zeleny'], 'zmena dodania': ['Zmena dátumu dodania', 's-oranzovy'], 'vrátenie': ['Vrátenie auta', 's-modry'], 'zmena EČV': ['Zmena EČV', 's-oranzovy'], 'predĺženie': ['Predĺženie', 's-oranzovy'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] , nahradenie: ['Nahradenie faktúry', 's-oranzovy'], predaj: ['Predaj vozidla', 's-cerveny'], 'zrušenie predaja': ['Zrušenie predaja', 's-sivy'] };
+const AKCIE = { 'nová zmluva': ['Nová zmluva', 's-modry'], podpis: ['Podpis zmluvy', 's-zeleny'], 'príloha': ['PDF zmluvy', 's-modry'], dodatok: ['Dodatok', 's-oranzovy'], vytvorenie: ['Vytvorenie', 's-modry'], zmena: ['Zmena', 's-oranzovy'], zmazanie: ['Zmazanie', 's-cerveny'], vystavenie: ['Vystavenie faktúry', 's-zeleny'], kontrola: ['Kontrola faktúry', 's-zeleny'], 'zmena dodania': ['Zmena dátumu dodania', 's-oranzovy'], 'vrátenie': ['Vrátenie auta', 's-modry'], 'zmena EČV': ['Zmena EČV', 's-oranzovy'], 'predĺženie': ['Predĺženie', 's-oranzovy'], 'ukážkové dáta': ['Ukážkové dáta', 's-sivy'], 'export do POHODY': ['Export do POHODY', 's-modry'] , nahradenie: ['Nahradenie faktúry', 's-oranzovy'], predaj: ['Predaj vozidla', 's-cerveny'], 'zrušenie predaja': ['Zrušenie predaja', 's-sivy'] };
 const NAZVY_POLI = { cislo: 'číslo', ecv: 'EČV', vin: 'VIN', stav: 'stav', denna_sadzba: 'sadzba', datum_od: 'od', datum_do: 'do', nazov: 'názov', ulica: 'ulica', mesto: 'mesto', psc: 'PSČ', ic_dph: 'IČ DPH', dic: 'DIČ', ico: 'IČO', peppol_id: 'Peppol ID', efaktura: 'e-faktúra', efaktura_overene: 'overenie e-faktúry', email: 'e-mail', telefon: 'telefón', poznamka: 'poznámka', auto_id: 'auto', odberatel_id: 'odberateľ', znacka: 'značka', model: 'model', meno: 'meno', priezvisko: 'priezvisko', krajina: 'krajina', splatnost_dni: 'splatnosť (dni)', obdobie: 'fakturačné obdobie', fakturacia: 'fakturácia', cena_typ: 'typ ceny', suma_spolu: 'dohodnutá suma', rezim_dph: 'režim DPH', efaktura_preverit: 'preveriť e-faktúru', podpisana: 'podpísaná' };
 function popisZmien(h) {
   if (h.popis) return esc(h.popis);
@@ -1346,7 +1345,7 @@ async function oknoHistorie(tabulka, id) {
 // Stránka História zmien: vyhľadávanie, filtre a postupné načítanie (verzia 20)
 const TYPY_ZAZNAMOV = { faktury: 'Faktúry a dobropisy', zmluvy: 'Zmluvy a dodatky', prenajmy: 'Krátkodobé prenájmy', odberatelia: 'Odberatelia', auta: 'Autá', system: 'Systém' };
 // Poradie akcií vo filtri: vytvorenie a zmeny údajov, fakturácia, zmluvy, prenájmy
-const PORADIE_AKCII = ['vytvorenie', 'zmena', 'zmazanie', 'vystavenie', 'kontrola', 'zmena dodania', 'export do POHODY', 'nahradenie', 'storno', 'nová zmluva', 'dodatok', 'príloha', 'podpis', 'predĺženie', 'vrátenie', 'zmena EČV', 'ukážkové dáta'];
+const PORADIE_AKCII = ['vytvorenie', 'zmena', 'zmazanie', 'vystavenie', 'kontrola', 'zmena dodania', 'export do POHODY', 'nahradenie', 'nová zmluva', 'dodatok', 'príloha', 'podpis', 'predĺženie', 'vrátenie', 'zmena EČV', 'ukážkové dáta'];
 const filterH = { q: '', akcie: [], tabulka: '', pouzivatel_id: '', od: '', do: '', zaznam: null };
 const STRANKA_HISTORIE = 100;
 const mesiacOd = (n) => { const d = new Date(dnes() + 'T12:00:00'); d.setDate(1); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 10); };
@@ -1674,7 +1673,7 @@ stranky.nastavenia = async () => {
             <li>Pred exportom do POHODY musí účtovník každú faktúru <b>skontrolovať v náhľade</b> a označiť. Stiahnuť sa dajú iba skontrolované, kto a kedy kontroloval sa zapíše do histórie.</li>
             <li>Každá faktúra sa do POHODY exportuje iba raz. Stiahnutú dávku je možné stiahnuť znova v rovnakom znení.</li>
             <li><b>Neodoslaná faktúra:</b> ak faktúra zo zmluvy nebola exportovaná do POHODY do 15 dní od dátumu dodania, už sa poslať nedá. Fakturačná dávka jej sumu (aj viac zmeškaných mesiacov) pripočíta k najbližšej faktúre zmluvy a pôvodná faktúra sa označí ako <b>nahradená</b> (do POHODY nepôjde, zostane v evidencii aj s číslom).</li>
-            <li>Vystavenú faktúru nie je možné upraviť, zmazať ani stornovať. Chyba sa opravuje dobropisom (pri zmluvách ho navrhne fakturačná dávka).</li>
+            <li>Vystavenú faktúru nie je možné upraviť ani zmazať. Chyba sa opravuje dobropisom (pri zmluvách ho navrhne fakturačná dávka).</li>
             <li>Faktúra si uchováva údaje odberateľa a dodávateľa z času vystavenia. Neskoršia zmena adresy ju nezmení.</li>
             <li>Každá zmena, vystavenie a export do POHODY sa zapíše do <b>histórie</b> (kto a kedy). História sa nedá zmazať.</li>
             <li>Odberateľa alebo auto s históriou prenájmov nie je možné zmazať.</li>
@@ -1778,7 +1777,7 @@ if (ghl) {
 }
 const STAV_ZMLUVY_TEXT = { aktivna: ['Aktívna', 's-zeleny'], pripravena: ['Začína neskôr', 's-modry'], ukoncena: ['Ukončená', 's-sivy'], predcasne_ukoncena: ['Predčasne ukončená', 's-oranzovy'] };
 function odkazFaktury(f) {
-  return `<a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ' <span class="tlmene">(dobropis)</span>' : ''}${f.stav === 'stornovana' ? ' <span class="tlmene">(stornovaná)</span>' : ''}${f.stav === 'nahradena' ? ` <span class="tlmene">(nahradená ${esc(f.nahradena_cislo || '')})</span>` : ''}`;
+  return `<a href="#nahlad" data-otvor-fakturu="${f.id}" title="Zobraziť náhľad">${esc(f.cislo)}</a>${f.typ === 'dobropis' ? ' <span class="tlmene">(dobropis)</span>' : ''}${f.stav === 'nahradena' ? ` <span class="tlmene">(nahradená ${esc(f.nahradena_cislo || '')})</span>` : ''}`;
 }
 const odkazZmluvy = (id, cislo) => `<a href="#hladat" data-zmluva-detail="${id}">${esc(cislo)}</a>`;
 const terminText = (od, doo) => `${datum(od)} – ${doo ? datum(doo) : 'na dobu neurčitú'}`;

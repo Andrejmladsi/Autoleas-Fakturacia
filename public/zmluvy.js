@@ -435,9 +435,9 @@ async function detailZmluvy(id) {
       ${jeKratkodoba(z) ? `<div><div class="tlmene">Druh</div>${stitok(['Krátkodobý prenájom', 's-oranzovy'])}</div>` : ''}
       <div><div class="tlmene">Fakturácia</div>${jeKratkodoba(z) ? stitok(z.fakturacia === 'vopred' ? ['Vopred, naraz za celé obdobie', 's-modry'] : ['Po vrátení, naraz za celé obdobie', 's-oranzovy']) : stitok(FAKTURACIA[z.fakturacia])}
         <div class="tlmene" ${jeKratkodoba(z) ? 'hidden' : ''}>${z.obdobie === 'od_zaciatku' ? `obdobia od ${datum(z.datum_od).slice(0, 3)} do ${datum(pridajDni(z.datum_od, -1)).slice(0, 3)}` : 'kalendárne mesiace'}
-        ${d.faktury.some((f) => f.stav !== 'stornovana') ? '' : '<button class="male" id="zm-obdobie" style="margin-left:4px">Zmeniť</button>'}</div></div>
+        ${d.faktury.length ? '' : '<button class="male" id="zm-obdobie" style="margin-left:4px">Zmeniť</button>'}</div></div>
       <div><div class="tlmene">DPH</div>${stitok([REZIM_KRATKO[z.rezim_dph || 'standard'], (z.rezim_dph || 'standard') === 'standard' ? 's-sivy' : 's-modry'])}
-        ${d.faktury.some((f) => f.stav !== 'stornovana') ? '' : '<button class="male" id="zm-rezim" style="margin-left:4px">Zmeniť</button>'}</div>
+        ${d.faktury.length ? '' : '<button class="male" id="zm-rezim" style="margin-left:4px">Zmeniť</button>'}</div>
       <div><div class="tlmene">Splatnosť</div><b>${z.splatnost_dni != null ? `${z.splatnost_dni} dní` : 'predvolená'}</b> <button class="male" id="zm-splatnost" style="margin-left:4px">Zmeniť</button></div>
       ${jeKratkodoba(z) ? `<div><div class="tlmene">Za prenájom</div><b>${eur(z.kratkodoba_spolu)}</b> <span class="tlmene">bez DPH</span><div class="tlmene">${esc(z.kratkodoba_ceny || '')}</div></div>`
         : `<div><div class="tlmene">Mesačne</div><b>${eur(z.mesacne_spolu)}</b> <span class="tlmene">bez DPH</span></div>`}
@@ -984,7 +984,7 @@ stranky.davka = async () => {
   const vystavDavku = async (sXml) => {
     if (!pracuje()) return;
     const nepodp = vybrane.filter((x) => x.bez_podpisu).map((x) => x.zmluva_cislo).filter((v, i, a) => a.indexOf(v) === i);
-    const ok = await potvrd(sXml ? 'Vystaviť dávku a stiahnuť XML' : 'Vystaviť dávku', `Vystaví sa <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov s dnešným dátumom, spolu <b>${eur(suma(vybrane))}</b>. Vystavené doklady už nie je možné upravovať ani stornovať.${nepodp.length ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> zmluvy ${nepodp.map(esc).join(', ')} nemajú podpísané PDF.</span>` : ''}${vybrane.some((x) => x.efaktura_zakaz && x.efaktura_zakaz.zakaz) ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> ${vybrane.filter((x) => x.efaktura_zakaz && x.efaktura_zakaz.zakaz).map((x) => esc(x.odberatel)).filter((v, i, a) => a.indexOf(v) === i).join(', ')} – e-faktúra sa neposiela.</span>` : ''}${sXml ? '<br><br>Vystavené doklady sa hneď uložia do XML súboru pre POHODU (rovnako ako v Exporte do POHODY).' : ''}`, sXml ? 'Vystaviť a stiahnuť' : 'Vystaviť');
+    const ok = await potvrd(sXml ? 'Vystaviť dávku a stiahnuť XML' : 'Vystaviť dávku', `Vystaví sa <b>${fakt.length}</b> faktúr a <b>${dobr.length}</b> dobropisov s dnešným dátumom, spolu <b>${eur(suma(vybrane))}</b>. Vystavené doklady už nie je možné upravovať, opravujú sa dobropisom.${nepodp.length ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> zmluvy ${nepodp.map(esc).join(', ')} nemajú podpísané PDF.</span>` : ''}${vybrane.some((x) => x.efaktura_zakaz && x.efaktura_zakaz.zakaz) ? `<br><br><span style="color:var(--cervena)"><b>Pozor:</b> ${vybrane.filter((x) => x.efaktura_zakaz && x.efaktura_zakaz.zakaz).map((x) => esc(x.odberatel)).filter((v, i, a) => a.indexOf(v) === i).join(', ')} – e-faktúra sa neposiela.</span>` : ''}${sXml ? '<br><br>Vystavené doklady sa hneď uložia do XML súboru pre POHODU (rovnako ako v Exporte do POHODY).' : ''}`, sXml ? 'Vystaviť a stiahnuť' : 'Vystaviť');
     if (!ok) return;
     try {
       const r = await api('/davka', { method: 'POST', body: { mesiac: d.mesiac, zmluvy: [...new Set(vybrane.map((x) => x.zmluva_id))] } });

@@ -36,7 +36,7 @@ function pred15dnami() {
 function skontroluj(f, polozky, n) {
   const chyby = [], upozornenia = [];
   const o = f.odberatel_udaje || {};
-  if (f.stav === 'stornovana') chyby.push('Faktúra je stornovaná.');
+  if (!['vystavena', 'nahradena'].includes(f.stav)) chyby.push('Faktúra nie je platná.');
   if (f.stav === 'nahradena') chyby.push(`Faktúra bola nahradená faktúrou ${f.nahradena_cislo || ''} (nebola včas odoslaná do POHODY).`);
   if (f.pohoda_export_id) chyby.push(`Faktúra už bola exportovaná (dávka ${f.pohoda_davka}).`);
   else if (f.stav === 'vystavena' && !f.skontrolovana_kedy) chyby.push('Ešte nie je skontrolovaná v náhľade.');
