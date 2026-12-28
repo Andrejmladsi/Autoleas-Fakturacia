@@ -32,10 +32,11 @@ function prelozChybu(status, telo) {
   const kod = telo && telo.code;
   const sprava = (telo && telo.message) || '';
   if (kod === 'P0001') return new ChybaDb(sprava, 400);
+  if (kod === '23P01' && sprava.includes('ecv_historia')) return new ChybaDb('Toto EČV malo v tom čase iné auto. Zapíšte to ako zmenu EČV v záložke Autá.', 409);
   if (kod === '23P01') return new ChybaDb('Auto je v tomto termíne už prenajaté.', 409);
   if (kod === '23505') {
     if (sprava.includes('auta_vin')) return new ChybaDb('Auto s týmto VIN už v evidencii existuje.', 409);
-    if (sprava.includes('auta_ecv_aktualne')) return new ChybaDb('Toto EČV je už priradené inému autu v prevádzke. Najprv ho pri pôvodnom aute odstráňte alebo zmeňte.', 409);
+    if (sprava.includes('auta_ecv_aktualne')) return new ChybaDb('Toto EČV je už priradené inému autu v prevádzke. Presun zapíšte v záložke Autá tlačidlom „Zmena EČV“.', 409);
     if (sprava.includes('odberatel_ico')) return new ChybaDb('Odberateľ s týmto IČO už v evidencii existuje.', 409);
     if (sprava.includes('faktura_jedna_na_prenajom')) return new ChybaDb('K tomuto prenájmu už existuje faktúra. Dvojitá fakturácia nie je povolená.', 409);
     return new ChybaDb('Takýto záznam už existuje.', 409);

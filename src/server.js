@@ -165,21 +165,24 @@ function zhoda(dotaz, ...polia) {
 trasa('GET', '/api/hladat', async (_, __, qs) => {
   const q = String(qs.get('q') || '').trim().slice(0, 80);
   if (bezDiakritiky(q).replace(/\s/g, '').length < 2) return { q, auta: [], odberatelia: [], zmluvy: [], faktury: [] };
-  const [auta, odberatelia, zmluvy, useky, prenajmy, faktury] = await Promise.all([
+  const [auta, odberatelia, zmluvy, useky, prenajmy, faktury, ecvHistoria] = await Promise.all([
     db.vyber('auta', 'select=id,vin,ecv,znacka,model,predane_dna&order=znacka.asc,model.asc'),
     db.vyber('odberatelia', 'select=id,typ,nazov,ico,dic,ic_dph,ulica,mesto,psc,krajina,email,telefon&order=nazov.asc'),
-    db.vyber('v_zmluvy', 'select=id,cislo,odberatel_id,odberatel,datum_od,datum_do,stav,auta_text,poznamka&order=cislo.desc'),
+    db.vyber('v_zmluvy', 'select=id,cislo,odberatel_id,odberatel,datum_od,datum_do,stav,auta_text,ecv_predtym,poznamka&order=cislo.desc'),
     db.vyber('v_zmluvy_vozidla', 'select=zmluva_id,auto_id,ecv_v_case,datum_od,datum_do,mesacna_cena,cena_typ,denna_cena,suma_spolu,zmluva_cislo,odberatel&order=datum_od.desc'),
     db.vyber('v_prenajmy', 'select=id,auto_id,odberatel_id,odberatel,datum_od,datum_do,stav,faktura_id,faktura_cislo,poznamka&order=datum_od.desc'),
     db.vyber('v_faktury', 'select=id,cislo,typ,stav,odberatel_id,odberatel,zmluva_id,zmluva_cislo,prenajom_id,ecv,vin,datum_vystavenia,spolu,pohoda_davka&order=id.desc'),
+    db.vyber('ecv_historia', 'select=auto_id,ecv,platne_od,platne_do&order=platne_do.desc.nullsfirst'),
   ]);
   const fakt = (f) => ({ id: f.id, cislo: f.cislo, typ: f.typ, stav: f.stav, odberatel: f.odberatel, datum_vystavenia: f.datum_vystavenia, spolu: f.spolu, pohoda: Boolean(f.pohoda_davka) });
   const najdeneAuta = auta.filter((a) => zhoda(q, a.ecv, a.vin, `${a.znacka} ${a.model}`)
+    || ecvHistoria.some((h) => h.auto_id === a.id && zhoda(q, h.ecv))
     || useky.some((u) => u.auto_id === a.id && zhoda(q, u.ecv_v_case))).slice(0, 10).map((a) => {
     const zm = useky.filter((u) => u.auto_id === a.id);
     const ids = new Set(zm.map((u) => u.zmluva_id));
     return {
       ...a,
+      ecv_historia: ecvHistoria.filter((h) => h.auto_id === a.id),
       zmluvy: zm.map((u) => ({ id: u.zmluva_id, cislo: u.zmluva_cislo, odberatel: u.odberatel, datum_od: u.datum_od, datum_do: u.datum_do, mesacna_cena: u.mesacna_cena, cena_typ: u.cena_typ, denna_cena: u.denna_cena, suma_spolu: u.suma_spolu })),
       prenajmy: prenajmy.filter((r) => r.auto_id === a.id && r.stav !== 'zruseny').slice(0, 5),
       faktury: faktury.filter((f) => (f.vin && String(f.vin).includes(a.vin)) || (f.zmluva_id && ids.has(f.zmluva_id) && a.ecv && String(f.ecv || '').includes(a.ecv))).slice(0, 6).map(fakt),
@@ -244,8 +247,39 @@ trasa('GET', '/api/register', async (_, __, q) => {
 
 // Autá
 trasa('GET', '/api/auta', () => db.vyber('auta', 'order=znacka.asc,model.asc'));
-trasa('POST', '/api/auta', (_, b) => db.vloz('auta', pripravAuto(b)));
-trasa('PUT', '/api/auta/:id', (p, b) => db.uprav('auta', `id=eq.${cislo(p.id)}`, pripravAuto(b)));
+trasa('POST', '/api/auta', async (_, b) => {
+  const a = pripravAuto(b);
+  if (!b.povodne) return db.vloz('auta', a);
+  // nové auto preberá EČV z iného auta
+  overDatumEcv(b.datum);
+  const id = await db.funkcia('nove_auto_s_ecv', { p_vin: a.vin, p_ecv: a.ecv, p_znacka: a.znacka, p_model: a.model, p_datum: b.datum, ...prenosEcv(b) });
+  return db.jeden('auta', `id=eq.${id}`);
+});
+// EČV sa pri úprave auta nemení, na to je zápis zmeny EČV (s dátumom a históriou)
+trasa('PUT', '/api/auta/:id', (p, b) => {
+  const { ecv, ...a } = pripravAuto(b);
+  return db.uprav('auta', `id=eq.${cislo(p.id)}`, a);
+});
+function overDatumEcv(d) { if (!jeDatum(d)) throw new ChybaDb('Zadajte dátum, od ktorého má auto nové EČV.'); }
+const prenosEcv = (b) => ({
+  p_povodne: ['nove', 'vymena', 'bez'].includes(b.povodne) ? b.povodne : null,
+  p_povodne_ecv: b.povodne === 'nove' ? String(b.povodne_ecv || '') : null,
+  p_poznamka: String(b.poznamka || '').trim().slice(0, 200) || null,
+});
+trasa('GET', '/api/ecv-historia', (_, __, q) => db.vyber('v_ecv_historia', `${q.get('auto_id') ? `auto_id=eq.${cislo(q.get('auto_id'))}&` : ''}order=platne_do.desc.nullsfirst`));
+trasa('POST', '/api/auta/:id/ecv', async (p, b) => {
+  const id = cislo(p.id), ecv = String(b.ecv || '');
+  if (b.druh === 'oprava') await db.funkcia('oprav_ecv', { p_auto_id: id, p_ecv: ecv });
+  else {
+    overDatumEcv(b.datum);
+    await db.funkcia('zmen_ecv', { p_auto_id: id, p_ecv: ecv, p_datum: b.datum, ...prenosEcv(b) });
+  }
+  return db.jeden('auta', `id=eq.${id}`);
+});
+trasa('POST', '/api/ecv-zmeny/:id/zrusit', async (p) => {
+  await db.funkcia('zrus_zmenu_ecv', { p_zmena_id: cislo(p.id) });
+  return { ok: true };
+});
 trasa('DELETE', '/api/auta/:id', (p) => db.zmaz('auta', `id=eq.${cislo(p.id)}`));
 
 // Predaj vozidla (verzia 39): náhľad ukáže zmluvy a dobropisy skôr, ako sa niečo uloží. Pravidlá stráži databáza.
@@ -391,7 +425,12 @@ trasa('GET', '/api/nahradne/kontrola', async (_, __, q) => {
     obsadene = (await db.vyber('v_zmluvy_vozidla', `auto_id=eq.${auto.id}&datum_od=lte.${doo}&select=zmluva_id,zmluva_cislo,odberatel,datum_od,datum_do,typ_zmluvy`))
       .filter((u) => !u.datum_do || u.datum_do >= od);
   }
-  return { duplicita, auto, auto_ecv: autoEcv && (!auto || autoEcv.id !== auto.id) ? autoEcv : null, obsadene, odberatel };
+  // EČV z PDF, ktoré auto malo v minulosti (tabuľky sa medzitým vymenili alebo presunuli), nie je chyba
+  const historia = auto ? await db.vyber('ecv_historia', `auto_id=eq.${auto.id}&order=platne_od.desc.nullslast`) : [];
+  const ecvPredtym = historia.find((h) => h.ecv === ecv && h.platne_do) || null;
+  const aktualne = historia.find((h) => !h.platne_do) || null;
+  return { duplicita, auto, auto_ecv: autoEcv && (!auto || autoEcv.id !== auto.id) && !ecvPredtym ? autoEcv : null, obsadene, odberatel,
+    ecv_predtym: ecvPredtym, ecv_novsie: aktualne && jeDatum(od) && aktualne.platne_od && aktualne.platne_od >= od ? aktualne : null };
 });
 // Zápis skontrolovaného kalendára. Rovnaké kontroly ako v prehliadači sa tu zopakujú, o zaradení splátok rozhoduje server.
 trasa('POST', '/api/nahradne', async (_, b) => {
@@ -565,7 +604,7 @@ trasa('GET', '/api/register-zmluv', async () => {
     // každé auto, ktoré bolo na zmluve (aj vymenené), aby sa zmluva dala nájsť aj ku starším faktúram
     const auta = [];
     for (const u of useky.filter((x) => x.zmluva_id === z.id)) {
-      const oznacenie = u.ecv_teraz || u.ecv_v_case || `VIN ${u.vin}`;
+      const oznacenie = u.ecv_v_case || u.ecv_teraz || `VIN ${u.vin}`;
       if (!auta.includes(oznacenie)) auta.push(oznacenie);
     }
     if (!auta.length) auta.push('bez auta');

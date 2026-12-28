@@ -269,7 +269,12 @@
             const a = db.auto_ecv;
             chyby.push(`EČV ${a.ecv} má v databáze iné auto: ${a.znacka} ${a.model}, VIN ${a.vin}. Skontrolujte VIN a EČV v PDF.`);
             html += `<div class="nk-sprava over">V databáze má EČV ${esc(a.ecv)} auto s VIN <code>${esc(a.vin)}</code>. Ak je to toto auto, VIN bol v PDF zle prečítaný. <button class="male" id="nk-vin-db">Použiť tento VIN</button></div>`;
-          } else if (db.auto && P.platneEcv(k.ecv) && db.auto.ecv !== k.ecv) over.push(`Auto s týmto VIN má v databáze EČV ${db.auto.ecv || '—'}. Uložením sa zmení na ${k.ecv}.`);
+          } else if (db.auto && P.platneEcv(k.ecv) && db.auto.ecv !== k.ecv) {
+            const teraz = `Auto s týmto VIN má v databáze EČV ${db.auto.ecv || '—'}`;
+            if (db.ecv_predtym) over.push(`${teraz}, EČV ${k.ecv} malo do ${datum(db.ecv_predtym.platne_do)}. V evidencii ostane aktuálne EČV.`);
+            else if (db.ecv_novsie) over.push(`${teraz} (od ${datum(db.ecv_novsie.platne_od)}). EČV z PDF je staršie, v evidencii sa nič nezmení.`);
+            else over.push(`${teraz}. Uložením sa zapíše zmena EČV na ${k.ecv}.`);
+          }
           if (P.tvarVin(k.vin) && !db.auto_ecv) html += `<div class="tlmene">${db.auto ? `Auto už je v evidencii: ${esc(db.auto.znacka)} ${esc(db.auto.model)}, ${esc(db.auto.ecv || '')}.` : 'Auto zatiaľ nie je v evidencii, založí sa pri uložení.'}</div>`;
         }
         $('#nk-auto', el).innerHTML = html;

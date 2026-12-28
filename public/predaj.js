@@ -2,12 +2,12 @@
 // Pred zápisom sa ukáže, na ktorých zmluvách auto ešte je a či nebolo vyfakturované aj za dni po predaji.
 // Náhľad počíta databáza rovnakým výpočtom ako fakturačnú dávku, takže ukazuje presne to, čo dávka potom navrhne.
 
-function riadokPredaneho(a, p) {
+function riadokPredaneho(a, p, ecvHistoria = []) {
   return `<tr>
-    <td class="nowrap"><b>${esc(a.ecv || '—')}</b></td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}<div class="tlmene"><code>${esc(a.vin)}</code></div></td>
+    <td class="nowrap">${a.ecv ? `<b>${esc(a.ecv)}</b>` : '—'}${predosleEcv(ecvHistoria)}</td><td class="nowrap">${esc(a.znacka)} ${esc(a.model)}<div class="tlmene"><code>${esc(a.vin)}</code></div></td>
     <td>${stitok([`Predané ${datum(a.predane_dna)}`, 's-sivy'])}${p && p.poznamka ? `<div class="tlmene">${esc(p.poznamka)}</div>` : ''}</td>
     <td class="cislo"><span class="tlmene">—</span></td>
-    <td class="akcie"><button class="male" data-historia="${a.id}">História</button> <button class="male" data-zrus-predaj="${a.id}">Zrušiť predaj</button></td></tr>`;
+    <td class="akcie auta-akcie"><button class="male" data-zmena-ecv="${a.id}">Zmena EČV</button> <button class="male" data-historia="${a.id}">História</button> <button class="male" data-zrus-predaj="${a.id}">Zrušiť predaj</button></td></tr>`;
 }
 
 const DRUH_ZMLUVY = { dlhodoba: 'Zmluva', kratkodoba: 'Krátkodobý prenájom', nahradne: 'Náhradné vozidlo' };
