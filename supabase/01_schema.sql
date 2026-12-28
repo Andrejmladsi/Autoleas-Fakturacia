@@ -1882,13 +1882,18 @@ returns table (
   mesiac date, obdobie_od date, obdobie_do date, dni int, cely_mesiac boolean, denna numeric,
   narok numeric, vyfakturovane numeric, rozdiel numeric, druh text,
   dodatok_poradie int, dodatok_popis text, datum_dodania date, fakturovat_do date, po_lehote boolean,
-  popis text, mnozstvo numeric, jednotka text, cena_jednotkova numeric, dodanie_povodne date
+  popis text, mnozstvo numeric, jednotka text, cena_jednotkova numeric, dodanie_povodne date,
+  vratene_od date, vratene_do date
 )
 language sql stable set search_path = public as $$
   with n as (
-    select x.*,
+    select x.*, vr.od as vratene_od, vr.dd as vratene_do,
            format('nájom vozidla %s, EČV %s, VIN %s, obdobie %s', x.auto, coalesce(x.ecv, '—'), x.vin,
-             case when z.typ_zmluvy = 'kratkodoba' and uv.neodovzdane then 'od ' || to_char(uv.datum_od, 'DD.MM.YYYY')
+             case -- dobropis: dni, za ktoré sa peniaze vracajú (nie dni, za ktoré pôvodná faktúra ďalej platí), verzia 40
+                  when vr.od = date_trunc('month', vr.od::timestamp)::date and vr.dd = (vr.od + interval '1 month - 1 day')::date then
+                    to_char(vr.od, 'MM/YYYY')
+                  when vr.od is not null then to_char(vr.od, 'DD.MM.YYYY') || ' – ' || to_char(vr.dd, 'DD.MM.YYYY')
+                  when z.typ_zmluvy = 'kratkodoba' and uv.neodovzdane then 'od ' || to_char(uv.datum_od, 'DD.MM.YYYY')
                   when z.typ_zmluvy = 'kratkodoba' then
                     to_char(uv.datum_od, 'DD.MM.YYYY') || ' – ' || to_char(uv.datum_do, 'DD.MM.YYYY')
                   -- splátka kalendára, ktorá nie je presne kalendárny mesiac (napr. 17.02. – 16.03.)
@@ -1910,6 +1915,24 @@ language sql stable set search_path = public as $$
       join public.zmluvy_vozidla uv on uv.id = x.usek_id
       left join public.splatky sp on sp.usek_id = x.usek_id and sp.mesiac = x.mesiac
       cross join lateral public.obdobie_mesiaca(z.obdobie, z.datum_od, x.mesiac) ob
+      -- obdobie, za ktoré je auto vyfakturované teraz = podľa posledného platného dokladu za to isté auto a mesiac
+      -- (neodoslané doklady po lehote sa nepočítajú, rovnako ako v navrh_fakturacie)
+      left join lateral (
+        select pf.obdobie_od as od, pf.obdobie_do as dd
+          from public.polozky_faktury pf join public.faktury f on f.id = pf.faktura_id
+         where x.rozdiel < 0 and pf.usek_id = x.usek_id and pf.mesiac = x.mesiac and f.stav = 'vystavena'
+           and not (f.pohoda_export_id is null
+                    and f.datum_dodania < p_den - coalesce((select hodnota::int from public.nastavenia where kluc = 'lehota_fakturacie_dni'), 15))
+         order by f.id desc limit 1) pred on true
+      -- dobropisované dni = vyfakturované obdobie mínus obdobie, ktoré zákazník naozaj platí.
+      -- Prázdne, keď sa dni nemenia (znížila sa iba suma): v texte ostane celé obdobie.
+      left join lateral (
+        select case when x.obdobie_od is null or x.obdobie_od > pred.od then pred.od else x.obdobie_do + 1 end as od,
+               case when x.obdobie_od > pred.od then x.obdobie_od - 1 else pred.dd end as dd
+         where pred.od is not null
+           and (x.obdobie_od is null
+                or (x.obdobie_od <= pred.od and x.obdobie_do >= pred.od and x.obdobie_do < pred.dd)
+                or (x.obdobie_od > pred.od and x.obdobie_od <= pred.dd and x.obdobie_do >= pred.dd))) vr on true
      where x.rozdiel <> 0
   )
   select n.zmluva_id, n.zmluva_cislo, n.odberatel_id, n.odberatel, n.fakturacia,
@@ -1923,8 +1946,9 @@ language sql stable set search_path = public as $$
               else
                 case n.druh when 'dobropis' then 'Dobropis' else 'Doúčtovanie' end
                 || case when n.povodna is not null then ' k faktúre ' || n.povodna else '' end || ' – ' || n.zaklad_textu
-                || format(' (opravený nárok: %s)', case when n.cely_mesiac then case when n.typ_zmluvy = 'nahradne' then 'celá splátka' else 'celý mesiac' end when n.dni = 0 then '0 dní'
-                   else n.dni || ' dní, ' || to_char(n.obdobie_od, 'DD.MM.') || '–' || to_char(n.obdobie_do, 'DD.MM.') end)
+                || case when n.druh = 'dobropis' then case when n.vratene_od is null then ' (zníženie fakturovanej sumy)' else '' end
+                   else format(' (opravený nárok: %s)', case when n.cely_mesiac then case when n.typ_zmluvy = 'nahradne' then 'celá splátka' else 'celý mesiac' end when n.dni = 0 then '0 dní'
+                   else n.dni || ' dní, ' || to_char(n.obdobie_od, 'DD.MM.') || '–' || to_char(n.obdobie_do, 'DD.MM.') end) end
          end || n.dodatok_text,
          -- suma = mesačná × dni / 30 zaokrúhlená až na konci, preto 1 ks za vypočítanú sumu (nie dni × denná cena)
          -- krátkodobá zmluva za deň: počet dní × denná cena (suma = dni × cena presne, zaokrúhlená na centy)
@@ -1935,7 +1959,7 @@ language sql stable set search_path = public as $$
               when n.druh = 'faktura' and not n.po_dnoch then 'mes.' else 'ks' end,
          case when n.typ_zmluvy = 'kratkodoba' and n.cena_typ = 'denna' and n.druh = 'faktura' then n.denna_cena
               else abs(n.rozdiel) end,
-         n.dodanie_povodne
+         n.dodanie_povodne, n.vratene_od, n.vratene_do
     from n
    order by n.zmluva_cislo, (n.rozdiel < 0), n.mesiac, n.usek_id;
 $$;

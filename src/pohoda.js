@@ -71,7 +71,7 @@ function skontroluj(f, polozky, n) {
 }
 
 // Text položky v jednotnom poradí model, EČV, VIN, obdobie (max. 90 znakov).
-// Podrobnosti (opravený nárok, dodatok, dohodnutá suma) idú do poznámky položky.
+// Podrobnosti (opravený nárok pri doúčtovaní, dodatok, dohodnutá suma) idú do poznámky položky.
 // Ak by sa text s VIN do 90 znakov nezmestil, VIN sa presunie do poznámky, aby obdobie ostalo v texte.
 // Výpočet sumy (napr. „(15 dní × 610 €/30)“) do faktúry nepatrí – staršie položky ho ešte majú v texte.
 const BEZ_VYPOCTU = / \(\d+ dní × [\d ,.]+ €\/30\)/g;
@@ -93,9 +93,15 @@ function textPolozky(f, p) {
   const detail = [i >= 0 ? r.zvysok.slice(i).replace(/^ \((.*?)\)/, '$1').replace(/^, /, '') : '', zm ? zm[1] : ''].filter(Boolean).join('; ');
   const sVin = `${r.pred}${r.druh} ${r.auto}, ${r.ecv}, VIN ${r.vin}, ${obdobie}`;
   if (sVin.length <= LIMITY.textPolozky) return { text: sVin, poznamka: skrat(detail, LIMITY.poznamkaPolozky) };
+  // Ani bez VIN sa nezmestí: vynechá sa číslo pôvodnej faktúry (je v hlavičke a v poznámke položky) a potom sa skráti názov auta, nikdy nie obdobie.
+  const zostav = (pred, auto) => `${pred}${r.druh} ${auto}, ${r.ecv}, ${obdobie}`;
+  let pred = r.pred, auto = r.auto, povodna = '';
+  if (zostav(pred, auto).length > LIMITY.textPolozky) pred = pred.replace(/ (k faktúre .+?) – $/, (_, k) => { povodna = k; return ' – '; });
+  const navyse = zostav(pred, auto).length - LIMITY.textPolozky;
+  if (navyse > 0) auto = skrat(auto, Math.max(auto.length - navyse, 8));
   return {
-    text: skrat(`${r.pred}${r.druh} ${r.auto}, ${r.ecv}, ${obdobie}`, LIMITY.textPolozky),
-    poznamka: skrat(`VIN ${r.vin}${detail ? '; ' + detail : ''}`, LIMITY.poznamkaPolozky),
+    text: skrat(zostav(pred, auto), LIMITY.textPolozky),
+    poznamka: skrat([`VIN ${r.vin}`, povodna, detail].filter(Boolean).join('; '), LIMITY.poznamkaPolozky),
   };
 }
 

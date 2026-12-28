@@ -937,7 +937,7 @@ stranky.davka = async () => {
           <table><thead><tr><th>Auto</th><th>Obdobie</th><th>Druh</th><th>Prečo</th><th class="cislo">Nárok</th><th class="cislo">Už vyfakturované</th><th class="cislo">Bez DPH</th></tr></thead>
           <tbody>${x.polozky.map((p) => `<tr>
             <td>${esc(p.auto)}<div class="tlmene">${esc(p.ecv || '')}</div></td>
-            <td>${mesiacKratko(p.mesiac)}<div class="tlmene">${p.obdobie_od ? `${datum(p.obdobie_od)} – ${datum(p.obdobie_do)}` : 'auto už nebolo prenajaté'}</div></td>
+            <td>${mesiacKratko(p.mesiac)}${p.vratene_od ? `<div>vracia sa ${datum(p.vratene_od)} – ${datum(p.vratene_do)}</div>` : ''}<div class="tlmene">${p.vratene_od && p.obdobie_od ? 'ostáva ' : ''}${p.obdobie_od ? `${datum(p.obdobie_od)} – ${datum(p.obdobie_do)}` : 'auto už nebolo prenajaté'}</div></td>
             <td>${druhRiadku(p)}${p.pripocitana ? `<div>${stitok(['Zmeškaná, pripočítaná', 's-oranzovy'])}</div>` : ''}${p.nahradza ? `<div class="tlmene" title="Táto faktúra nebola včas odoslaná do POHODY. Po vystavení dávky sa označí ako nahradená.">nahrádza neodoslanú ${esc(p.nahradza)}</div>` : ''}</td>
             <td class="dv-preco">${p.dodatok_popis ? (p.dodatok_poradie ? `Dodatok č. ${p.dodatok_poradie}: ${esc(p.dodatok_popis)}` : esc(p.dodatok_popis)) : p.splatka ? `Splátka č. ${p.splatka.poradie} podľa splátkového kalendára` : p.cely_mesiac ? 'Mesačný nájom podľa zmluvy' : `${eur(p.mesacna_cena)} × ${Math.min(p.dni, 30)} dní / 30`}</td>
             <td class="cislo">${eur(p.narok)}</td><td class="cislo">${eur(p.vyfakturovane)}</td><td class="cislo"><b>${eur(p.zaklad)}</b></td></tr>`).join('')}</tbody></table>
